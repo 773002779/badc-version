@@ -276,7 +276,7 @@ class PermissionInterceptorTest {
 
     @Test
     void admin_role_holds_every_permission_point() {
-        assertThat(Permissions.ALL).hasSize(16);
+        assertThat(Permissions.ALL).hasSize(18);
         for (String perm : Permissions.ALL) {
             Integer granted = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM role_permission WHERE role = 'ADMIN' AND perm = ?",

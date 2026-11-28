@@ -3,7 +3,7 @@ package com.sf.release.common.security;
 import java.util.Set;
 
 /**
- * The sixteen button-level permission points of the platform. The strings are part of
+ * The button-level permission points of the platform. The strings are part of
  * the API contract and must not be changed or renumbered.
  */
 public final class Permissions {
@@ -24,6 +24,16 @@ public final class Permissions {
     public static final String ROLLBACK_EXECUTE = "rollback:execute";
     public static final String LOCK_FORCE_RELEASE = "lock:force-release";
     public static final String SETTING_MANAGE = "setting:manage";
+    /**
+     * Maintains the dictionary entries ({@code app_dict}, V35). Granted to ADMIN as a
+     * transitional seed until the duty matrix maps OPS_MASTER onto it.
+     */
+    public static final String DICT_MANAGE = "dict:manage";
+    /**
+     * Maintains the release-window matrix. Same transitional ADMIN seed as
+     * {@link #DICT_MANAGE}; the window endpoints adopt it in a later slice of the plan.
+     */
+    public static final String WINDOW_MANAGE = "window:manage";
 
     /** All permission points; handy for seed verification and settings screens. */
     public static final Set<String> ALL = Set.of(
@@ -31,7 +41,8 @@ public final class Permissions {
         GATE_TEST_PASS, GATE_TEST_REVOKE, GATE_WAIVE,
         CONTROL_SUBMIT_PROD, CONTROL_EXECUTE_PROD, CONTROL_APPROVE,
         CONTROL_FREEZE, CONTROL_UNFREEZE,
-        ROLLBACK_CREATE, ROLLBACK_EXECUTE, LOCK_FORCE_RELEASE, SETTING_MANAGE);
+        ROLLBACK_CREATE, ROLLBACK_EXECUTE, LOCK_FORCE_RELEASE, SETTING_MANAGE,
+        DICT_MANAGE, WINDOW_MANAGE);
 
     private Permissions() {
     }

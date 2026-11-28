@@ -7,6 +7,9 @@ public enum BizError {
     PARAM_INVALID(40000, "参数不合法"),
     STATE_NOT_ALLOWED(40001, "状态不允许该操作"),
     GATE_BLOCKED(40002, "门禁未通过"),
+    // Slice 4 pins 40002 as the generic conflict code (an existing row blocks the operation);
+    // it shares the numeric family with GATE_BLOCKED, which is the gate-shaped case of it.
+    CONFLICT(40002, "与现有数据冲突"),
     OUT_OF_WINDOW(40003, "不在发布窗口内且未审批"),
     FREEZE_REQUIRES_DOUBLE_SIGN(40004, "封板期需双签"),
     OA_TICKET_INVALID(40005, "OA 工单号非法"),
