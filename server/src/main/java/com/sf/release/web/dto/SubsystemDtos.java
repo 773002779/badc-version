@@ -3,10 +3,14 @@ package com.sf.release.web.dto;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
+import java.util.List;
+
 /**
  * Request bodies of {@code /subsystems}. Responses reuse
  * {@link com.sf.release.application.SubsystemAppService.SubsystemView} so the web layer
- * never depends on domain entities.
+ * never depends on domain entities. The three attribute fields (slice 4-2) are validated
+ * against the dictionary whitelist / the L1-L3 vocabulary in the application service, so
+ * the DTO layer only guards the sizes.
  */
 public final class SubsystemDtos {
 
@@ -33,7 +37,16 @@ public final class SubsystemDtos {
         String gitUrl,
 
         @Size(max = 128, message = "CODING 项目长度不能超过 128")
-        String codingProject) {
+        String codingProject,
+
+        @Size(max = 16, message = "部署环境编码列表长度不能超过 16")
+        List<String> deployEnvs,
+
+        @Size(max = 64, message = "业务线长度不能超过 64")
+        String businessLine,
+
+        @Size(max = 8, message = "系统等级长度不能超过 8")
+        String level) {
     }
 
     /** Edit form: the same fields plus the lifecycle status. */
@@ -59,6 +72,15 @@ public final class SubsystemDtos {
         String gitUrl,
 
         @Size(max = 128, message = "CODING 项目长度不能超过 128")
-        String codingProject) {
+        String codingProject,
+
+        @Size(max = 16, message = "部署环境编码列表长度不能超过 16")
+        List<String> deployEnvs,
+
+        @Size(max = 64, message = "业务线长度不能超过 64")
+        String businessLine,
+
+        @Size(max = 8, message = "系统等级长度不能超过 8")
+        String level) {
     }
 }

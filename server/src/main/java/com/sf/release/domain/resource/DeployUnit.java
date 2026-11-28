@@ -20,6 +20,10 @@ import java.time.Instant;
  * {@code artifactGroupId}/{@code artifactArtifactId}: the Maven coordinates of the artifact it
  * publishes. A {@code UNIT} ignores them (the service stores {@code null}), so the deployment
  * path is unchanged. The artifact version is not stored here — it is the 变更项 version.
+ *
+ * <p><strong>Unit level (slice 4-2).</strong> {@code level} is the closed {@code L1/L2/L3}
+ * vocabulary or {@code null}; {@code null} means the unit inherits the owning subsystem's
+ * level, which the read models report as the effective level.
  */
 public record DeployUnit(
     Long id,
@@ -40,6 +44,7 @@ public record DeployUnit(
     String tag,
     String artifactGroupId,
     String artifactArtifactId,
+    String level,
     Instant createdAt,
     Instant updatedAt) {
 
@@ -57,6 +62,7 @@ public record DeployUnit(
         tag = trimToNull(tag);
         artifactGroupId = trimToNull(artifactGroupId);
         artifactArtifactId = trimToNull(artifactArtifactId);
+        level = trimToNull(level);
         type = type == null ? UnitType.UNIT : type;
         branchMode = branchMode == null ? BranchMode.STANDARD : branchMode;
         status = status == null ? UnitStatus.ACTIVE : status;

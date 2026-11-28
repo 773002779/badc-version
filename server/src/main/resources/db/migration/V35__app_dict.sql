@@ -26,3 +26,14 @@ INSERT INTO app_dict (dict_type, code, label, sort, created_at, updated_at) VALU
 INSERT INTO role_permission (role, perm) VALUES
   ('ADMIN', 'dict:manage'),
   ('ADMIN', 'window:manage');
+
+-- Slice 4-2: the subsystem attributes governed by the dictionaries above, and the unit
+-- level that inherits the subsystem value when NULL. Appended to the same (not yet
+-- production-applied) migration per the slice rules.
+ALTER TABLE subsystem
+  ADD COLUMN deploy_envs    VARCHAR(256) NULL COMMENT 'CSV of app_dict DEPLOY_ENV codes',
+  ADD COLUMN business_line  VARCHAR(64)  NULL COMMENT 'app_dict BUSINESS_LINE code',
+  ADD COLUMN level          VARCHAR(8)   NOT NULL DEFAULT 'L3' COMMENT 'L1/L2/L3';
+
+ALTER TABLE deploy_unit
+  ADD COLUMN level VARCHAR(8) NULL COMMENT 'NULL = inherit subsystem.level';

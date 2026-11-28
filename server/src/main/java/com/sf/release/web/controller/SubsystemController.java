@@ -59,7 +59,10 @@ public class SubsystemController {
             request.agentId(),
             request.description(),
             request.gitUrl(),
-            request.codingProject())));
+            request.codingProject(),
+            request.deployEnvs(),
+            request.businessLine(),
+            request.level())));
     }
 
     @RequirePerm(Permissions.SETTING_MANAGE)
@@ -73,7 +76,10 @@ public class SubsystemController {
             request.status(),
             request.description(),
             request.gitUrl(),
-            request.codingProject()));
+            request.codingProject(),
+            request.deployEnvs(),
+            request.businessLine(),
+            request.level()));
         return ApiResponse.ok(null);
     }
 }

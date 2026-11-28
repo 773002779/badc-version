@@ -8,6 +8,7 @@ import com.sf.release.application.audit.AuditService;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
 import com.sf.release.domain.audit.AuditAction;
+import com.sf.release.domain.dict.AppDict;
 import com.sf.release.domain.resource.Subsystem;
 import com.sf.release.domain.resource.SubsystemStatus;
 import com.sf.release.infra.repo.AppUserRepository;
@@ -18,10 +19,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Subsystem management use cases: create, update, detail and keyword paging.
@@ -44,14 +48,20 @@ public class SubsystemAppService {
     private static final int CODING_PROJECT_MAX_LENGTH = 128;
     private static final int MAX_PAGE_SIZE = 100;
 
+    /** The closed subsystem level vocabulary (slice 4-2); {@code null} input means the default. */
+    private static final List<String> LEVELS = List.of("L1", "L2", "L3");
+    private static final String DEFAULT_LEVEL = "L3";
+
     private final SubsystemMapper subsystemMapper;
     private final AppUserRepository appUserRepository;
+    private final DictAppService dictService;
     private final AuditService audit;
 
     public SubsystemAppService(SubsystemMapper subsystemMapper, AppUserRepository appUserRepository,
-                               AuditService audit) {
+                               DictAppService dictService, AuditService audit) {
         this.subsystemMapper = subsystemMapper;
         this.appUserRepository = appUserRepository;
+        this.dictService = dictService;
         this.audit = audit;
     }
 
@@ -70,10 +80,12 @@ public class SubsystemAppService {
         String gitUrl = requireMaxLength(cmd.gitUrl(), GIT_URL_MAX_LENGTH, "gitUrl", "Git 仓库地址");
         String codingProject = requireMaxLength(
             cmd.codingProject(), CODING_PROJECT_MAX_LENGTH, "codingProject", "CODING 项目");
+        Attrs attrs = validateAttrs(cmd.deployEnvs(), cmd.businessLine(), cmd.level());
 
         Instant now = Instant.now();
         Subsystem subsystem = new Subsystem(null, name, ownerId, agentId, SubsystemStatus.ACTIVE,
-            description, gitUrl, codingProject, now, now);
+            description, gitUrl, codingProject, attrs.deployEnvs(), attrs.businessLine(),
+            attrs.level(), now, now);
         SubsystemPO po = SubsystemPO.of(subsystem);
         try {
             subsystemMapper.insert(po);
@@ -116,6 +128,7 @@ public class SubsystemAppService {
         String gitUrl = requireMaxLength(cmd.gitUrl(), GIT_URL_MAX_LENGTH, "gitUrl", "Git 仓库地址");
         String codingProject = requireMaxLength(
             cmd.codingProject(), CODING_PROJECT_MAX_LENGTH, "codingProject", "CODING 项目");
+        Attrs attrs = validateAttrs(cmd.deployEnvs(), cmd.businessLine(), cmd.level());
 
         int rows;
         try {
@@ -128,6 +141,9 @@ public class SubsystemAppService {
                 .set(SubsystemPO::getDescription, description)
                 .set(SubsystemPO::getGitUrl, gitUrl)
                 .set(SubsystemPO::getCodingProject, codingProject)
+                .set(SubsystemPO::getDeployEnvs, csv(attrs.deployEnvs()))
+                .set(SubsystemPO::getBusinessLine, attrs.businessLine())
+                .set(SubsystemPO::getLevel, attrs.level())
                 .set(SubsystemPO::getUpdatedAt, Instant.now()));
         } catch (DuplicateKeyException ex) {
             // Concurrent rename won the unique-key race after our pre-check.
@@ -289,27 +305,115 @@ public class SubsystemAppService {
             subsystem.description(),
             subsystem.gitUrl(),
             subsystem.codingProject(),
+            subsystem.deployEnvs(),
+            subsystem.businessLine(),
+            subsystem.level(),
             subsystem.createdAt(),
             subsystem.updatedAt());
     }
 
-    /** Create command. The three-argument shorthand leaves the detail fields empty. */
+    /**
+     * Validates the three subsystem attributes (slice 4-2). {@code level} accepts the closed
+     * {@code L1/L2/L3} vocabulary and defaults to {@code L3} when blank; {@code deployEnvs} and
+     * {@code businessLine} are checked code by code against the enabled entries of the
+     * dictionary domain ({@link DictAppService#list} is the whitelist, so a disabled entry is
+     * rejected at the same moment it disappears from the picker). An empty env list is stored
+     * as {@code null} CSV.
+     */
+    private Attrs validateAttrs(List<String> deployEnvs, String businessLine, String level) {
+        String normalizedLevel = normalizeLevel(level);
+        List<String> envs = validateDeployEnvs(deployEnvs);
+        String line = trimToNull(businessLine);
+        if (line != null && !dictCodes(AppDict.TYPE_BUSINESS_LINE).contains(line)) {
+            throw new BizException(BizError.PARAM_INVALID, "业务线不在字典中：" + line,
+                Map.of("businessLine", line));
+        }
+        return new Attrs(envs, line, normalizedLevel);
+    }
+
+    private List<String> validateDeployEnvs(List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        Set<String> whitelist = dictCodes(AppDict.TYPE_DEPLOY_ENV);
+        List<String> codes = new ArrayList<>();
+        for (String code : raw) {
+            String trimmed = trimToNull(code);
+            if (trimmed == null) {
+                continue;
+            }
+            if (!whitelist.contains(trimmed)) {
+                throw new BizException(BizError.PARAM_INVALID, "部署环境不在字典中：" + trimmed,
+                    Map.of("deployEnvs", trimmed));
+            }
+            if (!codes.contains(trimmed)) {
+                codes.add(trimmed);
+            }
+        }
+        return List.copyOf(codes);
+    }
+
+    private static String normalizeLevel(String raw) {
+        String level = trimToNull(raw);
+        if (level == null) {
+            return DEFAULT_LEVEL;
+        }
+        String normalized = level.toUpperCase(Locale.ROOT);
+        if (!LEVELS.contains(normalized)) {
+            throw new BizException(BizError.PARAM_INVALID, "系统等级只能是 L1/L2/L3：" + level,
+                Map.of("level", level));
+        }
+        return normalized;
+    }
+
+    /** The enabled dictionary codes of one type — exactly what the pickers show. */
+    private Set<String> dictCodes(String dictType) {
+        return dictService.list(dictType).stream()
+            .map(DictAppService.DictView::code)
+            .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /** The CSV column never stores an empty string: an empty list becomes {@code null}. */
+    private static String csv(List<String> codes) {
+        return codes == null || codes.isEmpty() ? null : String.join(",", codes);
+    }
+
+    /** The validated attribute triple shared by create and update. */
+    private record Attrs(List<String> deployEnvs, String businessLine, String level) {
+    }
+
+    /**
+     * Create command. The three-argument shorthand leaves the detail fields empty; the
+     * pre-V35 six-argument form leaves the new attribute fields empty (level defaults
+     * to {@code L3} on save).
+     */
     public record CreateCmd(
         String name,
         String ownerId,
         String agentId,
         String description,
         String gitUrl,
-        String codingProject) {
+        String codingProject,
+        List<String> deployEnvs,
+        String businessLine,
+        String level) {
 
         public CreateCmd(String name, String ownerId, String agentId) {
-            this(name, ownerId, agentId, null, null, null);
+            this(name, ownerId, agentId, null, null, null, null, null, null);
+        }
+
+        /** The pre-V35 form: no subsystem attributes. */
+        public CreateCmd(String name, String ownerId, String agentId, String description,
+                         String gitUrl, String codingProject) {
+            this(name, ownerId, agentId, description, gitUrl, codingProject, null, null, null);
         }
     }
 
     /**
      * Update command: full replacement of the editable fields. A null or blank
-     * {@code status} keeps the current status; a null nullable text field clears it.
+     * {@code status} keeps the current status; a null nullable text field clears it; the
+     * three attributes are replaced as a whole (a null {@code businessLine} clears it, a
+     * null {@code level} resets it to {@code L3}).
      */
     public record UpdateCmd(
         String name,
@@ -318,14 +422,24 @@ public class SubsystemAppService {
         String status,
         String description,
         String gitUrl,
-        String codingProject) {
+        String codingProject,
+        List<String> deployEnvs,
+        String businessLine,
+        String level) {
 
         public UpdateCmd(String name, String ownerId, String agentId) {
-            this(name, ownerId, agentId, null, null, null, null);
+            this(name, ownerId, agentId, null, null, null, null, null, null, null);
         }
 
         public UpdateCmd(String name, String ownerId, String agentId, String status) {
-            this(name, ownerId, agentId, status, null, null, null);
+            this(name, ownerId, agentId, status, null, null, null, null, null, null);
+        }
+
+        /** The pre-V35 form: the three attributes are left empty (level resets to L3). */
+        public UpdateCmd(String name, String ownerId, String agentId, String status,
+                         String description, String gitUrl, String codingProject) {
+            this(name, ownerId, agentId, status, description, gitUrl, codingProject,
+                null, null, null);
         }
     }
 
@@ -351,6 +465,9 @@ public class SubsystemAppService {
         String description,
         String gitUrl,
         String codingProject,
+        List<String> deployEnvs,
+        String businessLine,
+        String level,
         Instant createdAt,
         Instant updatedAt) {
     }

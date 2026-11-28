@@ -7,11 +7,15 @@ import com.sf.release.domain.resource.Subsystem;
 import com.sf.release.domain.resource.SubsystemStatus;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Persistence object for {@code subsystem}. Column names are derived from the camel-case
  * fields (map-underscore-to-camel-case is enabled globally); {@code status} is stored as
- * the uppercase enum name.
+ * the uppercase enum name. {@code deploy_envs} is the CSV of the selected DEPLOY_ENV
+ * dictionary codes ({@code null} when the list is empty), {@code business_line} one
+ * BUSINESS_LINE code, and {@code level} the closed {@code L1/L2/L3} vocabulary.
  */
 @TableName("subsystem")
 public class SubsystemPO {
@@ -26,6 +30,9 @@ public class SubsystemPO {
     private String description;
     private String gitUrl;
     private String codingProject;
+    private String deployEnvs;
+    private String businessLine;
+    private String level;
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -39,6 +46,9 @@ public class SubsystemPO {
         po.description = subsystem.description();
         po.gitUrl = subsystem.gitUrl();
         po.codingProject = subsystem.codingProject();
+        po.deployEnvs = joinCsv(subsystem.deployEnvs());
+        po.businessLine = subsystem.businessLine();
+        po.level = subsystem.level();
         po.createdAt = subsystem.createdAt();
         po.updatedAt = subsystem.updatedAt();
         return po;
@@ -46,7 +56,26 @@ public class SubsystemPO {
 
     public Subsystem toDomain() {
         return new Subsystem(id, name, ownerId, agentId, status(), description, gitUrl,
-            codingProject, createdAt, updatedAt);
+            codingProject, splitCsv(deployEnvs), businessLine, level, createdAt, updatedAt);
+    }
+
+    /** The CSV column never stores an empty string: an empty list becomes {@code null}. */
+    private static String joinCsv(List<String> codes) {
+        return codes == null || codes.isEmpty() ? null : String.join(",", codes);
+    }
+
+    private static List<String> splitCsv(String csv) {
+        if (csv == null || csv.isBlank()) {
+            return List.of();
+        }
+        List<String> codes = new ArrayList<>();
+        for (String code : csv.split(",")) {
+            String trimmed = code.trim();
+            if (!trimmed.isEmpty()) {
+                codes.add(trimmed);
+            }
+        }
+        return List.copyOf(codes);
     }
 
     private SubsystemStatus status() {
@@ -117,6 +146,33 @@ public class SubsystemPO {
 
     public void setCodingProject(String codingProject) {
         this.codingProject = codingProject;
+    }
+
+    /** CSV of the selected DEPLOY_ENV dictionary codes; {@code null} when none is selected. */
+    public String getDeployEnvs() {
+        return deployEnvs;
+    }
+
+    public void setDeployEnvs(String deployEnvs) {
+        this.deployEnvs = deployEnvs;
+    }
+
+    /** One BUSINESS_LINE dictionary code, or {@code null} when unset. */
+    public String getBusinessLine() {
+        return businessLine;
+    }
+
+    public void setBusinessLine(String businessLine) {
+        this.businessLine = businessLine;
+    }
+
+    /** The closed {@code L1/L2/L3} vocabulary; never {@code null} (the column defaults to L3). */
+    public String getLevel() {
+        return level;
+    }
+
+    public void setLevel(String level) {
+        this.level = level;
     }
 
     public Instant getCreatedAt() {

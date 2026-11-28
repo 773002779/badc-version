@@ -39,6 +39,8 @@ public class DeployUnitPO {
     /** LIB only (V29): the Maven coordinates of the published artifact; NULL for a UNIT. */
     private String artifactGroupId;
     private String artifactArtifactId;
+    /** Slice 4-2: NULL = inherit subsystem.level. */
+    private String level;
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -62,6 +64,7 @@ public class DeployUnitPO {
         po.tag = unit.tag();
         po.artifactGroupId = unit.artifactGroupId();
         po.artifactArtifactId = unit.artifactArtifactId();
+        po.level = unit.level();
         po.createdAt = unit.createdAt();
         po.updatedAt = unit.updatedAt();
         return po;
@@ -70,7 +73,7 @@ public class DeployUnitPO {
     public DeployUnit toDomain() {
         return new DeployUnit(id, subsystemId, name, type(), du, ownerId, frameworkTemplate,
             branchMode(), status(), description, modulePath, deployType, imageType, imageName,
-            module, tag, artifactGroupId, artifactArtifactId, createdAt, updatedAt);
+            module, tag, artifactGroupId, artifactArtifactId, level, createdAt, updatedAt);
     }
 
     private UnitType type() {
@@ -233,6 +236,15 @@ public class DeployUnitPO {
 
     public void setArtifactArtifactId(String artifactArtifactId) {
         this.artifactArtifactId = artifactArtifactId;
+    }
+
+    /** Slice 4-2: {@code null} means the unit inherits the subsystem's level. */
+    public String getLevel() {
+        return level;
+    }
+
+    public void setLevel(String level) {
+        this.level = level;
     }
 
     public Instant getCreatedAt() {

@@ -36,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -92,6 +93,9 @@ public class UnitAppService {
 
     private static final List<TaskKind> PUBLISH_REQUIRED =
         List.of(TaskKind.BUILD, TaskKind.TEST_DEPLOY, TaskKind.PROD_DEPLOY);
+
+    /** The closed unit level vocabulary (slice 4-2); null input means "inherit the subsystem". */
+    private static final List<String> LEVELS = List.of("L1", "L2", "L3");
 
     private final DeployUnitMapper unitMapper;
     private final EnvDeMapper envDeMapper;
@@ -161,7 +165,7 @@ public class UnitAppService {
         DeployUnit unit = new DeployUnit(null, cmd.subsystemId(), name, type, du, ownerId,
             frameworkTemplate, branchMode, UnitStatus.ACTIVE, description, modulePath,
             deployType, imageType, imageName, module, tag, coordinates.groupId(),
-            coordinates.artifactId(), now, now);
+            coordinates.artifactId(), null, now, now);
         DeployUnitPO po = DeployUnitPO.of(unit);
         try {
             unitMapper.insert(po);
@@ -225,6 +229,7 @@ public class UnitAppService {
         String tag = optionalMaxLength(cmd.tag(), TAG_MAX_LENGTH, "tag", "标签");
         ArtifactCoordinates coordinates = artifactCoordinates(
             type, cmd.artifactGroupId(), cmd.artifactArtifactId());
+        String level = normalizeLevel(cmd.level());
 
         int rows;
         try {
@@ -246,6 +251,7 @@ public class UnitAppService {
                 .set(DeployUnitPO::getTag, tag)
                 .set(DeployUnitPO::getArtifactGroupId, coordinates.groupId())
                 .set(DeployUnitPO::getArtifactArtifactId, coordinates.artifactId())
+                .set(DeployUnitPO::getLevel, level)
                 .set(DeployUnitPO::getUpdatedAt, Instant.now()));
         } catch (DuplicateKeyException ex) {
             throw duplicateName(name);
@@ -278,7 +284,8 @@ public class UnitAppService {
     }
 
     public UnitView get(long id) {
-        return toView(loadScoped(id));
+        DeployUnit unit = loadScoped(id);
+        return toView(unit, subsystemLevel(unit.subsystemId()));
     }
 
     /**
@@ -312,8 +319,9 @@ public class UnitAppService {
 
         Page<DeployUnitPO> page = unitMapper.selectPage(
             new Page<>(query.pageNo(), query.pageSize()), wrapper);
+        Map<Long, String> subsystemLevels = subsystemLevels(page.getRecords());
         List<UnitView> records = page.getRecords().stream()
-            .map(po -> toView(po.toDomain()))
+            .map(po -> toView(po.toDomain(), subsystemLevels.get(po.getSubsystemId())))
             .toList();
         return new PageResult<>(page.getTotal(), page.getCurrent(), page.getSize(), records);
     }
@@ -668,13 +676,59 @@ public class UnitAppService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private static UnitView toView(DeployUnit unit) {
+    /**
+     * The owning subsystem's level, or {@code null} when the row is gone (a detached unit keeps
+     * no effective level). The column is NOT NULL DEFAULT 'L3', so this is a legacy guard only.
+     */
+    private String subsystemLevel(long subsystemId) {
+        SubsystemPO subsystem = subsystemMapper.selectById(subsystemId);
+        return subsystem == null ? null : subsystem.getLevel();
+    }
+
+    /** The subsystem levels of the page's rows, loaded in one batch instead of per row. */
+    private Map<Long, String> subsystemLevels(List<DeployUnitPO> rows) {
+        Set<Long> subsystemIds = new LinkedHashSet<>();
+        for (DeployUnitPO row : rows) {
+            if (row.getSubsystemId() != null) {
+                subsystemIds.add(row.getSubsystemId());
+            }
+        }
+        if (subsystemIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> levels = new HashMap<>();
+        for (SubsystemPO subsystem : subsystemMapper.selectBatchIds(subsystemIds)) {
+            levels.put(subsystem.getId(), subsystem.getLevel());
+        }
+        return levels;
+    }
+
+    /**
+     * Validates the unit level (slice 4-2): the closed {@code L1/L2/L3} vocabulary, where
+     * null/blank means "inherit the owning subsystem's level" and is stored as {@code null}.
+     */
+    private static String normalizeLevel(String raw) {
+        String level = trimToNull(raw);
+        if (level == null) {
+            return null;
+        }
+        String normalized = level.toUpperCase(Locale.ROOT);
+        if (!LEVELS.contains(normalized)) {
+            throw new BizException(BizError.PARAM_INVALID, "部署单元等级只能是 L1/L2/L3：" + level,
+                Map.of("level", level));
+        }
+        return normalized;
+    }
+
+    private static UnitView toView(DeployUnit unit, String subsystemLevel) {
+        String effectiveLevel = unit.level() != null ? unit.level() : subsystemLevel;
         return new UnitView(
             unit.id(), unit.subsystemId(), unit.name(), unit.type().name(), unit.du(),
             unit.ownerId(), unit.frameworkTemplate(), unit.branchMode().name(),
             unit.status().name(), unit.description(), unit.modulePath(), unit.deployType(),
             unit.imageType(), unit.imageName(), unit.module(), unit.tag(),
             unit.artifactGroupId(), unit.artifactArtifactId(),
+            unit.level(), effectiveLevel,
             unit.createdAt(), unit.updatedAt());
     }
 
@@ -719,7 +773,10 @@ public class UnitAppService {
         }
     }
 
-    /** Update command: full replacement of the editable fields, subsystem is immutable. */
+    /**
+     * Update command: full replacement of the editable fields, subsystem is immutable. A
+     * null {@code level} clears the own level, so the unit inherits the subsystem's.
+     */
     public record UpdateCmd(
         String name,
         String type,
@@ -736,11 +793,12 @@ public class UnitAppService {
         String module,
         String tag,
         String artifactGroupId,
-        String artifactArtifactId) {
+        String artifactArtifactId,
+        String level) {
 
         public UpdateCmd(String name, String ownerId) {
             this(name, null, null, ownerId, null, null, null, null, null, null, null, null,
-                null, null, null, null);
+                null, null, null, null, null);
         }
 
         /** The pre-V29 form: no artifact coordinates (a deployment unit ignores them anyway). */
@@ -749,7 +807,18 @@ public class UnitAppService {
                          String description, String modulePath, String deployType, String imageType,
                          String imageName, String module, String tag) {
             this(name, type, du, ownerId, frameworkTemplate, branchMode, status, description,
-                modulePath, deployType, imageType, imageName, module, tag, null, null);
+                modulePath, deployType, imageType, imageName, module, tag, null, null, null);
+        }
+
+        /** The pre-slice-4-2 form: no level (the unit keeps inheriting the subsystem's). */
+        public UpdateCmd(String name, String type, String du, String ownerId,
+                         String frameworkTemplate, String branchMode, String status,
+                         String description, String modulePath, String deployType, String imageType,
+                         String imageName, String module, String tag, String artifactGroupId,
+                         String artifactArtifactId) {
+            this(name, type, du, ownerId, frameworkTemplate, branchMode, status, description,
+                modulePath, deployType, imageType, imageName, module, tag, artifactGroupId,
+                artifactArtifactId, null);
         }
     }
 
@@ -808,7 +877,11 @@ public class UnitAppService {
         }
     }
 
-    /** Read model exposed to the web layer. */
+    /**
+     * Read model exposed to the web layer. {@code level} is the unit's own level (null when it
+     * carries none); {@code effectiveLevel} is the own level or, when the unit inherits, the
+     * owning subsystem's level.
+     */
     public record UnitView(
         long id,
         long subsystemId,
@@ -828,6 +901,8 @@ public class UnitAppService {
         String tag,
         String artifactGroupId,
         String artifactArtifactId,
+        String level,
+        String effectiveLevel,
         Instant createdAt,
         Instant updatedAt) {
     }
