@@ -49,7 +49,13 @@ type RoleDef = (typeof MATRIX_ROLES)[number]
 const LEVELS = ['L1', 'L2', 'L3'] as const
 const CHANGE_CONFIRM = '变更立即生效，并将通知该角色的当前成员'
 
-/** The manager that owns one role when the caller can neither edit nor hand it over. */
+/**
+ * The manager that owns one role when the caller can neither edit nor hand it over.
+ *
+ * This must mirror the backend `SubsystemAuthority.MANAGERS` map
+ * (`server/src/main/java/com/sf/release/application/SubsystemAuthority.java`): target role → the
+ * roles that may fully replace it. Keep both in sync whenever the authority contract changes.
+ */
 const MANAGER_OF: Record<MatrixRoleName, MatrixRoleName> = {
   PM: 'PRIMARY_OPS',
   PRODUCT: 'DEV_LEAD',
@@ -133,9 +139,11 @@ const filledRoleCount = computed(
   () => Object.values(draft.value).filter((members) => members.length > 0).length
 )
 
-const matrixSubtitle = computed(() =>
-  matrixReady.value ? `已设置 ${filledRoleCount.value} / ${MATRIX_ROLES.length} 个角色` : '读取中…'
-)
+const matrixSubtitle = computed(() => {
+  if (matrixError.value) return '读取失败'
+  if (!matrixReady.value) return '读取中…'
+  return `已设置 ${filledRoleCount.value} / ${MATRIX_ROLES.length} 个角色`
+})
 
 function roleLabel(role: string): string {
   return MATRIX_ROLES.find((item) => item.role === role)?.label ?? role
@@ -273,25 +281,44 @@ async function confirmChange(title: string): Promise<boolean> {
   }
 }
 
-/** True when the desired members drop one of the persisted holders (a real removal). */
+/**
+ * True when the desired members drop one of the persisted holders (a real removal).
+ *
+ * Only a successful matrix read fills `serverMembers`; before that an empty map is not the server
+ * truth. Fail safe by treating the change as a removal so no caller can silently drop holders.
+ */
 function removesAnyone(role: string, desired: string[]): boolean {
+  if (!matrixReady.value) return true
   const current = serverMembers.value[role] ?? []
   const wanted = new Set(desired.map((id) => id.toLowerCase()))
   return current.some((member) => !wanted.has(member.userId.toLowerCase()))
 }
 
 async function saveFull(role: string) {
+  // Hard gate: without a loaded matrix the draft is empty, so a save would replace the whole role.
+  if (!matrixReady.value || matrixLoading.value || isSaving(role)) return
   const systemId = props.subsystemId
   const desired = memberIds(role)
-  if (removesAnyone(role, desired) && !(await confirmChange(`保存${roleLabel(role)}`))) return
+  // Mark saving before the confirm so a second click cannot open a duplicate request window.
   setSaving(role, true)
+  if (removesAnyone(role, desired)) {
+    const confirmed = await confirmChange(`保存${roleLabel(role)}`)
+    if (!confirmed) {
+      setSaving(role, false)
+      return
+    }
+  }
+  if (!matrixReady.value || props.subsystemId !== systemId) {
+    setSaving(role, false)
+    return
+  }
   try {
     const saved = await saveMatrixRole(systemId, role, desired)
     if (props.subsystemId !== systemId) return
     markClean(role)
     applyMatrix(saved, true)
     ElMessage.success(`${roleLabel(role)}已保存`)
-    await refreshAfterChange(systemId)
+    await refreshAfterChange()
     if (props.subsystemId === systemId) emit('changed')
   } catch (e) {
     if (props.subsystemId === systemId) {
@@ -302,9 +329,8 @@ async function saveFull(role: string) {
   }
 }
 
-async function refreshAfterChange(systemId: number) {
+async function refreshAfterChange() {
   await Promise.all([loadMatrix(true), loadCaps()])
-  if (props.subsystemId !== systemId) return
 }
 
 // ------------------------------------------------------------- self handover
@@ -324,6 +350,8 @@ function openHandover(role: string) {
 }
 
 async function submitHandover() {
+  // Hard gate: without a loaded matrix `serverMembers` is empty and the handover math is wrong.
+  if (!matrixReady.value || matrixLoading.value || handoverSaving.value) return
   const role = handoverRole.value
   if (!role) return
   const picked = handoverPick.value.trim()
@@ -340,16 +368,24 @@ async function submitHandover() {
     return
   }
   const desired = [...others.map((member) => member.userId), picked]
-  if (!(await confirmChange(`移交${handoverRoleLabel.value}`))) return
-
+  // Mark saving before the confirm so a second click cannot issue a duplicate handover.
   handoverSaving.value = true
+  if (!(await confirmChange(`移交${handoverRoleLabel.value}`))) {
+    handoverSaving.value = false
+    return
+  }
+  if (!matrixReady.value || props.subsystemId !== systemId) {
+    handoverSaving.value = false
+    return
+  }
+
   try {
     await saveMatrixRole(systemId, role, desired)
     if (props.subsystemId !== systemId) return
     handoverOpen.value = false
     markClean(role)
     ElMessage.success(`${handoverRoleLabel.value}已移交`)
-    await refreshAfterChange(systemId)
+    await refreshAfterChange()
     if (props.subsystemId === systemId) emit('changed')
   } catch (e) {
     if (props.subsystemId === systemId) {
@@ -400,6 +436,8 @@ async function saveLevelChange() {
     levelValue.value = levelDraft.value
     ElMessage.success('系统级别已保存')
     await loadCaps()
+    // `loadCaps` may have spanned a system switch; never emit for the previous system.
+    if (props.subsystemId !== systemId) return
     emit('changed')
   } catch (e) {
     if (props.subsystemId === systemId) {
@@ -412,11 +450,14 @@ async function saveLevelChange() {
 
 // ------------------------------------------------------------------ loading
 
+let capsToken = 0
+
 async function loadCaps() {
   const systemId = props.subsystemId
+  const token = ++capsToken
   try {
     const capabilities = await getCapabilities(systemId)
-    if (props.subsystemId !== systemId) return
+    if (token !== capsToken || props.subsystemId !== systemId) return
     currentCaps.value = capabilities
   } catch {
     // Keep the last known capabilities; the parent still owns the page-level error.
@@ -430,6 +471,10 @@ function resetPanel() {
   savingRoles.value = []
   matrixReady.value = false
   matrixError.value = null
+  handoverOpen.value = false
+  handoverRole.value = ''
+  handoverPick.value = ''
+  userOptions.value = []
   levelValue.value = ''
   levelDraft.value = 'L3'
   levelLoaded.value = false
@@ -497,7 +542,7 @@ defineExpose({ reload: loadPanel })
             type="primary"
             size="small"
             :loading="levelSaving"
-            :disabled="levelLoading || !levelLoaded"
+            :disabled="levelLoading || !levelLoaded || levelDraft === levelValue"
             @click="saveLevelChange"
           >
             保存
@@ -542,7 +587,7 @@ defineExpose({ reload: loadPanel })
         <el-button size="small" @click="retryLoad">重试</el-button>
       </div>
 
-      <div v-if="matrixLoading && !matrixReady" class="matrix-loading">
+      <div v-else-if="!matrixReady" class="matrix-loading">
         <el-skeleton :rows="6" animated />
       </div>
 
@@ -637,7 +682,7 @@ defineExpose({ reload: loadPanel })
                   type="primary"
                   size="small"
                   :loading="isSaving(roleDef.role)"
-                  :disabled="!isDirty(roleDef.role)"
+                  :disabled="!isDirty(roleDef.role) || matrixLoading"
                   @click="saveFull(roleDef.role)"
                 >
                   保存
@@ -648,6 +693,7 @@ defineExpose({ reload: loadPanel })
                   class="matrix-handover"
                   :class="`matrix-handover-${roleDef.role}`"
                   size="small"
+                  :disabled="matrixLoading"
                   @click="openHandover(roleDef.role)"
                 >
                   移交
