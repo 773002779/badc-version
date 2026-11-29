@@ -37,12 +37,17 @@ import KeyValue from './KeyValue.vue'
  * `CapabilitiesView.canEditWindow`) override the `/me` probe. Leaving it undefined keeps the old
  * behaviour for the unit page, which has no capabilities response.
  */
-const props = defineProps<{
-  scope: 'SUBSYSTEM' | 'UNIT'
-  scopeId: number
-  /** `undefined` = probe `/me`; a boolean is the caller's already-known `window:manage` answer. */
-  canEdit?: boolean
-}>()
+// `default: undefined` is required: without it Vue's Boolean casting turns an absent prop into
+// `false`, which would disable the `/me` probe for callers that do not pass `can-edit` at all.
+const props = withDefaults(
+  defineProps<{
+    scope: 'SUBSYSTEM' | 'UNIT'
+    scopeId: number
+    /** `undefined` = probe `/me`; a boolean is the caller's already-known `window:manage` answer. */
+    canEdit?: boolean
+  }>(),
+  { canEdit: undefined }
+)
 
 const emit = defineEmits<{ changed: [] }>()
 
