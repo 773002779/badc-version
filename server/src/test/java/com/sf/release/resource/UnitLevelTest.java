@@ -39,7 +39,9 @@ class UnitLevelTest {
 
     @BeforeEach
     void resetFixtures() {
-        TestUserContext.allUnits("ul-admin");
+        // The subsystem is created through the service, which records the caller as its
+        // PRIMARY_OPS: the installed caller must be an active app_user and unrestricted on units.
+        TestUserContext.allUnits(OWNER);
         jdbc.update("DELETE FROM env_de");
         jdbc.update("DELETE FROM coding_task_binding");
         jdbc.update("DELETE FROM deploy_unit");

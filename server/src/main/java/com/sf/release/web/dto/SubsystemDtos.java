@@ -46,7 +46,19 @@ public final class SubsystemDtos {
         String businessLine,
 
         @Size(max = 8, message = "系统等级长度不能超过 8")
-        String level) {
+        String level,
+
+        @Size(max = 16, message = "初始角色数量不能超过 16")
+        List<InitialRoleRequest> initialRoles) {
+    }
+
+    /** One optional initial duty-matrix assignment of the create form. */
+    public record InitialRoleRequest(
+        @Size(max = 32, message = "初始角色长度不能超过 32")
+        String role,
+
+        @Size(max = 32, message = "初始角色成员长度不能超过 32")
+        String userId) {
     }
 
     /** Edit form: the same fields plus the lifecycle status. */

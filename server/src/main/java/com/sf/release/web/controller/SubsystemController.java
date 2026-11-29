@@ -2,6 +2,7 @@ package com.sf.release.web.controller;
 
 import com.sf.release.application.SubsystemAppService;
 import com.sf.release.application.SubsystemAppService.CreateCmd;
+import com.sf.release.application.SubsystemAppService.InitialRole;
 import com.sf.release.application.SubsystemAppService.PageQuery;
 import com.sf.release.application.SubsystemAppService.PageResult;
 import com.sf.release.application.SubsystemAppService.SubsystemView;
@@ -10,6 +11,7 @@ import com.sf.release.common.ApiResponse;
 import com.sf.release.common.security.Permissions;
 import com.sf.release.common.security.RequirePerm;
 import com.sf.release.web.dto.SubsystemDtos.CreateSubsystemRequest;
+import com.sf.release.web.dto.SubsystemDtos.InitialRoleRequest;
 import com.sf.release.web.dto.SubsystemDtos.UpdateSubsystemRequest;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,11 +23,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 /**
  * 系统管理 endpoints. Every handler is authenticated by {@code PermissionInterceptor};
- * mutations additionally require the {@code setting:manage} permission point, because
- * resource administration is an ADMIN responsibility in phase 1. Read endpoints are open
- * to any authenticated employee.
+ * creation requires {@code system:create} (V40: OPS / OPS_LEAD) because the creator becomes the
+ * new system's {@code PRIMARY_OPS}, while editing requires {@code setting:manage}. Read
+ * endpoints are open to any authenticated employee.
  */
 @RestController
 @RequestMapping("/subsystems")
@@ -54,7 +58,7 @@ public class SubsystemController {
         return ApiResponse.ok(subsystemAppService.get(id));
     }
 
-    @RequirePerm(Permissions.SETTING_MANAGE)
+    @RequirePerm(Permissions.SYSTEM_CREATE)
     @PostMapping
     public ApiResponse<Long> create(@Valid @RequestBody CreateSubsystemRequest request) {
         return ApiResponse.ok(subsystemAppService.create(new CreateCmd(
@@ -66,7 +70,13 @@ public class SubsystemController {
             request.codingProject(),
             request.deployEnvs(),
             request.businessLine(),
-            request.level())));
+            request.level(),
+            initialRoles(request.initialRoles()))));
+    }
+
+    private static List<InitialRole> initialRoles(List<InitialRoleRequest> requests) {
+        return requests == null ? null
+            : requests.stream().map(r -> new InitialRole(r.role(), r.userId())).toList();
     }
 
     @RequirePerm(Permissions.SETTING_MANAGE)

@@ -288,7 +288,7 @@ class PermissionInterceptorTest {
 
     @Test
     void admin_role_holds_only_setting_manage() {
-        assertThat(Permissions.ALL).hasSize(18);
+        assertThat(Permissions.ALL).hasSize(19);
         // V39: the global ADMIN role is personnel/platform configuration only. Every business
         // operation (release, gates, production control, freeze, waiver, rollback) comes from the
         // duty matrix; a role_permission row for ADMIN would be a fail-open drift.

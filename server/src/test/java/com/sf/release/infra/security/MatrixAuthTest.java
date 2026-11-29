@@ -37,7 +37,11 @@ class MatrixAuthTest {
         // Endpoint tests that predate the matrix re-grant the platform permissions V38 removed
         // (freeze/unfreeze, gate:waive) in their own setup. Restore the migrated baseline so the
         // exact-set assertion below measures the merge, not a leftover row from another class.
-        jdbc.update("DELETE FROM role_permission WHERE role <> 'ADMIN' AND perm <> 'control:approve'");
+        // V40's system:create grant is a shipped platform point with no matrix role, so it is
+        // deliberately preserved (the creation test and the every-point-has-a-holder test rely
+        // on the migrated seed staying intact).
+        jdbc.update("DELETE FROM role_permission WHERE role <> 'ADMIN' AND perm <> 'control:approve'"
+            + " AND perm <> 'system:create'");
     }
 
     @Test
@@ -152,7 +156,8 @@ class MatrixAuthTest {
         CurrentUser user = provider.authenticate("mx-union").orElseThrow();
 
         assertThat(user.perms()).containsExactlyInAnyOrder(
-            Permissions.CONTROL_APPROVE, // the only surviving global OPS_LEAD point (V38 exemption)
+            Permissions.CONTROL_APPROVE, // the only surviving V38-exempt global OPS_LEAD point
+            Permissions.SYSTEM_CREATE,   // V40 platform grant held by the global OPS_LEAD role
             Permissions.CONTROL_EXECUTE_PROD, Permissions.ROLLBACK_CREATE,
             Permissions.ROLLBACK_EXECUTE);
     }

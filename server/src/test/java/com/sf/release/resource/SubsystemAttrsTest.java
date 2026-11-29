@@ -8,6 +8,7 @@ import com.sf.release.application.SubsystemAppService.UpdateCmd;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
 import com.sf.release.dict.DictAppServiceTest;
+import com.sf.release.infra.security.TestUserContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -54,6 +56,9 @@ class SubsystemAttrsTest {
         givenDict("DEPLOY_ENV", "PRIVATE", "私有云", 2, 1);
         givenDict("DEPLOY_ENV", "GOOGLE", "谷歌云", 3, 0);
         givenDict("BUSINESS_LINE", "ALI", "阿里", 1, 1);
+        // Creation records the caller as PRIMARY_OPS, so a service-level test installs an
+        // active caller; the HTTP seam normally authenticates one.
+        TestUserContext.as(OWNER, Set.of(), Set.of());
     }
 
     @AfterEach

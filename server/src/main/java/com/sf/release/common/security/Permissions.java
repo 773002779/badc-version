@@ -35,6 +35,12 @@ public final class Permissions {
      * {@code setting:manage}.
      */
     public static final String WINDOW_MANAGE = "window:manage";
+    /**
+     * Creates a subsystem. Creation happens before a duty matrix exists, so this is a platform
+     * grant (V40: OPS / OPS_LEAD), not a matrix-derived operation permission. ADMIN deliberately
+     * does not hold it; the creator becomes the new system's PRIMARY_OPS.
+     */
+    public static final String SYSTEM_CREATE = "system:create";
 
     /** All permission points; handy for seed verification and settings screens. */
     public static final Set<String> ALL = Set.of(
@@ -43,7 +49,7 @@ public final class Permissions {
         CONTROL_SUBMIT_PROD, CONTROL_EXECUTE_PROD, CONTROL_APPROVE,
         CONTROL_FREEZE, CONTROL_UNFREEZE,
         ROLLBACK_CREATE, ROLLBACK_EXECUTE, LOCK_FORCE_RELEASE, SETTING_MANAGE,
-        DICT_MANAGE, WINDOW_MANAGE);
+        DICT_MANAGE, WINDOW_MANAGE, SYSTEM_CREATE);
 
     private Permissions() {
     }

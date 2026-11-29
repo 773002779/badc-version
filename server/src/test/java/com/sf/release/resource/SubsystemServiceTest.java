@@ -8,6 +8,8 @@ import com.sf.release.application.SubsystemAppService.SubsystemView;
 import com.sf.release.application.SubsystemAppService.UpdateCmd;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
+import com.sf.release.infra.security.TestUserContext;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.time.Instant;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -45,6 +48,14 @@ class SubsystemServiceTest {
         givenUser(OWNER, "ACTIVE");
         givenUser(AGENT, "ACTIVE");
         givenUser(INACTIVE, "INACTIVE");
+        // Creation records the caller as the new system's PRIMARY_OPS, so a service-level test
+        // must install an active caller (the HTTP seam authenticates one).
+        TestUserContext.as(OWNER, Set.of(), Set.of());
+    }
+
+    @AfterEach
+    void clearUserContext() {
+        TestUserContext.clear();
     }
 
     @Test

@@ -9,11 +9,14 @@ import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
 import com.sf.release.domain.audit.AuditAction;
 import com.sf.release.domain.dict.AppDict;
+import com.sf.release.domain.matrix.SubsystemRole;
 import com.sf.release.domain.resource.Subsystem;
 import com.sf.release.domain.resource.SubsystemStatus;
 import com.sf.release.infra.repo.AppUserRepository;
 import com.sf.release.infra.repo.SubsystemMapper;
+import com.sf.release.infra.repo.SubsystemRoleMapper;
 import com.sf.release.infra.repo.po.SubsystemPO;
+import com.sf.release.infra.security.UserContext;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,14 +58,26 @@ public class SubsystemAppService {
     private static final List<String> LEVELS = List.of("L1", "L2", "L3");
     private static final String DEFAULT_LEVEL = "L3";
 
+    /**
+     * The roles a creator may staff up front. The creator already holds {@code PRIMARY_OPS}, the
+     * other operations/development roles are maintained later by their matrix superiors, and
+     * {@code PRODUCT}/{@code DEV}/{@code TEST} are not creation-time roles.
+     */
+    private static final Set<SubsystemRole> INITIAL_ROLES = Set.of(
+        SubsystemRole.PM, SubsystemRole.DEV_LEAD,
+        SubsystemRole.OPS_LEAD, SubsystemRole.OPS_MASTER);
+
     private final SubsystemMapper subsystemMapper;
+    private final SubsystemRoleMapper roleMapper;
     private final AppUserRepository appUserRepository;
     private final DictAppService dictService;
     private final AuditService audit;
 
-    public SubsystemAppService(SubsystemMapper subsystemMapper, AppUserRepository appUserRepository,
-                               DictAppService dictService, AuditService audit) {
+    public SubsystemAppService(SubsystemMapper subsystemMapper, SubsystemRoleMapper roleMapper,
+                               AppUserRepository appUserRepository, DictAppService dictService,
+                               AuditService audit) {
         this.subsystemMapper = subsystemMapper;
+        this.roleMapper = roleMapper;
         this.appUserRepository = appUserRepository;
         this.dictService = dictService;
         this.audit = audit;
@@ -96,11 +111,34 @@ public class SubsystemAppService {
             // Concurrent create won the unique-key race after our pre-check.
             throw duplicateName(name);
         }
+
+        // The creator becomes PRIMARY_OPS, then the optional initial roles are validated by the
+        // same rules a matrix save uses. All of it shares this transaction: a rejected initial
+        // role leaves neither the subsystem nor a partial matrix.
+        String creatorId = UserContext.current().userId();
+        List<InitialRole> initialRoles = cmd.initialRoles() == null
+            ? List.of()
+            : cmd.initialRoles();
+        List<MatrixRules.Assignment> assignments = new ArrayList<>();
+        assignments.add(new MatrixRules.Assignment(SubsystemRole.PRIMARY_OPS, creatorId));
+        for (InitialRole initialRole : initialRoles) {
+            SubsystemRole role = SubsystemRole.parse(initialRole.role());
+            if (!INITIAL_ROLES.contains(role)) {
+                throw new BizException(BizError.PARAM_INVALID, "创建时不能设置该角色：" + role.label());
+            }
+            assignments.add(new MatrixRules.Assignment(role, initialRole.userId()));
+        }
+        MatrixRules.validate(po.getId(), assignments, appUserRepository)
+            .forEach(roleMapper::insert);
+
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("name", name);
         after.put("ownerId", ownerId);
         after.put("agentId", agentId);
         after.put("status", SubsystemStatus.ACTIVE.name());
+        after.put("initialRoles", initialRoles.stream()
+            .map(role -> Map.of("role", role.role(), "userId", role.userId()))
+            .toList());
         audit.record(AuditCommand.of(AuditAction.RESOURCE_UPDATE, String.valueOf(po.getId()), name,
                 "新增系统：" + name)
             .after(after)
@@ -435,7 +473,8 @@ public class SubsystemAppService {
     /**
      * Create command. The three-argument shorthand leaves the detail fields empty; the
      * pre-V35 six-argument form leaves the new attribute fields empty (level defaults
-     * to {@code L3} on save).
+     * to {@code L3} on save). {@code initialRoles} is optional and, like the creator's
+     * {@code PRIMARY_OPS} row, is validated by {@link MatrixRules}.
      */
     public record CreateCmd(
         String name,
@@ -446,7 +485,16 @@ public class SubsystemAppService {
         String codingProject,
         List<String> deployEnvs,
         String businessLine,
-        String level) {
+        String level,
+        List<InitialRole> initialRoles) {
+
+        /** The pre-initial-roles form, kept so existing callers need no change. */
+        public CreateCmd(String name, String ownerId, String agentId, String description,
+                         String gitUrl, String codingProject, List<String> deployEnvs,
+                         String businessLine, String level) {
+            this(name, ownerId, agentId, description, gitUrl, codingProject, deployEnvs,
+                businessLine, level, null);
+        }
 
         public CreateCmd(String name, String ownerId, String agentId) {
             this(name, ownerId, agentId, null, null, null, null, null, null);
@@ -457,6 +505,10 @@ public class SubsystemAppService {
                          String gitUrl, String codingProject) {
             this(name, ownerId, agentId, description, gitUrl, codingProject, null, null, null);
         }
+    }
+
+    /** One optional initial duty-matrix assignment of a creation request. */
+    public record InitialRole(String role, String userId) {
     }
 
     /**

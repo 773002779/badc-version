@@ -30,6 +30,7 @@ class SubsystemControllerTest {
     private static final String USER_HEADER = "X-User-Id";
     private static final String ADMIN = "t4-admin";
     private static final String DEV = "t4-dev";
+    private static final String OPS_LEAD = "t4-ops-lead";
     private static final String OWNER = "01388007";
 
     @Autowired MockMvc mvc;
@@ -39,17 +40,23 @@ class SubsystemControllerTest {
     @BeforeEach
     void resetFixtures() {
         jdbc.update("DELETE FROM subsystem");
-        jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?)", ADMIN, DEV);
-        jdbc.update("DELETE FROM app_user WHERE id IN (?, ?, ?)", ADMIN, DEV, OWNER);
+        jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?, ?)", ADMIN, DEV, OPS_LEAD);
+        jdbc.update("DELETE FROM app_user WHERE id IN (?, ?, ?, ?)", ADMIN, DEV, OPS_LEAD, OWNER);
         givenUser(ADMIN, "ADMIN");
         givenUser(DEV, "DEV");
+        givenUser(OPS_LEAD, "OPS_LEAD");
         givenUser(OWNER);
+        // V40 grants creation to OPS/OPS_LEAD; re-seed so a cached context that ran another
+        // class first cannot hide the shipped grant.
+        jdbc.update("INSERT IGNORE INTO role_permission (role, perm)"
+            + " VALUES ('OPS_LEAD', 'system:create')");
     }
 
     @Test
     void create_read_update_and_page_through_http() throws Exception {
+        // Creation is an ops responsibility (system:create); ADMIN only edits (setting:manage).
         MvcResult created = mvc.perform(post("/subsystems")
-                .header(USER_HEADER, ADMIN)
+                .header(USER_HEADER, OPS_LEAD)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\" SCC-PORTAL-CORE-OS \",\"ownerId\":\"" + OWNER + "\","
                     + "\"description\":\"核心门户\",\"gitUrl\":\"git@git.sf:scc/portal.git\","
@@ -92,14 +99,17 @@ class SubsystemControllerTest {
     }
 
     @Test
-    void mutation_requires_setting_manage() throws Exception {
-        mvc.perform(post("/subsystems")
-                .header(USER_HEADER, DEV)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"SCC-DENIED\",\"ownerId\":\"" + OWNER + "\"}"))
-            .andExpect(status().isOk())
-            .andExpect(jsonPath("$.code").value(40009))
-            .andExpect(jsonPath("$.traceId").isNotEmpty());
+    void create_requires_system_create_while_reads_stay_open() throws Exception {
+        // DEV holds no creation grant; ADMIN is personnel/config only since V39.
+        for (String caller : new String[] {DEV, ADMIN}) {
+            mvc.perform(post("/subsystems")
+                    .header(USER_HEADER, caller)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"name\":\"SCC-DENIED\",\"ownerId\":\"" + OWNER + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(40009))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+        }
 
         mvc.perform(get("/subsystems").header(USER_HEADER, DEV))
             .andExpect(status().isOk())
@@ -110,7 +120,7 @@ class SubsystemControllerTest {
     @Test
     void blank_name_returns_40000_with_field_detail() throws Exception {
         mvc.perform(post("/subsystems")
-                .header(USER_HEADER, ADMIN)
+                .header(USER_HEADER, OPS_LEAD)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"   \",\"ownerId\":\"" + OWNER + "\"}"))
             .andExpect(status().isOk())
