@@ -1,26 +1,31 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
+  checkWindow,
   createUnit,
-  getCodingConn,
+  getCapabilities,
   getMatrix,
-  getMe,
   getSubsystem,
+  getUnitReleaseSummary,
   listDicts,
+  listFreezes,
   listReleases,
+  listSubsystems,
   listUnits,
-  saveCodingConn,
   updateSubsystem
 } from '../api'
 import type {
-  CodingConnView,
+  CapabilitiesView,
   DictView,
+  FreezeView,
   MatrixRowView,
   ReleaseRecordRow,
   SubsystemView,
-  UnitView
+  UnitReleaseSummaryView,
+  UnitView,
+  WindowCheckView
 } from '../api/types'
 import { ApiError } from '../api/http'
 import PageHeader from '../components/PageHeader.vue'
@@ -28,40 +33,113 @@ import DataSection from '../components/DataSection.vue'
 import EmptyState from '../components/EmptyState.vue'
 import KeyValue from '../components/KeyValue.vue'
 import StatusDot from '../components/StatusDot.vue'
-import WindowPanel from '../components/WindowPanel.vue'
-import { formatDateTime } from '../utils/format'
+import { formatDateTime, shortSha } from '../utils/format'
 import { ARTIFACT_COORDINATE_HINT, artifactCoordinateError } from '../utils/artifact'
 import { MATRIX_ROLES } from '../utils/matrix'
 
+/**
+ * 系统工作台 (`/subsystems/{id}`): one page per system with a left section menu — 概览 /
+ * 研发协同源 / 部署单元 / 职责矩阵 / 部署状态 — and a top-left system switcher.
+ *
+ * The section travels in `?section=` (default `overview`); switching systems keeps the section and
+ * only rewrites the path, so a workspace link can address one system and one section. The window
+ * and the level moved out of this page: level is read-only here (`title="在职责矩阵中配置"`), the
+ * release window lives in the matrix section (Task 6) and the edit dialog no longer carries level.
+ */
 const route = useRoute()
-const id = Number(route.params.id)
+const router = useRouter()
 
-const subsystem = ref<SubsystemView | null>(null)
-const units = ref<UnitView[]>([])
-// PART-01: the system's release records (the 变更明细 is carried by each record row's
-// CRID/version) — best-effort, an unreadable list renders the empty state.
-const releases = ref<ReleaseRecordRow[]>([])
+const SECTIONS = [
+  { key: 'overview', label: '概览' },
+  { key: 'resources', label: '研发协同源' },
+  { key: 'units', label: '部署单元' },
+  { key: 'matrix', label: '职责矩阵' },
+  { key: 'status', label: '部署状态' }
+] as const
+
+type SectionKey = (typeof SECTIONS)[number]['key']
+
+const id = computed(() => Number(route.params.id))
+const section = computed<SectionKey>(() => {
+  const raw = route.query.section
+  const key = Array.isArray(raw) ? raw[0] : raw
+  return SECTIONS.some((item) => item.key === key) ? (key as SectionKey) : 'overview'
+})
+
 const loading = ref(true)
 const error = ref<string | null>(null)
-const canManage = ref(false)
-const dialog = ref(false)
-const projectDialog = ref(false)
-const projectDraft = ref('')
-const savingProject = ref(false)
-const releaseCount = ref(0)
-const hasReleases = computed(() => releases.value.length > 0)
+const subsystem = ref<SubsystemView | null>(null)
+const caps = ref<CapabilitiesView | null>(null)
 
-// Slice 4: the dictionary options the edit dialog picks from, and the draft of the three
-// attributes (deployEnvs / businessLine / level). The save always sends all three because the
-// backend replaces the triple as a whole — an omitted field would clear it.
-const LEVELS = ['L1', 'L2', 'L3'] as const
+// System switcher (top-left). The remote method searches by name; the current system is kept in
+// the option list so a search cannot blank the selected label.
+const systems = ref<SubsystemView[]>([])
+const systemsLoading = ref(false)
+const selectedSystemId = ref<number | null>(null)
+let systemsToken = 0
+
+const units = ref<UnitView[]>([])
+const unitsLoading = ref(false)
+const unitsError = ref<string | null>(null)
+
+// PART-01: the unit list's summary columns (latest production deploy + lock row), fetched per unit
+// with a bounded concurrency of 4.
+const summaries = ref(new Map<number, UnitReleaseSummaryView>())
+const summariesLoading = ref(false)
+const summariesError = ref<string | null>(null)
+
+// PART-01: the system's newest release records (best-effort; an unreadable list renders the empty
+// state). `releaseTotal` is the server's full count for the subtitle.
+const releases = ref<ReleaseRecordRow[]>([])
+const releaseTotal = ref(0)
+const releasesLoading = ref(false)
+const releasesError = ref<string | null>(null)
+
+const activeFreezes = ref<FreezeView[]>([])
+const freezesLoading = ref(false)
+const freezesError = ref<string | null>(null)
+
+const windowCheck = ref<WindowCheckView | null>(null)
+const windowLoading = ref(false)
+const windowError = ref<string | null>(null)
+
+const matrixRows = ref<MatrixRowView[]>([])
+const matrixLoading = ref(false)
+const matrixError = ref<string | null>(null)
+
+const canEditBaseInfo = computed(() => caps.value?.canEditBaseInfo === true)
+
+const latestOf = (unitId: number) => summaries.value.get(unitId)?.latest ?? null
+const lockOf = (unitId: number) => summaries.value.get(unitId)?.lock ?? null
+
+const matrixRoleRows = computed(() =>
+  MATRIX_ROLES.map((role) => ({
+    ...role,
+    members: matrixRows.value.filter((row) => row.role === role.role)
+  }))
+)
+
+/** The nine roles (主/备运维 counted separately) that still have no member. */
+const missingRoles = computed(() =>
+  MATRIX_ROLES.filter((role) => !matrixRows.value.some((row) => row.role === role.role))
+)
+
+const windowText = computed(() => {
+  const current = windowCheck.value
+  if (!current) return '—'
+  if (!current.configured) return '未配置（视为窗口外）'
+  if (!current.enabled) return '限制已关闭（视为窗口内）'
+  return current.inWindow ? '窗口内 · 免审批' : '窗口外 · 需运维部门经理审批'
+})
+
+function spanText(span?: { start: string; end: string } | null): string {
+  return span ? `${span.start.replace('T', ' ')} → ${span.end.replace('T', ' ')}` : '—'
+}
+
+// ------------------------------------------------------- dictionaries (slice 4)
+
 const envOptions = ref<DictView[]>([])
 const lineOptions = ref<DictView[]>([])
-const attrsDraft = reactive({
-  deployEnvs: [] as string[],
-  businessLine: '',
-  level: 'L3'
-})
 
 async function loadDicts() {
   try {
@@ -73,20 +151,292 @@ async function loadDicts() {
   }
 }
 
-/** The env codes joined with their labels, for the 基本信息 display. */
+/** The env codes joined with their labels, for the read-only display. */
 const envLabelText = computed(() => {
   const map = new Map(envOptions.value.map((o) => [o.code, o.label]))
-  return (row: SubsystemView) =>
-    (row.deployEnvs ?? [])
+  return (codes?: string[] | null) =>
+    (codes ?? [])
       .map((code) => `${code} ${map.get(code) ?? ''}`.trim())
       .join(' / ')
 })
 
 const lineLabelText = computed(() => {
   const map = new Map(lineOptions.value.map((o) => [o.code, o.label]))
-  return (row: SubsystemView) =>
-    row.businessLine ? `${row.businessLine} ${map.get(row.businessLine) ?? ''}`.trim() : ''
+  return (code?: string | null) => (code ? `${code} ${map.get(code) ?? ''}`.trim() : '')
 })
+
+// ------------------------------------------------------------------ loading
+
+/** Guards every section setter: a late answer from the previous system is dropped. */
+let loadToken = 0
+
+function resetSectionData() {
+  units.value = []
+  unitsLoading.value = false
+  unitsError.value = null
+  summaries.value = new Map()
+  summariesLoading.value = false
+  summariesError.value = null
+  releases.value = []
+  releaseTotal.value = 0
+  releasesLoading.value = false
+  releasesError.value = null
+  activeFreezes.value = []
+  freezesLoading.value = false
+  freezesError.value = null
+  windowCheck.value = null
+  windowLoading.value = false
+  windowError.value = null
+  matrixRows.value = []
+  matrixLoading.value = false
+  matrixError.value = null
+}
+
+function ensureCurrentOption() {
+  const current = subsystem.value
+  if (current && !systems.value.some((s) => s.id === current.id)) {
+    systems.value = [current, ...systems.value]
+  }
+}
+
+async function searchSystems(keyword: string) {
+  const token = ++systemsToken
+  systemsLoading.value = true
+  try {
+    const page = await listSubsystems({
+      pageNo: 1,
+      pageSize: 100,
+      keyword: keyword.trim() || undefined
+    })
+    if (token !== systemsToken) return
+    systems.value = page.records
+    ensureCurrentOption()
+  } catch {
+    // Keep the options already loaded; the workspace error below explains a failed main load.
+  } finally {
+    if (token === systemsToken) systemsLoading.value = false
+  }
+}
+
+async function loadWorkspace() {
+  const systemId = id.value
+  const token = ++loadToken
+  loading.value = true
+  error.value = null
+  subsystem.value = null
+  caps.value = null
+  resetSectionData()
+  if (!Number.isFinite(systemId) || systemId <= 0) {
+    error.value = '系统不存在'
+    loading.value = false
+    return
+  }
+  try {
+    const [view, capabilities] = await Promise.all([
+      getSubsystem(systemId),
+      getCapabilities(systemId)
+    ])
+    if (token !== loadToken) return
+    subsystem.value = view
+    caps.value = capabilities
+    selectedSystemId.value = view.id
+    ensureCurrentOption()
+  } catch (e) {
+    if (token !== loadToken) return
+    error.value = e instanceof ApiError ? e.message : '加载失败'
+    loading.value = false
+    return
+  }
+  loading.value = false
+  await Promise.all([
+    loadMatrix(systemId, token),
+    loadUnits(systemId, token),
+    loadReleases(systemId, token),
+    loadFreezes(systemId, token),
+    loadWindowCheck(systemId, token)
+  ])
+}
+
+async function loadMatrix(systemId: number, token: number) {
+  matrixLoading.value = true
+  matrixError.value = null
+  try {
+    const rows = await getMatrix(systemId)
+    if (token !== loadToken) return
+    matrixRows.value = rows
+  } catch (e) {
+    if (token !== loadToken) return
+    matrixError.value = e instanceof ApiError ? e.message : '读取职责矩阵失败'
+    matrixRows.value = []
+  } finally {
+    if (token === loadToken) matrixLoading.value = false
+  }
+}
+
+async function loadUnits(systemId: number, token: number) {
+  unitsLoading.value = true
+  unitsError.value = null
+  try {
+    const page = await listUnits({ pageNo: 1, pageSize: 100, subsystemId: systemId })
+    if (token !== loadToken) return
+    units.value = page.records
+    await loadSummaries(page.records, token)
+  } catch (e) {
+    if (token !== loadToken) return
+    unitsError.value = e instanceof ApiError ? e.message : '读取部署单元失败'
+  } finally {
+    if (token === loadToken) unitsLoading.value = false
+  }
+}
+
+/**
+ * One best-effort summary per unit with at most four requests in flight (design §「部署状态」).
+ * A rejected read just leaves that row's dashes in place.
+ */
+async function loadSummaries(list: UnitView[], token: number) {
+  summariesLoading.value = true
+  summariesError.value = null
+  const next = new Map<number, UnitReleaseSummaryView>()
+  const queue = [...list]
+  let failed = 0
+  const workerCount = Math.min(4, queue.length)
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (queue.length) {
+        const unit = queue.shift()
+        if (!unit) break
+        try {
+          next.set(unit.id, await getUnitReleaseSummary(unit.id))
+        } catch {
+          failed += 1
+        }
+      }
+    })
+  )
+  if (token !== loadToken) return
+  summaries.value = next
+  summariesLoading.value = false
+  if (failed > 0) summariesError.value = `${failed} 个单元的发布摘要读取失败`
+}
+
+async function loadReleases(systemId: number, token: number) {
+  releasesLoading.value = true
+  releasesError.value = null
+  try {
+    const page = await listReleases({ systemId, size: 5 })
+    if (token !== loadToken) return
+    releases.value = page.records
+    releaseTotal.value = page.total
+  } catch (e) {
+    if (token !== loadToken) return
+    releasesError.value = e instanceof ApiError ? e.message : '读取发布记录失败'
+  } finally {
+    if (token === loadToken) releasesLoading.value = false
+  }
+}
+
+async function loadFreezes(systemId: number, token: number) {
+  freezesLoading.value = true
+  freezesError.value = null
+  try {
+    const rows = await listFreezes({ active: true })
+    if (token !== loadToken) return
+    activeFreezes.value = rows.filter(
+      (row) => row.scope === 'GLOBAL' || row.subsystemId === systemId
+    )
+  } catch (e) {
+    if (token !== loadToken) return
+    freezesError.value = e instanceof ApiError ? e.message : '读取封板信息失败'
+  } finally {
+    if (token === loadToken) freezesLoading.value = false
+  }
+}
+
+async function loadWindowCheck(systemId: number, token: number) {
+  windowLoading.value = true
+  windowError.value = null
+  try {
+    const result = await checkWindow({ subsystemId: systemId })
+    if (token !== loadToken) return
+    windowCheck.value = result
+  } catch (e) {
+    if (token !== loadToken) return
+    windowError.value = e instanceof ApiError ? e.message : '窗口试算失败'
+  } finally {
+    if (token === loadToken) windowLoading.value = false
+  }
+}
+
+onMounted(() => {
+  loadDicts()
+  searchSystems('')
+})
+
+// Switching systems rewrites only the path; the section query is preserved. The watcher reloads
+// the workspace without remounting the page.
+watch(id, () => loadWorkspace(), { immediate: true })
+
+function onSystemChange(value: number | null) {
+  if (value == null || value === id.value) return
+  router.replace({ path: `/subsystems/${value}`, query: { ...route.query, section: section.value } })
+}
+
+function onSectionSelect(key: string) {
+  if (key === section.value) return
+  router.replace({ path: `/subsystems/${id.value}`, query: { ...route.query, section: key } })
+}
+
+// ------------------------------------------------------------ resources edit
+
+const projectDialog = ref(false)
+const projectDraft = ref('')
+const savingProject = ref(false)
+// Slice 4: the two attributes the edit dialog picks from the dictionary. The save always sends
+// both because the backend replaces them as a whole — an omitted field would clear it.
+const attrsDraft = reactive({
+  deployEnvs: [] as string[],
+  businessLine: ''
+})
+
+function editProject() {
+  const view = subsystem.value
+  projectDraft.value = view?.codingProject ?? ''
+  attrsDraft.deployEnvs = view?.deployEnvs ? [...view.deployEnvs] : []
+  attrsDraft.businessLine = view?.businessLine ?? ''
+  projectDialog.value = true
+}
+
+async function saveProject() {
+  const view = subsystem.value
+  if (!view) return
+  savingProject.value = true
+  try {
+    await updateSubsystem(id.value, {
+      name: view.name,
+      ownerId: view.ownerId,
+      agentId: view.agentId ?? undefined,
+      status: view.status,
+      description: view.description ?? undefined,
+      gitUrl: view.gitUrl ?? undefined,
+      codingProject: projectDraft.value.trim(),
+      // Level is deliberately absent: it has its own endpoint (OPS_MASTER) and is never part of
+      // this whole-form replace.
+      deployEnvs: attrsDraft.deployEnvs,
+      businessLine: attrsDraft.businessLine || undefined
+    })
+    projectDialog.value = false
+    ElMessage.success('系统属性与 CODING 项目已保存')
+    await loadWorkspace()
+  } catch (e) {
+    ElMessage.error(e instanceof ApiError ? e.message : '保存失败')
+  } finally {
+    savingProject.value = false
+  }
+}
+
+// -------------------------------------------------------------- unit create
+
+const dialog = ref(false)
 const form = reactive({
   name: '',
   ownerId: 'dev',
@@ -121,147 +471,6 @@ function libCoordinatesValid(): boolean {
   return true
 }
 
-async function load() {
-  loading.value = true
-  error.value = null
-  try {
-    const [s, u, me, records] = await Promise.all([
-      getSubsystem(id),
-      listUnits({ pageNo: 1, pageSize: 100, subsystemId: id }),
-      getMe(),
-      listReleases({ systemId: id, size: 10 }).catch(() => null)
-    ])
-    subsystem.value = s
-    units.value = u.records
-    canManage.value = me.perms.includes('setting:manage')
-    // PART-01: the system's newest release records (server-side data scope applies).
-    releases.value = records?.records ?? []
-    releaseCount.value = records?.total ?? 0
-    // PART-05: this system's CODING connection override (best-effort — a caller without
-    // setting:manage gets 403 and the block stays read-only).
-    if (canManage.value) {
-      await loadOverride()
-    }
-  } catch (e) {
-    error.value = e instanceof ApiError ? e.message : '加载失败'
-  } finally {
-    loading.value = false
-  }
-}
-
-// PART-05: the per-subsystem CODING connection override of this system. The engine resolves
-// GLOBAL→SUBSYSTEM per unit, so a system with its own tenant only overrides here. The unit job
-// queries' project comes from this system's `codingProject`, never from the connection row.
-const connOverride = ref<CodingConnView | null>(null)
-const overrideError = ref<string | null>(null)
-const overrideSaving = ref(false)
-const overrideForm = reactive({ baseUrl: '', team: '', token: '' })
-
-async function loadOverride() {
-  overrideError.value = null
-  try {
-    const view = await getCodingConn(id)
-    connOverride.value = view
-    overrideForm.baseUrl = view.baseUrl ?? ''
-    overrideForm.team = view.team ?? ''
-    overrideForm.token = ''
-  } catch (e) {
-    overrideError.value = e instanceof ApiError ? e.message : '读取连接覆盖失败'
-  }
-}
-
-async function saveOverride() {
-  if (!overrideForm.baseUrl.trim()) {
-    ElMessage.warning('覆盖连接的地址必填')
-    return
-  }
-  overrideSaving.value = true
-  try {
-    const view = await saveCodingConn(
-      {
-        baseUrl: overrideForm.baseUrl.trim(),
-        team: overrideForm.team.trim(),
-        token: overrideForm.token.trim() || undefined
-      },
-      id
-    )
-    connOverride.value = view
-    ElMessage.success('CODING 连接覆盖已保存（引擎按 GLOBAL→系统 解析）')
-  } catch (e) {
-    ElMessage.error(e instanceof ApiError ? e.message : '保存失败')
-  } finally {
-    overrideSaving.value = false
-  }
-}
-
-// Slice ③: the system's nine-role duty matrix. Read-only here; 「维护矩阵」 jumps to /matrix with
-// this system preselected. The read is login + data scope, so a caller outside the scope sees the
-// error instead of a misleading empty matrix.
-const matrixRows = ref<MatrixRowView[]>([])
-const matrixError = ref<string | null>(null)
-const matrixLoading = ref(false)
-const matrixRoleRows = computed(() =>
-  MATRIX_ROLES.map((role) => ({
-    ...role,
-    members: matrixRows.value.filter((row) => row.role === role.role)
-  }))
-)
-
-async function loadMatrix() {
-  matrixLoading.value = true
-  matrixError.value = null
-  try {
-    matrixRows.value = await getMatrix(id)
-  } catch (e) {
-    matrixError.value = e instanceof ApiError ? e.message : '读取职责矩阵失败'
-    matrixRows.value = []
-  } finally {
-    matrixLoading.value = false
-  }
-}
-
-onMounted(() => {
-  load()
-  loadDicts()
-  loadMatrix()
-})
-
-function editProject() {
-  projectDraft.value = subsystem.value?.codingProject ?? ''
-  attrsDraft.deployEnvs = subsystem.value?.deployEnvs ? [...subsystem.value.deployEnvs] : []
-  attrsDraft.businessLine = subsystem.value?.businessLine ?? ''
-  attrsDraft.level = subsystem.value?.level ?? 'L3'
-  projectDialog.value = true
-}
-
-async function saveProject() {
-  const s = subsystem.value
-  if (!s) return
-  savingProject.value = true
-  try {
-    await updateSubsystem(id, {
-      name: s.name,
-      ownerId: s.ownerId,
-      agentId: s.agentId ?? undefined,
-      status: s.status,
-      description: s.description ?? undefined,
-      gitUrl: s.gitUrl ?? undefined,
-      codingProject: projectDraft.value.trim(),
-      // Slice 4: the triple always travels on the whole-form replace.
-      deployEnvs: attrsDraft.deployEnvs,
-      businessLine: attrsDraft.businessLine || undefined,
-      level: attrsDraft.level
-    })
-    projectDialog.value = false
-    ElMessage.success('系统属性与 CODING 项目已保存')
-    await load()
-  } catch (e) {
-    ElMessage.error(e instanceof ApiError ? e.message : '保存失败')
-  } finally {
-    savingProject.value = false
-  }
-}
-
 async function submit() {
   if (!form.name.trim()) {
     ElMessage.warning('名称必填')
@@ -270,7 +479,7 @@ async function submit() {
   if (form.type === 'LIB' && !libCoordinatesValid()) return
   try {
     await createUnit({
-      subsystemId: id,
+      subsystemId: id.value,
       name: form.name.trim(),
       ownerId: form.ownerId.trim() || 'dev',
       type: form.type,
@@ -284,7 +493,7 @@ async function submit() {
     form.artifactGroupId = ''
     form.artifactArtifactId = ''
     ElMessage.success('部署单元已创建')
-    await load()
+    await loadWorkspace()
   } catch (e) {
     ElMessage.error(e instanceof ApiError ? e.message : '创建失败')
   }
@@ -293,211 +502,431 @@ async function submit() {
 
 <template>
   <div>
-    <PageHeader :title="subsystem?.name ?? '系统详情'" description="基本信息、部署单元与发布记录。">
-      <el-button @click="load">刷新</el-button>
-      <el-button type="primary" @click="dialog = true">新建部署单元</el-button>
-      <!-- PART-01: 封板仍集中在生产管控页；发版窗口已移到本页与单元详情。 -->
-      <router-link to="/control">
-        <el-button title="查看封板记录与发起封板">管控配置</el-button>
-      </router-link>
+    <PageHeader
+      :title="subsystem?.name ?? '系统工作台'"
+      description="系统概览、研发协同源、部署单元、职责矩阵与部署状态。"
+    >
+      <template v-if="subsystem">
+        <span class="head-badge" title="系统负责人">
+          <span class="weak small">负责人</span>
+          <span class="mono">{{ subsystem.ownerId || '—' }}</span>
+        </span>
+        <span class="head-badge" title="工具授权代理">
+          <span class="weak small">代理</span>
+          <span class="mono">{{ subsystem.agentId || '—' }}</span>
+        </span>
+        <el-tag class="head-level" title="在职责矩阵中配置" disable-transitions>
+          级别 {{ subsystem.level || '—' }}
+        </el-tag>
+      </template>
+      <el-button :loading="loading" @click="loadWorkspace">刷新</el-button>
     </PageHeader>
 
-    <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" style="margin-bottom: 16px" />
+    <el-alert
+      v-if="error"
+      type="error"
+      :closable="false"
+      show-icon
+      :title="error"
+      style="margin-bottom: 16px"
+    />
 
-    <div class="grid" style="grid-template-columns: 360px minmax(0, 1fr)">
-      <DataSection title="基本信息">
-        <KeyValue label="系统 ID" :value="subsystem?.id" mono />
-        <KeyValue label="负责人" :value="subsystem?.ownerId" />
-        <KeyValue label="授权代理" :value="subsystem?.agentId" />
-        <KeyValue label="部署环境">
-          <span v-if="subsystem && subsystem.deployEnvs && subsystem.deployEnvs.length" class="small">{{ envLabelText(subsystem) }}</span>
-          <span v-else class="weak">—</span>
-        </KeyValue>
-        <KeyValue label="业务线">
-          <span v-if="subsystem && subsystem.businessLine" class="small">{{ lineLabelText(subsystem) }}</span>
-          <span v-else class="weak">—</span>
-        </KeyValue>
-        <KeyValue label="级别">
-          <span v-if="subsystem?.level">{{ subsystem.level }}</span>
-          <span v-else class="weak">—</span>
-        </KeyValue>
-        <KeyValue label="状态">
-            <StatusDot :status="subsystem?.status" />
-          </KeyValue>
-        <KeyValue label="CODING 项目">
-          <span class="mono">{{ subsystem?.codingProject || '—' }}</span>
-          <span class="weak small" style="display: block; margin-top: 2px">
-            唯一权威：单元构建/部署任务查询都用此项目；未绑定时单元侧查询会报错
-          </span>
-        </KeyValue>
-        <KeyValue label="Git 仓库" :value="subsystem?.gitUrl" mono />
-        <KeyValue label="描述" :value="subsystem?.description" />
-        <div v-if="canManage" style="margin-top: 10px">
-          <el-button link type="primary" size="small" @click="editProject">编辑系统属性</el-button>
-        </div>
-      </DataSection>
-
-      <!-- Slice ①: the system's own release window (unit overrides live on the unit page). -->
-      <WindowPanel
-        class="system-window"
-        scope="SUBSYSTEM"
-        :scope-id="id"
-        style="grid-column: 1 / -1; margin-bottom: 16px"
-      />
-
-      <!-- Slice ③: the nine-role duty matrix (read-only; editing lives on /matrix). -->
-      <DataSection
-        class="duty-matrix"
-        title="职责矩阵"
-        :subtitle="matrixRows.length ? `${matrixRows.length} 项` : '未设置'"
-        style="grid-column: 1 / -1; margin-bottom: 16px"
-        flush
-      >
-        <template #actions>
-          <router-link
-            v-if="canManage"
-            :to="{ path: '/matrix', query: { subsystemId: id } }"
-            class="small"
-          >
-            维护矩阵
-          </router-link>
-        </template>
-        <div class="panel-pad" style="padding-bottom: 0">
-          <p class="weak small" style="margin: 12px 16px 0">
-            九角色驱动操作权限：研发负责人提流水线/测试开发发布，测试管门禁，运维角色做生产发布/回滚，
-            其余只读。提交生产前每个角色至少 1 人。
-          </p>
-          <el-alert
-            v-if="matrixError"
-            type="error"
-            :closable="false"
-            show-icon
-            :title="matrixError"
-            style="margin: 12px 16px 0"
+    <div class="workspace">
+      <aside class="workspace-side">
+        <el-select
+          v-model="selectedSystemId"
+          class="system-select"
+          filterable
+          remote
+          :remote-method="searchSystems"
+          :loading="systemsLoading"
+          placeholder="切换系统"
+          @change="onSystemChange"
+        >
+          <el-option
+            v-for="item in systems"
+            :key="item.id"
+            :label="`${item.name} (#${item.id})`"
+            :value="item.id"
           />
-        </div>
-        <div v-if="matrixLoading" style="padding: 24px"><el-skeleton :rows="4" animated /></div>
-        <el-table v-else :data="matrixRoleRows" row-key="role" class="matrix-table" style="width: 100%">
-          <el-table-column label="角色" width="180">
-            <template #default="{ row }">
-              <span class="matrix-role-label">{{ row.label }}</span>
-              <div class="weak small mono">{{ row.role }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="成员">
-            <template #default="{ row }">
-              <div class="matrix-members">
+        </el-select>
+        <el-menu mode="vertical" :default-active="section" class="section-menu" @select="onSectionSelect">
+          <el-menu-item v-for="item in SECTIONS" :key="item.key" :index="item.key">
+            {{ item.label }}
+          </el-menu-item>
+        </el-menu>
+      </aside>
+
+      <main class="workspace-main">
+        <div v-if="loading" class="section-loading"><el-skeleton :rows="6" animated /></div>
+
+        <template v-else>
+          <!-- 概览: 系统摘要 + 发版信息 + 矩阵缺位 -->
+          <div v-if="section === 'overview'" class="overview-grid">
+            <DataSection title="系统摘要">
+              <KeyValue label="系统 ID" :value="subsystem?.id" mono />
+              <KeyValue label="负责人" :value="subsystem?.ownerId" />
+              <KeyValue label="授权代理" :value="subsystem?.agentId" />
+              <KeyValue label="部署环境">
+                <span v-if="subsystem?.deployEnvs?.length" class="small">
+                  {{ envLabelText(subsystem.deployEnvs) }}
+                </span>
+                <span v-else class="weak">—</span>
+              </KeyValue>
+              <KeyValue label="业务线">
+                <span v-if="subsystem?.businessLine" class="small">
+                  {{ lineLabelText(subsystem.businessLine) }}
+                </span>
+                <span v-else class="weak">—</span>
+              </KeyValue>
+              <KeyValue label="级别">
+                <span :title="'在职责矩阵中配置'">{{ subsystem?.level || '—' }}</span>
+              </KeyValue>
+              <KeyValue label="状态">
+                <StatusDot :status="subsystem?.status" />
+              </KeyValue>
+              <KeyValue label="CODING 项目">
+                <span class="mono">{{ subsystem?.codingProject || '—' }}</span>
+              </KeyValue>
+              <KeyValue label="Git 仓库" :value="subsystem?.gitUrl" mono />
+              <KeyValue label="描述" :value="subsystem?.description" />
+            </DataSection>
+
+            <DataSection
+              title="发版信息"
+              :subtitle="releaseTotal ? `最近 ${releases.length} / ${releaseTotal} 条发布` : '暂无发布'"
+            >
+              <el-alert
+                v-if="windowError"
+                type="error"
+                :closable="false"
+                show-icon
+                :title="windowError"
+                style="margin-bottom: 12px"
+              />
+              <KeyValue label="发版窗口">
+                <span v-if="windowLoading" class="weak small">读取中…</span>
+                <span v-else :class="{ 'text-ok': windowCheck?.configured && windowCheck?.inWindow }">
+                  {{ windowText }}
+                </span>
+                <span
+                  v-if="windowCheck?.configured && windowCheck?.next"
+                  class="weak small"
+                  style="display: block; margin-top: 2px"
+                >
+                  下一个窗口 {{ spanText(windowCheck.next) }}
+                </span>
+              </KeyValue>
+              <KeyValue label="生效封板">
+                <span v-if="freezesLoading" class="weak small">读取中…</span>
+                <div v-else-if="activeFreezes.length" class="freeze-list">
+                  <el-tag
+                    v-for="freeze in activeFreezes"
+                    :key="freeze.id"
+                    type="warning"
+                    disable-transitions
+                  >
+                    {{ freeze.scope === 'GLOBAL' ? '全局' : '本系统' }} · {{ freeze.reason }}
+                    <template v-if="freeze.endAt">（至 {{ formatDateTime(freeze.endAt) }}）</template>
+                  </el-tag>
+                </div>
+                <span v-else class="weak">无生效封板</span>
+                <el-alert
+                  v-if="freezesError"
+                  type="error"
+                  :closable="false"
+                  show-icon
+                  :title="freezesError"
+                  style="margin-top: 8px"
+                />
+              </KeyValue>
+
+              <div class="release-head">
+                <span class="weak small">最近发布</span>
+                <router-link :to="{ path: '/records', query: { systemId: id } }" class="small">
+                  查看全部
+                </router-link>
+              </div>
+              <el-alert
+                v-if="releasesError"
+                type="error"
+                :closable="false"
+                show-icon
+                :title="releasesError"
+                style="margin-bottom: 8px"
+              />
+              <div v-if="releasesLoading && !releases.length" class="release-loading">
+                <el-skeleton :rows="3" animated />
+              </div>
+              <div v-else-if="releases.length" class="release-list">
+                <div v-for="row in releases" :key="row.publishNo" class="release-line">
+                  <router-link :to="`/releases/${row.publishNo}`" class="mono">
+                    {{ row.publishNo }}
+                  </router-link>
+                  <span class="weak small release-item">
+                    {{ row.unitName ?? row.unitId }} · {{ row.crid }} · {{ row.version }}
+                  </span>
+                  <StatusDot :status="row.orderStatus" />
+                  <span class="weak small mono release-time">
+                    {{ formatDateTime(row.createdAt) }}
+                  </span>
+                </div>
+              </div>
+              <EmptyState
+                v-else-if="!releasesError"
+                title="暂无发布记录"
+                hint="该系统的变更项发布后，发布单会出现在这里。"
+              />
+            </DataSection>
+
+            <DataSection
+              class="overview-missing"
+              title="矩阵缺位"
+              :subtitle="missingRoles.length ? `缺 ${missingRoles.length} 个角色` : '九角色齐全'"
+            >
+              <div v-if="matrixLoading" class="missing-loading">
+                <el-skeleton :rows="2" animated />
+              </div>
+              <el-alert
+                v-else-if="matrixError"
+                type="error"
+                :closable="false"
+                show-icon
+                :title="matrixError"
+              />
+              <div v-else-if="missingRoles.length" class="missing-tags">
                 <el-tag
-                  v-for="m in row.members"
-                  :key="m.userId"
-                  class="matrix-member"
+                  v-for="role in missingRoles"
+                  :key="role.role"
+                  type="warning"
+                  effect="plain"
                   disable-transitions
                 >
-                  {{ m.userName }}
-                  <span class="matrix-member-id mono">{{ m.userId }}</span>
+                  {{ role.label }}
                 </el-tag>
-                <span v-if="!row.members.length" class="weak small">未设置</span>
+                <router-link :to="{ path: '/matrix', query: { subsystemId: id } }" class="small">
+                  去维护职责矩阵
+                </router-link>
               </div>
-            </template>
-          </el-table-column>
-        </el-table>
-      </DataSection>
-
-      <!-- PART-05: this system's CODING connection override (the engine resolves GLOBAL→系统). -->
-      <DataSection class="coding-override" title="CODING 连接覆盖" :subtitle="connOverride && connOverride.configured ? '已配置' : '未配置（走全局连接）'" style="margin-bottom: 16px">
-        <el-alert v-if="overrideError" type="error" :closable="false" show-icon :title="overrideError" style="margin-bottom: 12px" />
-        <p class="weak small" style="margin: 0 0 12px">
-          为本系统配置独立的 CODING 租户（地址 / 团队 / 凭证）；引擎调用按
-          <b>全局 → 系统覆盖</b> 的顺序解析，本系统下所有部署单元的构建、部署与检查都优先走这份连接。
-          单元任务查询的项目只取本系统的「CODING 项目」，不在此处设置。
-          留空凭证表示沿用已保存的凭证；删除覆盖需管理员在数据库操作。
-        </p>
-        <div v-if="canManage" class="conn-grid">
-          <label class="field span-2">
-            <span class="field-label">服务地址</span>
-            <input v-model="overrideForm.baseUrl" class="override-input" placeholder="https://coding.example.com" spellcheck="false" />
-          </label>
-          <label class="field">
-            <span class="field-label">团队</span>
-            <input v-model="overrideForm.team" class="override-input" placeholder="团队标识" spellcheck="false" />
-          </label>
-          <label class="field span-2">
-            <span class="field-label">
-              访问凭证
-              <span v-if="connOverride && connOverride.tokenHint" class="weak">（已保存 {{ connOverride.tokenHint }}，留空不修改）</span>
-            </span>
-            <input v-model="overrideForm.token" type="password" class="override-input" placeholder="留空沿用已保存凭证" autocomplete="new-password" />
-          </label>
-          <div class="span-2">
-            <el-button type="primary" :loading="overrideSaving" @click="saveOverride">保存覆盖</el-button>
+              <p v-else class="weak small" style="margin: 0">
+                九角色均已配置成员；开始生产发布前每个角色至少 1 人。
+              </p>
+            </DataSection>
           </div>
-        </div>
-        <div v-else class="weak small">需要 <code class="mono">setting:manage</code> 权限才能查看与修改连接覆盖。</div>
-      </DataSection>
 
-      <DataSection title="部署单元" :subtitle="`${units.length} 个`" flush>
-        <el-table v-if="units.length" :data="units" row-key="id" style="width: 100%">
-          <el-table-column prop="name" label="名称" min-width="160">
-            <template #default="{ row }">
-              <router-link :to="`/units/${row.id}`" class="strong">{{ row.name }}</router-link>
-              <div class="weak small">{{ row.modulePath || '—' }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column prop="type" label="类型" width="100" />
-          <el-table-column prop="ownerId" label="owner" width="110" />
-          <el-table-column prop="frameworkTemplate" label="框架模板" width="120" />
-          <el-table-column prop="branchMode" label="分支模式" width="110" />
-          <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <StatusDot :status="row.status" />
-          </template>
-        </el-table-column>
-        </el-table>
-        <EmptyState v-else-if="!loading" title="还没有部署单元" hint="部署单元是构建与部署的最小单位。" />
-        <div v-else style="padding: 24px"><el-skeleton :rows="4" animated /></div>
-      </DataSection>
+          <!-- 研发协同源 -->
+          <div v-else-if="section === 'resources'" class="section-body">
+            <DataSection title="研发协同源" subtitle="Git / CODING / 部署环境 / 业务线">
+              <template #actions>
+                <el-button
+                  v-if="canEditBaseInfo"
+                  type="primary"
+                  size="small"
+                  @click="editProject"
+                >
+                  编辑系统属性
+                </el-button>
+              </template>
+              <KeyValue label="Git 仓库" :value="subsystem?.gitUrl" mono />
+              <KeyValue label="CODING 项目">
+                <span class="mono">{{ subsystem?.codingProject || '—' }}</span>
+                <span class="weak small" style="display: block; margin-top: 2px">
+                  唯一权威：单元构建/部署任务查询都用此项目；未绑定时单元侧查询会报错
+                </span>
+              </KeyValue>
+              <KeyValue label="部署环境">
+                <span v-if="subsystem?.deployEnvs?.length" class="small">
+                  {{ envLabelText(subsystem.deployEnvs) }}
+                </span>
+                <span v-else class="weak">—</span>
+              </KeyValue>
+              <KeyValue label="业务线">
+                <span v-if="subsystem?.businessLine" class="small">
+                  {{ lineLabelText(subsystem.businessLine) }}
+                </span>
+                <span v-else class="weak">—</span>
+              </KeyValue>
+              <KeyValue label="描述" :value="subsystem?.description" />
+              <p v-if="!canEditBaseInfo" class="weak small" style="margin: 12px 0 0">
+                编辑基础信息需要本系统的主运维或运维组长权限。
+              </p>
+            </DataSection>
+          </div>
 
-      <!-- PART-01: the system's release records; each row carries the 变更明细 (CRID/version). -->
-      <DataSection
-        class="system-releases"
-        title="发布记录"
-        :subtitle="releaseCount ? `最近 ${releases.length} / ${releaseCount} 条` : '暂无记录'"
-        flush
-      >
-        <template #actions>
-          <router-link :to="{ path: '/records', query: { systemId: id } }" class="small">
-            查看全部
-          </router-link>
+          <!-- 部署单元: the existing table and create entry, unchanged -->
+          <div v-else-if="section === 'units'" class="section-body">
+            <DataSection title="部署单元" :subtitle="`${units.length} 个`" flush>
+              <template #actions>
+                <el-button type="primary" size="small" @click="dialog = true">
+                  新建部署单元
+                </el-button>
+              </template>
+              <el-alert
+                v-if="unitsError"
+                type="error"
+                :closable="false"
+                show-icon
+                :title="unitsError"
+                style="margin: 12px 16px 0"
+              />
+              <el-table v-if="units.length" :data="units" row-key="id" style="width: 100%">
+                <el-table-column prop="name" label="名称" min-width="160">
+                  <template #default="{ row }">
+                    <router-link :to="`/units/${row.id}`" class="strong">{{ row.name }}</router-link>
+                    <div class="weak small">{{ row.modulePath || '—' }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="type" label="类型" width="100" />
+                <el-table-column prop="ownerId" label="owner" width="110" />
+                <el-table-column prop="frameworkTemplate" label="框架模板" width="120" />
+                <el-table-column prop="branchMode" label="分支模式" width="110" />
+                <el-table-column label="状态" width="100">
+                  <template #default="{ row }">
+                    <StatusDot :status="row.status" />
+                  </template>
+                </el-table-column>
+              </el-table>
+              <EmptyState
+                v-else-if="!unitsLoading"
+                title="还没有部署单元"
+                hint="部署单元是构建与部署的最小单位。"
+              />
+              <div v-else style="padding: 24px"><el-skeleton :rows="4" animated /></div>
+            </DataSection>
+          </div>
+
+          <!-- 职责矩阵: read-only in Task 5; Task 6 replaces this block with MatrixPanel -->
+          <div v-else-if="section === 'matrix'" class="section-body">
+            <DataSection
+              title="职责矩阵"
+              :subtitle="matrixRows.length ? `${matrixRows.length} 项` : '未设置'"
+              flush
+            >
+              <div class="panel-pad" style="padding-bottom: 0">
+                <p class="weak small" style="margin: 12px 16px 0">
+                  九角色驱动操作权限：研发负责人提流水线/测试开发发布，测试管门禁，运维角色做生产发布/回滚，
+                  其余只读。提交生产前每个角色至少 1 人。主/备运维在系统中统一视为运维，主备是系统内标识。
+                </p>
+                <el-alert
+                  v-if="matrixError"
+                  type="error"
+                  :closable="false"
+                  show-icon
+                  :title="matrixError"
+                  style="margin: 12px 16px 0"
+                />
+              </div>
+              <div v-if="matrixLoading" style="padding: 24px">
+                <el-skeleton :rows="4" animated />
+              </div>
+              <el-table
+                v-else-if="!matrixError"
+                :data="matrixRoleRows"
+                row-key="role"
+                class="matrix-table"
+                style="width: 100%"
+              >
+                <el-table-column label="角色" width="200">
+                  <template #default="{ row }">
+                    <span class="matrix-role-label">{{ row.label }}</span>
+                    <div class="weak small mono">{{ row.role }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="成员">
+                  <template #default="{ row }">
+                    <div class="matrix-members">
+                      <el-tag
+                        v-for="member in row.members"
+                        :key="member.userId"
+                        class="matrix-member"
+                        disable-transitions
+                      >
+                        {{ member.userName }}
+                        <span class="matrix-member-id mono">{{ member.userId }}</span>
+                      </el-tag>
+                      <span v-if="!row.members.length" class="weak small">未设置</span>
+                    </div>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </DataSection>
+          </div>
+
+          <!-- 部署状态: units + release summary (bounded concurrency 4) -->
+          <div v-else-if="section === 'status'" class="section-body">
+            <DataSection title="部署状态" :subtitle="`${units.length} 个单元`" flush>
+              <el-alert
+                v-if="unitsError"
+                type="error"
+                :closable="false"
+                show-icon
+                :title="unitsError"
+                style="margin: 12px 16px 0"
+              />
+              <el-alert
+                v-else-if="summariesError"
+                type="warning"
+                :closable="false"
+                show-icon
+                :title="summariesError"
+                style="margin: 12px 16px 0"
+              />
+              <div v-if="unitsLoading && !units.length" style="padding: 24px">
+                <el-skeleton :rows="4" animated />
+              </div>
+              <el-table v-else-if="units.length" :data="units" row-key="id" style="width: 100%">
+                <el-table-column label="部署单元" min-width="170">
+                  <template #default="{ row }">
+                    <router-link :to="`/units/${row.id}`" class="strong">{{ row.name }}</router-link>
+                    <div class="weak small">{{ row.modulePath || '—' }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="type" label="类型" width="90" />
+                <el-table-column label="最近发布版本" min-width="160">
+                  <template #default="{ row }">
+                    <template v-if="latestOf(row.id)">
+                      <router-link
+                        :to="`/releases/${latestOf(row.id)!.publishNo}`"
+                        class="mono"
+                      >
+                        {{ shortSha(latestOf(row.id)!.digest) }}
+                      </router-link>
+                      <div class="weak small mono">{{ latestOf(row.id)!.publishNo }}</div>
+                    </template>
+                    <span v-else class="weak">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="最近发布时间" width="180">
+                  <template #default="{ row }">
+                    <span class="mono weak">{{ formatDateTime(latestOf(row.id)?.finishedAt) }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="占用锁" min-width="200">
+                  <template #default="{ row }">
+                    <template v-if="lockOf(row.id)">
+                      <el-tag type="warning" disable-transitions>
+                        实例 #{{ lockOf(row.id)!.instanceId }}
+                      </el-tag>
+                      <div class="weak small">
+                        到期 {{ formatDateTime(lockOf(row.id)!.expireAt) }}
+                      </div>
+                    </template>
+                    <span v-else class="weak">未占用</span>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <div v-else-if="summariesLoading" style="padding: 24px">
+                <el-skeleton :rows="4" animated />
+              </div>
+              <EmptyState
+                v-else
+                title="还没有部署单元"
+                hint="部署单元是构建与部署的最小单位。"
+              />
+            </DataSection>
+          </div>
         </template>
-        <el-table v-if="hasReleases" :data="releases" row-key="publishNo" style="width: 100%">
-          <el-table-column label="发布单" min-width="170">
-            <template #default="{ row }">
-              <router-link :to="`/releases/${row.publishNo}`" class="mono">{{ row.publishNo }}</router-link>
-            </template>
-          </el-table-column>
-          <el-table-column label="变更项" min-width="140">
-            <template #default="{ row }">
-              <span class="mono">{{ row.crid }}</span>
-              <div class="weak small">{{ row.version }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column prop="unitName" label="部署单元" min-width="130">
-            <template #default="{ row }">
-              <router-link :to="`/units/${row.unitId}`">{{ row.unitName ?? row.unitId }}</router-link>
-            </template>
-          </el-table-column>
-          <el-table-column label="状态" width="130">
-            <template #default="{ row }"><StatusDot :status="row.orderStatus" /></template>
-          </el-table-column>
-          <el-table-column label="创建时间" width="170">
-            <template #default="{ row }">
-              <span class="mono weak">{{ formatDateTime(row.createdAt) }}</span>
-            </template>
-          </el-table-column>
-        </el-table>
-        <EmptyState v-else-if="!loading" title="暂无发布记录" hint="该系统的变更项发布后，发布单会出现在这里。" />
-        <div v-else style="padding: 24px"><el-skeleton :rows="4" animated /></div>
-      </DataSection>
+      </main>
     </div>
 
     <el-dialog v-model="dialog" title="新建部署单元" width="520px">
@@ -541,7 +970,7 @@ async function submit() {
     <el-dialog v-model="projectDialog" title="编辑系统属性" width="620px">
       <el-form label-position="top">
         <p class="weak small" style="margin: 0 0 12px">
-          保存是整体替换：环境 / 业务线 / 级别三项与 CODING 项目一起保存，级别留空会按 L3 处理。
+          保存是整体替换：环境 / 业务线与 CODING 项目一起保存。级别在职责矩阵中由运维组长维护。
         </p>
         <div class="grid grid-2">
           <el-form-item label="部署环境（可多选）">
@@ -552,11 +981,6 @@ async function submit() {
           <el-form-item label="业务线（可空）">
             <el-select v-model="attrsDraft.businessLine" clearable style="width: 100%">
               <el-option v-for="o in lineOptions" :key="o.code" :label="`${o.code} ${o.label}`" :value="o.code" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="级别">
-            <el-select v-model="attrsDraft.level" style="width: 100%">
-              <el-option v-for="l in LEVELS" :key="l" :label="l" :value="l" />
             </el-select>
           </el-form-item>
         </div>
@@ -576,47 +1000,157 @@ async function submit() {
 </template>
 
 <style scoped>
-.coord-hint {
-  margin: -2px 0 12px;
-  line-height: 1.6;
+.workspace {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
 }
 
-@media (max-width: 960px) {
-  .grid {
-    grid-template-columns: 1fr !important;
-  }
-}
-.override-input {
-  width: 100%;
-  height: 32px;
-  padding: 0 11px;
+.workspace-side {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 13px;
 }
-.override-input:focus {
-  outline: none;
-  border-color: var(--accent);
+
+.system-select {
+  width: 100%;
 }
-.conn-grid {
+
+.section-menu {
+  border-right: none;
+  background: transparent;
+}
+
+.workspace-main {
+  min-width: 0;
+}
+
+.section-loading {
+  padding: 24px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.overview-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 18px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 16px;
+  align-items: start;
 }
-.conn-grid .span-2 {
-  grid-column: span 2;
+
+.overview-missing {
+  grid-column: 1 / -1;
 }
+
+.section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.head-badge {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.head-level {
+  font-variant-numeric: tabular-nums;
+}
+
+.release-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px 0 8px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.release-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.release-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.release-line:last-child {
+  border-bottom: none;
+}
+
+.release-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.release-time {
+  margin-left: auto;
+}
+
+.freeze-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.missing-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .matrix-members {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
+
 .matrix-member-id {
   margin-left: 4px;
   opacity: 0.7;
   font-size: 11px;
+}
+
+.text-ok {
+  color: var(--accent);
+}
+
+.coord-hint {
+  margin: -2px 0 12px;
+  line-height: 1.6;
+}
+
+@media (max-width: 960px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+  .workspace-side {
+    position: static;
+  }
+  .overview-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

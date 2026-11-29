@@ -7,6 +7,7 @@ import type {
   AuditFilter,
   AuditPage,
   BindingView,
+  CapabilitiesView,
   CodingConnView,
   CodingJobView,
   CodingProbeView,
@@ -65,6 +66,18 @@ export const listSubsystems = (
 
 export const getSubsystem = (id: number) => api<SubsystemView>(`/subsystems/${id}`)
 
+/**
+ * The caller's capabilities on one subsystem (workspace design §「接口」): which matrix roles are
+ * editable or handover-only, and whether base info / level / window may be edited. Readable by
+ * every authenticated caller — an unrelated employee simply sees an all-false answer.
+ */
+export const getCapabilities = (id: number) =>
+  api<CapabilitiesView>(`/subsystems/${id}/capabilities`)
+
+/** Changes the subsystem's level alone (`OPS_MASTER` of this system only); audited server-side. */
+export const saveLevel = (id: number, level: string) =>
+  api<void>(`/subsystems/${id}/level`, { method: 'PUT', body: JSON.stringify({ level }) })
+
 export const createSubsystem = (body: {
   name: string
   ownerId: string
@@ -90,12 +103,12 @@ export const updateSubsystem = (
     gitUrl?: string
     codingProject?: string
     /**
-     * Slice 4: the three attributes always travel on the edit save — the backend replaces the
-     * triple as a whole, so omitting them would clear it (a null level resets to L3).
+     * Slice 4: the two dictionary attributes always travel on the edit save — the backend
+     * replaces them as a whole, so omitting them would clear them. Level is not part of this
+     * body: it has its own `PUT /subsystems/{id}/level` endpoint (OPS_MASTER only).
      */
     deployEnvs?: string[]
     businessLine?: string
-    level?: string
   }
 ) => api<void>(`/subsystems/${id}`, { method: 'PUT', body: JSON.stringify(body) })
 

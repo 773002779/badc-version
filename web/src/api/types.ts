@@ -20,6 +20,20 @@ export interface DictView {
   enabled: boolean
 }
 
+/**
+ * The caller's capabilities on one subsystem (`GET /subsystems/{id}/capabilities`). The workspace
+ * uses it to show the right edit entries: `editableRoles` wins over `selfRoles` when a role is in
+ * both, base info is 主运维/运维组长 only, and `ADMIN` is not admitted to base info or level.
+ */
+export interface CapabilitiesView {
+  editableRoles: string[]
+  selfRoles: string[]
+  canEditBaseInfo: boolean
+  canEditLevel: boolean
+  canEditWindow: boolean
+  admin: boolean
+}
+
 export interface SubsystemView {
   id: number
   name: string
