@@ -849,5 +849,13 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
   `GET /api/v1/users?keyword=`（活跃账号，最多 20 行，空关键词回空，LIKE 元字符转义）。页面 `/matrix`（按
   系统：九角色 chips + 远程用户检索 + 保存/40002 原文/失败不渲染可保存草稿；按人：系统/角色/工号/姓名；
   支持 `?subsystemId=` 预选）与系统详情只读「职责矩阵」块（`setting:manage` 才显示「维护矩阵」）。证据：
-  矩阵相关 51 测试、全量 1154 绿；探针 `verify-matrix-ui.mjs` + `demo-matrix.sql` 双主题绿、0 console
+  矩阵相关 57 测试、全量 1154 绿（终审修复后 1171）；探针 `verify-matrix-ui.mjs` + `demo-matrix.sql` 双主题绿、0 console
   error；截图 `matrix-{light,dark}.png`。`84ac893` / `4e513d3` / `7717402` / `fce9a00`
+
+- Ruling R150: 终审修复（PART-11 收口）：矩阵保存禁止同一人在同一系统兼持开发类（DEV/DEV_LEAD）与运维类
+  （OPS_LEAD/OPS_MASTER/PRIMARY_OPS/BACKUP_OPS）角色 → 40000（C20「运维不得发起代码变更」在矩阵模型下的
+  落地；跨系统允许）。角色命名更正：`OPS_LEAD` 统一为「运维部门经理」（矩阵与审批侧；非窗口期发版/变更由
+  其审批），`OPS_MASTER` 为「运维组长」（生产发布/回滚，无审批权），`DEPT_MANAGER` 为「部门经理」（封板
+  第二签）。单元窗口新增 `DELETE /api/v1/windows/unit/{unitId}` 恢复继承；审计 before/after 记到 userId
+  （换人可追溯）；字典 code 禁逗号、dictType 不可改；task:create/addMembers 加系统数据范围；by-user 上限 200；
+  完备性门只认 ACTIVE 持有人。`c35889d`
