@@ -869,7 +869,7 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
   （保留生产执行/回滚），运维组长（`OPS_MASTER`）不变、不含封板/豁免/审批；封板双签第二签仍为
   `DEPT_MANAGER`。紧急放行（J11）保持 ADMIN **角色**级 break-glass（平台应急阀，非日常操作，记为例外）。
   运维部门经理是**全局角色**：封板/解封板/豁免不受系统数据范围限制（服务只校验权限点），可声明全局封板；
-  矩阵中的 OPS_LEAD 行用于职责矩阵维护与人员管理，per-subsystem 范围语义只约束研发/测试/主备运维等
+  矩阵中的 OPS_LEAD 行仅记录/展示角色人选、不赋予系统范围约束（矩阵维护仍由 setting:manage 持有者执行），per-subsystem 范围语义只约束研发/测试/主备运维等
   系统级角色（发布、门禁、生产执行仍按各自系统范围校验）；不存在「全局封板待平台角色定义」的残留。
   测试 1171→1184 绿（PART-12 1171→1177，切片⑤审查修复再 +7）：`PermissionInterceptorTest` 断言 ADMIN 恰好只持 `setting:manage` 且每个权限点仍有
   持有人；`MatrixAuthTest` 覆盖 OPS_LEAD 封板/豁免/强制解锁与 OPS_MASTER 不可决策；`FreezeControllerTest`/
