@@ -284,7 +284,7 @@ git commit -m "feat: per-subsystem matrix authority and capabilities"
 - 本人提交 `[self]`（保留自己）→ 40000；提交 `[newcomer]`（移除了 other）→ 40000；
 - 变更后主运维 >1 → 40002；C20 冲突 → 40000；停用/不存在用户 → 40000；
 - 集合未变化：无审计、无通知；
-- 变更后 `app_notification` 收件人 = `(before ∪ after) - actor`，`event_key=MATRIX_CHANGED`、`object_type=SUBSYSTEM`；
+- 变更后 `notification` 表收件人 = `(before ∪ after) - actor`，`event_key=MATRIX_CHANGED`、`object_type=SUBSYSTEM`；
 - 审计 before/after 只含该角色。
 
 - [ ] **Step 2: 跑测试确认失败**
@@ -536,7 +536,7 @@ export const saveMatrixRole = (subsystemId: number, role: string, userIds: strin
 - 研发协同源：Git/Coding/部署环境/业务线/描述；`caps.canEditBaseInfo` 显示编辑；属性弹窗**删除级别字段**。
 - 部署单元：把现有单元表格/创建弹窗原样搬入。
 - 部署状态：`listUnits({subsystemId:id,pageNo:1,pageSize:100})`，再以并发 4 调 `getUnitReleaseSummary`（照 `UnitListView.vue:50-65` 的并发写法）。
-- 矩阵分区先渲染占位 `MatrixPanel`（Task 6 实现），本任务可先放只读矩阵块，避免构建失败。
+- 矩阵分区先渲染只读矩阵表格（`getMatrix` 的九角色 chips，运维主/备两行），保证本任务可独立构建；Task 6 再替换为 `MatrixPanel`。
 
 - [ ] **Step 3: 构建**
 
@@ -649,8 +649,8 @@ git commit -m "feat: create systems with initial roles and route matrix notifica
 - Modify: `scripts/verify-attrs-ui.mjs`
 - Modify: `scripts/verify-window-ui.mjs`
 - Create: `scripts/verify-system-workspace-ui.mjs`
-- Create: `scripts/demo-workspace.sql`（如需固定数据）
-- Modify: `scripts/verify-p1b-ui.mjs` / `verify-p3-ui.mjs`（若选择器受布局影响）
+- Create: `scripts/demo-workspace.sql`（两个系统 `WS-ALPHA` / `WS-BETA`，用户 `ws-primary` / `ws-dev-lead` / `ws-ops-master` / `ws-dev`，含矩阵行与 `user_scope ALL`，供切系统与权限态探针）
+- Modify: `scripts/verify-p1b-ui.mjs` / `verify-p3-ui.mjs`（系统详情布局改版后必须修正受影响的选择器）
 
 **Interfaces:**
 - 探针统一从 `%TEMP%\rp-shot-tools` 运行，`node scripts/xxx.mjs`，双主题截图到 `docs/design/shots/`。
