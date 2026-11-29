@@ -52,11 +52,14 @@ import java.util.TreeSet;
  * ({@code OPS_LEAD}/{@code OPS_MASTER}/{@code PRIMARY_OPS}/{@code BACKUP_OPS}) on one subsystem
  * (40000). Otherwise one person could 「发起变更 → 发布 → 执行生产」, which C20 forbids.
  *
- * <p><strong>Data scope.</strong> The matrix lives on a subsystem, and a caller reaches a subsystem
- * through its deployment units: {@link #view} and {@link #save} call
- * {@link ScopeGuard#assertSubsystemInScope} (40009). {@link #byUser} deliberately does not: the
- * requirement is "按人查相关系统", a directory lookup, not a write on a particular system; it is open
- * to every logged-in caller (the HTTP interceptor authenticates).
+ * <p><strong>Read authority.</strong> A caller may read a matrix when they are unrestricted
+ * ({@code allUnits}), when they hold any role of that subsystem's matrix, or when at least one of
+ * the subsystem's deployment units is in their scope. {@link #view} delegates this to
+ * {@link SubsystemAuthority#assertCanRead}, which is what lets a unit-less new system be readable
+ * by its own members. {@link #save} still writes through the deployment units
+ * ({@link ScopeGuard#assertSubsystemInScope}, 40009). {@link #byUser} deliberately checks neither:
+ * the requirement is "按人查相关系统", a directory lookup, not an operation on a particular system;
+ * it is open to every logged-in caller (the HTTP interceptor authenticates).
  *
  * <p><strong>Audit.</strong> A save writes one {@code RESOURCE_UPDATE} row with the bare subsystem
  * id as object id (the same convention as {@code SubsystemAppService}/{@code UnitAppService}, so the
@@ -74,15 +77,17 @@ public class SubsystemMatrixService {
     private final SubsystemRoleMapper roleMapper;
     private final AppUserRepository users;
     private final AuditService audit;
+    private final SubsystemAuthority authority;
 
     public SubsystemMatrixService(SubsystemMapper subsystemMapper, DeployUnitMapper unitMapper,
                                   SubsystemRoleMapper roleMapper, AppUserRepository users,
-                                  AuditService audit) {
+                                  AuditService audit, SubsystemAuthority authority) {
         this.subsystemMapper = subsystemMapper;
         this.unitMapper = unitMapper;
         this.roleMapper = roleMapper;
         this.users = users;
         this.audit = audit;
+        this.authority = authority;
     }
 
     /** One matrix row as the page shows it: persisted role name + Chinese label + member name. */
@@ -105,12 +110,13 @@ public class SubsystemMatrixService {
     /**
      * The matrix of one subsystem in the nine-role spec order.
      *
-     * @throws BizException 40000 the subsystem does not exist; 40009 the subsystem is outside the
-     *                      caller's data scope
+     * @throws BizException 40000 the subsystem does not exist; 40009 the caller is neither
+     *                      unrestricted, nor a matrix member, nor inside the scope of one of the
+     *                      subsystem's units
      */
     public List<MatrixRow> view(long subsystemId) {
         requireSubsystem(subsystemId);
-        assertInScope(subsystemId);
+        authority.assertCanRead(subsystemId);
         return matrixRows(subsystemId);
     }
 

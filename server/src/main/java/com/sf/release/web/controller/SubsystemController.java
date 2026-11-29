@@ -7,6 +7,8 @@ import com.sf.release.application.SubsystemAppService.PageQuery;
 import com.sf.release.application.SubsystemAppService.PageResult;
 import com.sf.release.application.SubsystemAppService.SubsystemView;
 import com.sf.release.application.SubsystemAppService.UpdateCmd;
+import com.sf.release.application.SubsystemAuthority;
+import com.sf.release.application.SubsystemAuthority.CapabilitiesView;
 import com.sf.release.common.ApiResponse;
 import com.sf.release.common.security.Permissions;
 import com.sf.release.common.security.RequirePerm;
@@ -29,16 +31,20 @@ import java.util.List;
  * 系统管理 endpoints. Every handler is authenticated by {@code PermissionInterceptor};
  * creation requires {@code system:create} (V40: OPS / OPS_LEAD) because the creator becomes the
  * new system's {@code PRIMARY_OPS}, while editing requires {@code setting:manage}. Read
- * endpoints are open to any authenticated employee.
+ * endpoints are open to any authenticated employee. The workspace's
+ * {@code /subsystems/{id}/capabilities} endpoint is open to every authenticated caller as well:
+ * an unrelated employee simply sees an all-read, all-false answer.
  */
 @RestController
 @RequestMapping("/subsystems")
 public class SubsystemController {
 
     private final SubsystemAppService subsystemAppService;
+    private final SubsystemAuthority authority;
 
-    public SubsystemController(SubsystemAppService subsystemAppService) {
+    public SubsystemController(SubsystemAppService subsystemAppService, SubsystemAuthority authority) {
         this.subsystemAppService = subsystemAppService;
+        this.authority = authority;
     }
 
     @GetMapping
@@ -56,6 +62,11 @@ public class SubsystemController {
     @GetMapping("/{id}")
     public ApiResponse<SubsystemView> get(@PathVariable long id) {
         return ApiResponse.ok(subsystemAppService.get(id));
+    }
+
+    @GetMapping("/{id}/capabilities")
+    public ApiResponse<CapabilitiesView> capabilities(@PathVariable long id) {
+        return ApiResponse.ok(authority.capabilities(id));
     }
 
     @RequirePerm(Permissions.SYSTEM_CREATE)
