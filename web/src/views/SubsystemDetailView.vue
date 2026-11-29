@@ -6,7 +6,9 @@ import {
   checkWindow,
   createUnit,
   getCapabilities,
+  getCodingConn,
   getMatrix,
+  getMe,
   getSubsystem,
   getUnitReleaseSummary,
   listDicts,
@@ -14,10 +16,12 @@ import {
   listReleases,
   listSubsystems,
   listUnits,
+  saveCodingConn,
   updateSubsystem
 } from '../api'
 import type {
   CapabilitiesView,
+  CodingConnView,
   DictView,
   FreezeView,
   MatrixRowView,
@@ -109,6 +113,14 @@ const matrixError = ref<string | null>(null)
 
 const canEditBaseInfo = computed(() => caps.value?.canEditBaseInfo === true)
 
+// PART-05: the per-subsystem CODING connection override. Only a `setting:manage` caller may read
+// or write it; the gate is the same platform permission the old detail page used, never widened.
+const canManage = ref(false)
+const connOverride = ref<CodingConnView | null>(null)
+const overrideError = ref<string | null>(null)
+const overrideSaving = ref(false)
+const overrideForm = reactive({ baseUrl: '', team: '', token: '' })
+
 const latestOf = (unitId: number) => summaries.value.get(unitId)?.latest ?? null
 const lockOf = (unitId: number) => summaries.value.get(unitId)?.lock ?? null
 
@@ -190,6 +202,12 @@ function resetSectionData() {
   matrixRows.value = []
   matrixLoading.value = false
   matrixError.value = null
+  connOverride.value = null
+  overrideError.value = null
+  overrideSaving.value = false
+  overrideForm.baseUrl = ''
+  overrideForm.team = ''
+  overrideForm.token = ''
 }
 
 function ensureCurrentOption() {
@@ -232,13 +250,15 @@ async function loadWorkspace() {
     return
   }
   try {
-    const [view, capabilities] = await Promise.all([
+    const [view, capabilities, me] = await Promise.all([
       getSubsystem(systemId),
-      getCapabilities(systemId)
+      getCapabilities(systemId),
+      getMe()
     ])
     if (token !== loadToken) return
     subsystem.value = view
     caps.value = capabilities
+    canManage.value = me.perms.includes('setting:manage')
     selectedSystemId.value = view.id
     ensureCurrentOption()
   } catch (e) {
@@ -248,13 +268,17 @@ async function loadWorkspace() {
     return
   }
   loading.value = false
-  await Promise.all([
+  const tasks = [
     loadMatrix(systemId, token),
     loadUnits(systemId, token),
     loadReleases(systemId, token),
     loadFreezes(systemId, token),
     loadWindowCheck(systemId, token)
-  ])
+  ]
+  // PART-05: this system's connection override is best-effort and only read when the caller holds
+  // `setting:manage` (a caller without it would get 403 and the block stays read-only).
+  if (canManage.value) tasks.push(loadOverride(systemId, token))
+  await Promise.all(tasks)
 }
 
 async function loadMatrix(systemId: number, token: number) {
@@ -364,6 +388,48 @@ async function loadWindowCheck(systemId: number, token: number) {
     windowError.value = e instanceof ApiError ? e.message : '窗口试算失败'
   } finally {
     if (token === loadToken) windowLoading.value = false
+  }
+}
+
+// PART-05: the system's own CODING connection override. The engine resolves GLOBAL→SUBSYSTEM per
+// unit, so a system with its own tenant only overrides here. The unit job queries' project comes
+// from this system's `codingProject`, never from the connection row.
+async function loadOverride(systemId: number, token: number) {
+  overrideError.value = null
+  try {
+    const view = await getCodingConn(systemId)
+    if (token !== loadToken) return
+    connOverride.value = view
+    overrideForm.baseUrl = view.baseUrl ?? ''
+    overrideForm.team = view.team ?? ''
+    overrideForm.token = ''
+  } catch (e) {
+    if (token !== loadToken) return
+    overrideError.value = e instanceof ApiError ? e.message : '读取连接覆盖失败'
+  }
+}
+
+async function saveOverride() {
+  if (!overrideForm.baseUrl.trim()) {
+    ElMessage.warning('覆盖连接的地址必填')
+    return
+  }
+  overrideSaving.value = true
+  try {
+    const view = await saveCodingConn(
+      {
+        baseUrl: overrideForm.baseUrl.trim(),
+        team: overrideForm.team.trim(),
+        token: overrideForm.token.trim() || undefined
+      },
+      id.value
+    )
+    connOverride.value = view
+    ElMessage.success('CODING 连接覆盖已保存（引擎按 GLOBAL→系统 解析）')
+  } catch (e) {
+    ElMessage.error(e instanceof ApiError ? e.message : '保存失败')
+  } finally {
+    overrideSaving.value = false
   }
 }
 
@@ -750,6 +816,71 @@ async function submit() {
               <p v-if="!canEditBaseInfo" class="weak small" style="margin: 12px 0 0">
                 编辑基础信息需要本系统的主运维或运维组长权限。
               </p>
+            </DataSection>
+
+            <!-- PART-05: this system's CODING connection override (the engine resolves GLOBAL→系统). -->
+            <DataSection
+              class="coding-override"
+              title="CODING 连接覆盖"
+              :subtitle="connOverride && connOverride.configured ? '已配置' : '未配置（走全局连接）'"
+            >
+              <el-alert
+                v-if="overrideError"
+                type="error"
+                :closable="false"
+                show-icon
+                :title="overrideError"
+                style="margin-bottom: 12px"
+              />
+              <p class="weak small" style="margin: 0 0 12px">
+                为本系统配置独立的 CODING 租户（地址 / 团队 / 凭证）；引擎调用按
+                <b>全局 → 系统覆盖</b> 的顺序解析，本系统下所有部署单元的构建、部署与检查都优先走这份连接。
+                单元任务查询的项目只取本系统的「CODING 项目」，不在此处设置。
+                留空凭证表示沿用已保存的凭证；删除覆盖需管理员在数据库操作。
+              </p>
+              <div v-if="canManage" class="conn-grid">
+                <label class="field span-2">
+                  <span class="field-label">服务地址</span>
+                  <input
+                    v-model="overrideForm.baseUrl"
+                    class="override-input"
+                    placeholder="https://coding.example.com"
+                    spellcheck="false"
+                  />
+                </label>
+                <label class="field">
+                  <span class="field-label">团队</span>
+                  <input
+                    v-model="overrideForm.team"
+                    class="override-input"
+                    placeholder="团队标识"
+                    spellcheck="false"
+                  />
+                </label>
+                <label class="field span-2">
+                  <span class="field-label">
+                    访问凭证
+                    <span v-if="connOverride && connOverride.tokenHint" class="weak">
+                      （已保存 {{ connOverride.tokenHint }}，留空不修改）
+                    </span>
+                  </span>
+                  <input
+                    v-model="overrideForm.token"
+                    type="password"
+                    class="override-input"
+                    placeholder="留空沿用已保存凭证"
+                    autocomplete="new-password"
+                  />
+                </label>
+                <div class="span-2">
+                  <el-button type="primary" :loading="overrideSaving" @click="saveOverride">
+                    保存覆盖
+                  </el-button>
+                </div>
+              </div>
+              <div v-else class="weak small">
+                需要 <code class="mono">setting:manage</code> 权限才能查看与修改连接覆盖。
+              </div>
             </DataSection>
           </div>
 
@@ -1140,6 +1271,29 @@ async function submit() {
 .coord-hint {
   margin: -2px 0 12px;
   line-height: 1.6;
+}
+
+.override-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+}
+.override-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.conn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+}
+.conn-grid .span-2 {
+  grid-column: span 2;
 }
 
 @media (max-width: 960px) {
