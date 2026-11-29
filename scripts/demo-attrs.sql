@@ -22,8 +22,12 @@ SET @now := UTC_TIMESTAMP(3);
 
 -- 1. Remove previous demo rows (the unit first, then the subsystem, then the dict entry).
 DELETE FROM deploy_unit WHERE id = @unit;
+DELETE FROM subsystem_role WHERE subsystem_id = @subsys;
 DELETE FROM subsystem WHERE id = @subsys;
 DELETE FROM app_dict WHERE dict_type = 'BUSINESS_LINE' AND code IN ('SHOPPING', 'LEGACY');
+DELETE FROM user_role WHERE user_id IN ('attrs-primary', 'attrs-ops-master', 'attrs-creator');
+DELETE FROM user_scope WHERE user_id IN ('attrs-primary', 'attrs-ops-master', 'attrs-creator');
+DELETE FROM app_user WHERE id IN ('attrs-primary', 'attrs-ops-master', 'attrs-creator');
 
 -- 2. The probe subsystem and its inheriting unit.
 INSERT INTO subsystem
@@ -43,7 +47,29 @@ VALUES
    '自有级别 L1 的探针单元（探针会清空 level 并断言回落到系统 L2）', NULL, NULL, NULL, NULL,
    NULL, NULL, 'L1', @now, @now);
 
--- 3. Business-line entries so the pickers offer a choice: one enabled (电商) and one disabled
+-- 3. Probe identities:
+--    * attrs-primary is the system's 主运维: the edit dialog must be reachable, while 级别 stays
+--      read-only (level belongs to the 运维组长);
+--    * attrs-ops-master is its 运维组长: the settings dictionary block needs dict:manage, which
+--      since V39 is a duty-matrix OPS_MASTER point (ADMIN no longer holds it);
+--    * attrs-creator is a platform OPS because since V40 creating a system needs system:create.
+INSERT INTO app_user (id, name, status, created_at) VALUES
+  ('attrs-primary', '属性探针主运维', 'ACTIVE', @now),
+  ('attrs-ops-master', '属性探针运维组长', 'ACTIVE', @now),
+  ('attrs-creator', '属性探针创建人', 'ACTIVE', @now);
+
+INSERT INTO user_role (user_id, role) VALUES ('attrs-creator', 'OPS');
+
+INSERT INTO user_scope (user_id, scope_type, scope_id) VALUES
+  ('attrs-primary', 'ALL', 0),
+  ('attrs-ops-master', 'ALL', 0),
+  ('attrs-creator', 'ALL', 0);
+
+INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at) VALUES
+  (@subsys, 'attrs-primary', 'PRIMARY_OPS', @now),
+  (@subsys, 'attrs-ops-master', 'OPS_MASTER', @now);
+
+-- 4. Business-line entries so the pickers offer a choice: one enabled (电商) and one disabled
 --    (遗留业务线), which the settings page still lists with the 「已停用」 marker.
 INSERT INTO app_dict (dict_type, code, label, sort, enabled, created_at, updated_at)
 VALUES ('BUSINESS_LINE', 'SHOPPING', '电商', 1, 1, @now, @now),

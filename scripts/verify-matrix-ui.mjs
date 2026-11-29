@@ -2,10 +2,12 @@
 // database. `scripts/demo-matrix.sql` seeds the probe rows (system 95001, unit 95002, eight of
 // the nine roles, one release whose gates pass) and the probe's finally block deletes them.
 //
-//   * 按系统：the page renders the nine role rows in spec order, the eight seeded members, and
-//     「未设置」 on the deliberately empty BACKUP_OPS row;
-//   * a real UI add (mx-dev-2 under DEV) + 保存矩阵 writes through PUT /api/v1/matrix; the API
-//     read-back contains the person and the page reloads from the server;
+//   * 按系统：the shared MatrixPanel renders the nine role rows in spec order (seven single roles
+//     then the 运维 主/备 group), the eight seeded members, and 「未设置」 on the deliberately
+//     empty BACKUP_OPS row;
+//   * a real UI add (mx-dev-2 under DEV) + that row's 保存 writes through
+//     PUT /api/v1/matrix/95001/roles/DEV {userIds}; the API read-back contains the person and the
+//     page reloads from the server;
 //   * adding a second PRIMARY_OPS and saving answers 40002 with the backend's 「主运维」 message,
 //     and the stored matrix still has only the first primary ops (the rejected save wrote nothing);
 //   * 按人：querying the demo 工号 mx-test hits the demo system row;
@@ -183,20 +185,18 @@ async function clickTab(page, text) {
   }, text)
 }
 
-/** The visible matrix table rows as {role, text, members}. */
+/** The visible MatrixPanel rows as {role, text, members, mode}. */
 async function matrixRows(page) {
   return page.evaluate(() => {
     const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-    const table = document.querySelector('.matrix-table')
-    if (!table) return []
-    return Array.from(table.querySelectorAll('.el-table__row')).map((tr) => {
-      const role = Array.from(tr.querySelectorAll('.mono')).map((n) => clean(n.textContent))
-      return {
-        roleCode: role.find((t) => /^[A-Z_]+$/.test(t)) ?? '',
-        text: clean(tr.textContent),
-        members: Array.from(tr.querySelectorAll('.matrix-member')).map((n) => clean(n.textContent))
-      }
-    })
+    return Array.from(document.querySelectorAll('.matrix-row')).map((row) => ({
+      roleCode: clean(row.querySelector('.matrix-role .mono')?.textContent),
+      text: clean(row.textContent),
+      members: Array.from(row.querySelectorAll('.matrix-member')).map((n) =>
+        clean(n.textContent)
+      ),
+      mode: row.getAttribute('data-mode') ?? ''
+    }))
   })
 }
 
@@ -303,12 +303,12 @@ try {
 
     // ------------------------------------------------ ① nine role rows + seeded members
     await open(page, `/matrix?subsystemId=${SUBSYSTEM}`, theme)
-    await page.waitForSelector('.matrix-table .el-table__row', { timeout: 20000 })
+    await page.waitForSelector('.matrix-panel .matrix-row', { timeout: 20000 })
     await sleep(500)
 
     const initialRows = await matrixRows(page)
     const labels = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('.matrix-role-label')).map((n) =>
+      Array.from(document.querySelectorAll('.matrix-row .matrix-role-label')).map((n) =>
         (n.textContent ?? '').trim()
       )
     )
@@ -342,24 +342,30 @@ try {
       `DEV chip after pick (${afterPick?.members.join(' | ')})`
     )
 
-    expect(await clickButton(page, '保存矩阵'), 'the save button was not found')
-    expect(await waitMessage(page, '职责矩阵已保存'), 'the save success toast is missing')
+    expect(
+      (await page.$('.matrix-save-DEV')) !== null,
+      'the DEV row save button was not found'
+    )
+    await page.click('.matrix-save-DEV')
+    expect(await waitMessage(page, '研发已保存'), 'the save success toast is missing')
     await sleep(700)
     const savedPut = putRequests.find((req) => req.body.includes('mx-dev-2'))
-    expect(Boolean(savedPut), `the PUT body lacks mx-dev-2 (${putRequests.map((r) => r.body).join(' ')})`)
-    let rowKeysOk = false
+    expect(
+      Boolean(savedPut) && /\/api\/v1\/matrix\/95001\/roles\/DEV$/.test(savedPut?.url ?? ''),
+      `the DEV save did not PUT .../roles/DEV (${putRequests.map((r) => r.url).join(' ')})`
+    )
+    let payloadOk = false
     try {
       const putPayload = JSON.parse(savedPut?.body ?? '')
-      rowKeysOk =
-        Array.isArray(putPayload?.rows) &&
-        putPayload.rows.length > 0 &&
-        putPayload.rows.every(
-          (row) => JSON.stringify(Object.keys(row).sort()) === JSON.stringify(['role', 'userId'])
-        )
+      payloadOk =
+        JSON.stringify(Object.keys(putPayload ?? {}).sort()) === JSON.stringify(['userIds']) &&
+        Array.isArray(putPayload?.userIds) &&
+        putPayload.userIds.includes('mx-dev') &&
+        putPayload.userIds.includes('mx-dev-2')
     } catch {
-      rowKeysOk = false
+      payloadOk = false
     }
-    expect(rowKeysOk, `PUT rows must carry only role/userId (${savedPut?.body})`)
+    expect(payloadOk, `the DEV PUT body must be {userIds} (${savedPut?.body})`)
     const savedMatrix = await fetchMatrix()
     expect(
       savedMatrix.some((row) => row.role === 'DEV' && row.userId === 'mx-dev-2'),
@@ -370,7 +376,11 @@ try {
     const pickedSecond = await pickUser(page, 'PRIMARY_OPS', 'mx-primary-2', 'mx-primary-2')
     expect(pickedSecond, 'the PRIMARY_OPS picker did not offer mx-primary-2')
     await sleep(400)
-    expect(await clickButton(page, '保存矩阵'), 'the second save button was not found')
+    expect(
+      (await page.$('.matrix-save-PRIMARY_OPS')) !== null,
+      'the PRIMARY_OPS row save button was not found'
+    )
+    await page.click('.matrix-save-PRIMARY_OPS')
     const conflictShown = await waitMessage(page, '主运维')
     expect(conflictShown, 'the 40002 message did not mention 主运维')
     const errorText = await page.evaluate(() => {
@@ -426,29 +436,40 @@ try {
     expect(personText.includes('mx-test'), `按人 row 工号 (${personText})`)
     expect(personText.includes('测试'), `按人 row role (${personText})`)
 
-    // ------------------------------- the system detail block (read-only viewer: no edit link)
+    // ---------------- the workspace 职责矩阵 section (read-only viewer: no edits, only reasons)
     await setUser(page, 'mx-viewer')
-    await open(page, `/subsystems/${SUBSYSTEM}`, theme)
-    await page.waitForSelector('.duty-matrix', { timeout: 20000 })
+    await open(page, `/subsystems/${SUBSYSTEM}?section=matrix`, theme)
+    await page.waitForSelector('.matrix-panel .matrix-row', { timeout: 20000 })
     await sleep(500)
     const detail = await page.evaluate(() => {
       const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-      const block = document.querySelector('.duty-matrix')
+      const block = document.querySelector('.matrix-panel')
       return {
-        labels: Array.from(block?.querySelectorAll('.matrix-role-label') ?? []).map((n) =>
-          clean(n.textContent)
+        labels: Array.from(block?.querySelectorAll('.matrix-row .matrix-role-label') ?? []).map(
+          (n) => clean(n.textContent)
         ),
         members: block?.querySelectorAll('.matrix-member').length ?? 0,
-        links: Array.from(block?.querySelectorAll('a') ?? []).map((n) => clean(n.textContent))
+        reasons: Array.from(block?.querySelectorAll('.matrix-readonly-reason') ?? []).map((n) =>
+          clean(n.textContent)
+        ),
+        modes: Array.from(block?.querySelectorAll('.matrix-row') ?? []).map((row) =>
+          row.getAttribute('data-mode')
+        ),
+        save: block?.querySelectorAll('.matrix-save, .matrix-add, .matrix-handover').length ?? 0
       }
     })
     expect(detail.labels.length === 9, `detail role rows (${detail.labels.length})`)
     // Eight seeded holders + the mx-dev-2 added through the matrix page in step ②.
     expect(detail.members === 9, `detail member chips (${detail.members})`)
     expect(
-      !detail.links.some((text) => text.includes('维护矩阵')),
-      `read-only viewer saw the edit link (${detail.links.join('/')})`
+      detail.modes.length === 9 && detail.modes.every((mode) => mode === 'read'),
+      `the read-only member should see nine read rows (${detail.modes.join('/')})`
     )
+    expect(
+      detail.reasons.length === 9 && detail.reasons.some((t) => t.includes('维护')),
+      `read-only rows should explain their manager (${detail.reasons.join('/')})`
+    )
+    expect(detail.save === 0, `read-only viewer saw edit or handover controls (${detail.save})`)
 
     // ------------------------------------------------ ⑤ completeness gate on submit-prod
     const submit = await submitProd()

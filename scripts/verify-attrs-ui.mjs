@@ -22,9 +22,8 @@
 //
 // Where to run it: ESM resolution needs a package context, so copy this file into an empty
 // scratch directory (the task uses %TEMP%\rp-shot-tools) and run it from there. This repository
-// copy keeps the seed path relative to the repository root; in the scratch copy replace the
-// `source scripts/demo-attrs.sql` line with the absolute path, e.g.
-//   const res = mysql(`source D:/develop/workspace/version-pipeline/scripts/demo-attrs.sql`)
+// copy keeps the seed path relative to the repository root; from the scratch copy set
+//   ATTRS_SEED=D:/develop/workspace/version-pipeline/scripts/demo-attrs.sql
 // and point EDGE at the installed browser with forward slashes, e.g.
 //   C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe
 import puppeteer from 'puppeteer-core'
@@ -40,6 +39,7 @@ const SHOTS = SHOTS_FLAG > 0 ? resolve(process.argv[SHOTS_FLAG + 1]) : null
 const ADMIN = 'dev'
 const UNIT = 92001
 const PROBE_PREFIX = 'PROBE-ATTRS-'
+const SEED = process.env.ATTRS_SEED ?? 'scripts/demo-attrs.sql'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const appendTheme = (path, theme) => `${path}${path.includes('?') ? '&' : '?'}theme=${theme}`
@@ -61,9 +61,9 @@ function mysql(statements) {
 }
 
 function seed() {
-  // Repository copy: relative to the repository root (run from there). When the script is copied
-  // to a scratch directory, replace this line with the absolute path (see the header note).
-  const res = mysql(`source scripts/demo-attrs.sql`)
+  // Repository copy: relative to the repository root (run from there). Set ATTRS_SEED to an
+  // absolute path when the probe runs from the scratch directory.
+  const res = mysql(`source ${SEED}`)
   if (res.error || res.status !== 0) {
     throw new Error(`seed failed: ${res.stderr || res.error?.message}`)
   }
@@ -89,9 +89,13 @@ function deleteProbeSubsystem(name) {
 function cleanup() {
   const res = mysql(
     'DELETE FROM deploy_unit WHERE id = 92001; ' +
+    'DELETE FROM subsystem_role WHERE subsystem_id = 92001; ' +
     'DELETE FROM subsystem WHERE id = 92001; ' +
     "DELETE FROM subsystem WHERE name LIKE 'PROBE-ATTRS-%'; " +
-    "DELETE FROM app_dict WHERE dict_type = 'BUSINESS_LINE' AND code IN ('SHOPPING', 'LEGACY');")
+    "DELETE FROM app_dict WHERE dict_type = 'BUSINESS_LINE' AND code IN ('SHOPPING', 'LEGACY'); " +
+    "DELETE FROM user_scope WHERE user_id IN ('attrs-primary', 'attrs-ops-master', 'attrs-creator'); " +
+    "DELETE FROM user_role WHERE user_id IN ('attrs-primary', 'attrs-ops-master', 'attrs-creator'); " +
+    "DELETE FROM app_user WHERE id IN ('attrs-primary', 'attrs-ops-master', 'attrs-creator');")
   if (res.error || res.status !== 0) {
     throw new Error(`cleanup failed: ${res.stderr || res.error?.message}`)
   }
@@ -276,6 +280,9 @@ try {
     await setUser(page, ADMIN)
 
     // ---------------------------------------------- settings page dictionary block
+    // dict:manage is a duty-matrix OPS_MASTER point since V39, so the block (with the disabled
+    // rows) is only complete for that caller.
+    await setUser(page, 'attrs-ops-master')
     await open(page, '/settings', theme)
     await page.waitForSelector('.settings-dicts', { timeout: 20000 })
     await sleep(400)
@@ -311,6 +318,7 @@ try {
     )
 
     // ------------------------------------------ subsystem list row + filter dropdowns
+    await setUser(page, ADMIN)
     await open(page, '/subsystems', theme)
     await page.waitForSelector('.el-table__row, table', { timeout: 20000 })
     await sleep(500)
@@ -331,6 +339,11 @@ try {
     expect(list.demoRowText.includes('—'), `the demo row should render — for its empty business line (${list.demoRowText})`)
 
     // -------------------------------- real new-system form saves the three attributes
+    // Since V40 system creation is a platform OPS/OPS_LEAD grant (ADMIN deliberately lacks it).
+    await setUser(page, 'attrs-creator')
+    await open(page, '/subsystems', theme)
+    await page.waitForSelector('.el-table__row, table', { timeout: 20000 })
+    await sleep(300)
     const probeName = `${PROBE_PREFIX}${theme}-${Date.now()}`
     const openedCreate = await clickButton(page, '新建系统')
     await sleep(400)
@@ -387,6 +400,7 @@ try {
     // -------------------------------------------------- env filter keeps the row
     // The demo row is the only one with ALI among the dev fixtures; picking ALI in the
     // toolbar 环境 dropdown must keep DEMO-ATTRS-SYS visible.
+    await setUser(page, ADMIN)
     await open(page, '/subsystems', theme)
     await page.waitForSelector('.el-table__row, table', { timeout: 20000 })
     await sleep(400)
@@ -403,7 +417,51 @@ try {
     expect(filtered.demo, 'filtering by env ALI dropped the demo row (which owns ALI)')
     expect(filtered.rows === 1, `the filter kept ${filtered.rows} rows (expected only the demo row)`)
 
-    // ------------------------------ unit detail: own L1 → cleared → inherited L2
+    // ------------- level left the system edit dialog and lives in the matrix section
+    await setUser(page, 'attrs-primary')
+    await open(page, '/subsystems/92001?section=resources', theme)
+    await page.waitForSelector('.coding-override', { timeout: 20000 })
+    await sleep(400)
+    const openedSystemEdit = await clickButton(page, '编辑系统属性')
+    await sleep(500)
+    const editLabels = await page.evaluate(() => {
+      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+      const dialog = Array.from(document.querySelectorAll('.el-dialog')).find(
+        (d) => d.getBoundingClientRect().width > 0)
+      return Array.from(dialog?.querySelectorAll('.el-form-item__label') ?? []).map((n) =>
+        clean(n.textContent))
+    })
+    expect(openedSystemEdit, 'a 主运维 could not open 编辑系统属性')
+    expect(
+      !editLabels.some((label) => label.includes('级别')),
+      `the system edit dialog still carries 级别 (${editLabels.join('/')})`
+    )
+    await clickButton(page, '取消', 'dialog')
+    await sleep(300)
+
+    await open(page, '/subsystems/92001?section=matrix', theme)
+    await page.waitForSelector('.matrix-panel .matrix-row', { timeout: 20000 })
+    await sleep(400)
+    const matrixLevel = await page.evaluate(() => {
+      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+      const panel = document.querySelector('.matrix-panel')
+      return {
+        text: clean(panel?.textContent),
+        select: panel?.querySelectorAll('.matrix-level-select').length ?? 0
+      }
+    })
+    expect(
+      matrixLevel.select === 0,
+      'a 主运维 without OPS_MASTER must not see the level editor'
+    )
+    expect(
+      matrixLevel.text.includes('需要运维组长（OPS_MASTER）维护'),
+      `the matrix section should explain who maintains the level (${matrixLevel.text.slice(0, 160)})`
+    )
+    expect(matrixLevel.text.includes('L2'), 'the matrix section should show the system level L2')
+
+    await setUser(page, ADMIN)
+
     resetDemoUnitLevel()
     await open(page, `/units/${UNIT}`, theme)
     await page.waitForSelector('.el-descriptions, .detail, main', { timeout: 20000 })

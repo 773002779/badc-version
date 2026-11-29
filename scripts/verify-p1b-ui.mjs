@@ -4,10 +4,11 @@
 //   * the unit list renders the new columns: 最近发布 (the demo order's digest + time; a unit
 //     without production history shows —) and 占用锁 (— while free, 占用中 after a lock row is
 //     inserted);
-//   * the system detail page renders the 发布记录 block (the demo order row with its CRID) and
-//     the 管控配置 entry;
-//   * the 管控配置 entry navigates to /control (no system query param since the release window
-//     moved to the detail pages) and the page renders the 生产管控 封板 block, with no 发布窗口 tab;
+//   * the system workspace's 概览 section renders the 最近发布 block (the demo order row with its
+//     CRID) and a 查看全部 link to the scoped 发布记录 page;
+//   * the 生产管控 nav entry navigates to /control (no system query param since the release window
+//     moved to the workspace matrix section) and the page renders the 生产管控 封板 block, with
+//     no 发布窗口 tab;
 //   * 0 console errors.
 //
 //   node scripts/verify-p1b-ui.mjs http://127.0.0.1:5173
@@ -28,7 +29,7 @@ const SUBSYSTEM = 2 // the fixture the demo seeds use (SCC-P6G-RD lives there to
 const ORDER = 'PO-DEMO-REDEPLOY' // seeded by scripts/demo-redeploy.sql
 const CRID = 'CR-DEMO-REDEPLOY'
 const ADMIN = 'dev'
-const SQL = join(process.cwd(), 'scripts', 'demo-redeploy.sql')
+const SQL = process.env.REDEPLOY_SEED ?? join(process.cwd(), 'scripts', 'demo-redeploy.sql')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const appendTheme = (path, theme) => `${path}${path.includes('?') ? '&' : '?'}theme=${theme}`
@@ -173,41 +174,39 @@ try {
       { timeout: 20000, polling: 300 }
     )
 
-    // -------------------------------------- system detail: 发布记录 + 管控配置 entry
-    await open(page, `/subsystems/${SUBSYSTEM}`, theme)
-    await page.waitForSelector('.system-releases .el-table__row', { timeout: 20000 })
+    // ---------------------------- system workspace 概览: 最近发布 + scoped records link
+    await open(page, `/subsystems/${SUBSYSTEM}?section=overview`, theme)
+    await page.waitForSelector('.release-line', { timeout: 20000 })
     await sleep(400)
     const systemPage = await page.evaluate(() => {
       const flat = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-      const block = document.querySelector('.system-releases')
+      const block = document.querySelector('.release-list')
+      const allLink = Array.from(document.querySelectorAll('.release-head a')).find((a) =>
+        flat(a.textContent).includes('查看全部')
+      )
       return {
         records: flat(block?.textContent).slice(0, 300),
-        controlEntry: Array.from(document.querySelectorAll('a')).some(
-          (a) => a.getAttribute('href')?.includes('/control') &&
-            !/subsystemId=/.test(a.getAttribute('href') ?? '') &&
-            flat(a.textContent).includes('管控配置')
-        )
+        recordsHref: allLink?.getAttribute('href') ?? ''
       }
     })
-    expect(systemPage.records.includes(ORDER), `the 发布记录 block misses the order (${systemPage.records})`)
-    expect(systemPage.records.includes(CRID), `the 发布记录 block misses the CRID (${systemPage.records})`)
-    expect(systemPage.controlEntry, 'the 管控配置 entry is missing')
+    expect(systemPage.records.includes(ORDER), `the 最近发布 block misses the order (${systemPage.records})`)
+    expect(systemPage.records.includes(CRID), `the 最近发布 block misses the CRID (${systemPage.records})`)
+    expect(
+      systemPage.recordsHref.includes('/records') && systemPage.recordsHref.includes('systemId=2'),
+      `the 查看全部 link should open /records?systemId=2 (${systemPage.recordsHref})`
+    )
 
     if (SHOTS) {
       await page.evaluate(() => {
-        document.querySelector('.system-releases')?.scrollIntoView({ block: 'start' })
+        document.querySelector('.release-list')?.scrollIntoView({ block: 'center' })
       })
       await sleep(350)
       await page.screenshot({ path: join(SHOTS, `subsystem-records-${theme}.png`) })
     }
 
-    // ---------------------------- the entry navigates to the 生产管控 page (封板 only)
+    // ---------------------------- the nav entry navigates to the 生产管控 page (封板 only)
     await page.evaluate(() => {
-      const flat = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-      const link = Array.from(document.querySelectorAll('a')).find(
-        (a) => a.getAttribute('href')?.includes('/control') &&
-          flat(a.textContent).includes('管控配置')
-      )
+      const link = document.querySelector('a.nav-item[href="/control"]')
       link?.click()
     })
     await page.waitForFunction(
@@ -246,7 +245,7 @@ try {
 
     lines.push(
       `p1b-${theme}: unitRow=digest+order lock=占用中 records=${systemPage.records.includes(CRID)} ` +
-        `controlEntry=${systemPage.controlEntry} control=${controlPage.path}` +
+        `recordsHref=${/records\?systemId=2/.test(systemPage.recordsHref)} control=${controlPage.path}` +
         `(freeze=${controlPage.freezeBlock}, windowTab=${controlPage.windowTab}) ` +
         `summaryReads=${summaryGets.length} errors=${errors.length}`
     )

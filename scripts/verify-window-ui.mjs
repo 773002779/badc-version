@@ -6,8 +6,9 @@
 //     window shows the inherited Tuesday 22:00–23:00 rule (source: system);
 //   * a real UI save creates the unit's own override (Wednesday 10:00–11:00); the API read-back
 //     answers scope=UNIT / inherited=false and the page switches to 「本单元窗口」;
-//   * a second real UI save on the seeded system detail page adds a Thursday 09:00–10:00 rule to
-//     its SUBSYSTEM window; GET /windows?subsystemId reads it back;
+//   * a second real UI save on the seeded system's 职责矩阵 section adds a Thursday 09:00–10:00
+//     rule to its SUBSYSTEM window (the panel moved there with MatrixPanel); GET
+//     /windows?subsystemId reads it back;
 //   * the window试算 puts Wednesday 10:30 inside (the override) and Tuesday 22:30 outside —
 //     proving the override shadows the system window;
 //   * a user without window:manage sees the panel read-only (no save/add buttons);
@@ -23,9 +24,8 @@
 //
 // Where to run it: ESM resolution needs a package context, so copy this file into an empty
 // scratch directory (the task uses %TEMP%\rp-shot-tools) and run it from there. This repository
-// copy keeps the seed path relative to the repository root; in the scratch copy replace the
-// `source scripts/demo-window.sql` line with the absolute path, e.g.
-//   const res = mysql(`source D:/develop/workspace/version-pipeline/scripts/demo-window.sql`)
+// copy keeps the seed path relative to the repository root; from the scratch copy set
+//   WINDOW_SEED=D:/develop/workspace/version-pipeline/scripts/demo-window.sql
 // and point EDGE at the installed browser with forward slashes, e.g.
 //   C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe
 import puppeteer from 'puppeteer-core'
@@ -45,6 +45,7 @@ const WRITER = 'probe-ops-master'
 const READONLY_USER = 'window-viewer'
 const SUBSYSTEM = 93001
 const UNIT = 93002
+const SEED = process.env.WINDOW_SEED ?? 'scripts/demo-window.sql'
 
 const WEDNESDAY_INSIDE = '2026-12-02 10:30'
 const TUESDAY_OUTSIDE = '2026-12-01 22:30'
@@ -76,9 +77,9 @@ function runSql(statements, label) {
 }
 
 function seed() {
-  // Repository copy: relative to the repository root (run from there). When the script is copied
-  // to a scratch directory, replace this line with the absolute path (see the header note).
-  const res = mysql(`source scripts/demo-window.sql`)
+  // Repository copy: relative to the repository root (run from there). Set WINDOW_SEED to an
+  // absolute path when the probe runs from the scratch directory.
+  const res = mysql(`source ${SEED}`)
   if (res.error || res.status !== 0) {
     throw new Error(`seed failed: ${res.stderr || res.error?.message}`)
   }
@@ -317,14 +318,14 @@ try {
     await resetUnitOverride()
     await setUser(page, WRITER)
 
-    // ------------------------------------ the system detail saves the SUBSYSTEM window
+    // ------------------------------------ the workspace matrix section saves the SUBSYSTEM window
     // Runs once (light) so the light run writes the Thursday 09:00-10:00 rule and the dark run
     // then reads both the seeded Tuesday rule and that Thursday rule; the finally-block cleanup
     // removes the whole probe window either way.
     let systemSaved = null
     if (theme === 'light') {
-      await open(page, `/subsystems/${SUBSYSTEM}`, theme)
-      await page.waitForSelector('.system-window.window-panel', { timeout: 20000 })
+      await open(page, `/subsystems/${SUBSYSTEM}?section=matrix`, theme)
+      await page.waitForSelector('.matrix-window.window-panel', { timeout: 20000 })
       const addedSystem = await clickButton(page, '加一条规则')
       await sleep(300)
       const openedSystemDay = await openLastRuleDay(page)
@@ -341,7 +342,7 @@ try {
       )
       await sleep(250)
       const systemClicked = await page.evaluate(() => {
-        const button = document.querySelector('.system-window .window-save')
+        const button = document.querySelector('.matrix-window .window-save')
         if (!button) return false
         button.click()
         return true

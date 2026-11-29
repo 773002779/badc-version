@@ -2,8 +2,9 @@
 // console errors).
 //   node <this> http://127.0.0.1:5173
 //
-// The release window moved out of the central 生产管控 tab (slice ①): this probe asserts the tab is
-// gone and that the migrated 「发版窗口」 block now renders on the system detail page.
+// The release window moved out of the central 生产管控 tab (slice ①) and then into the system
+// workspace's 职责矩阵 section with MatrixPanel: this probe asserts the tab is gone and that the
+// 「发版窗口」 block renders in that section.
 import puppeteer from 'puppeteer-core'
 
 const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
@@ -14,7 +15,7 @@ const SUBSYSTEM = 2 // the fixture the demo seeds use (see verify-p1b-ui.mjs)
 const targets = [
   { name: 'release', path: RELEASE, checks: ['.admission', '.admission-title'], text: ['生产准入'] },
   { name: 'control', path: '/control', checks: ['.freeze-list, .empty-state, .panel'], text: ['生产管控'], absentText: ['发布窗口'] },
-  { name: 'subsystem-window', path: `/subsystems/${SUBSYSTEM}`, checks: ['.window-panel', '.window-effective'], text: ['发版窗口'] }
+  { name: 'subsystem-window', path: `/subsystems/${SUBSYSTEM}?section=matrix`, checks: ['.matrix-window.window-panel', '.window-effective'], text: ['发版窗口'] }
 ]
 
 function withTheme(path, theme) {
