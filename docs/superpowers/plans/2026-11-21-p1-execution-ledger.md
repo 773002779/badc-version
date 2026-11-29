@@ -877,3 +877,48 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
   `probe-dev-lead`/`probe-ops-lead`/`probe-ops-master` 种子账号（绑定演示系统单元范围，finally 清理）。
   升级提示：V39 与 V38 一样删历史授权，升级前备份 ADMIN 的 `role_permission` 行；回补方式是录矩阵。
   技术方案 §8.27 / §11 / §12.2.21、前端设计、未实现清单 PART-11/12 同期提交。
+
+## 系统工作台与矩阵人员权限裁决（2026-11-30，切片⑥）
+
+- Ruling R152: 创建权限与初始角色（`af8cdc9` / `1feab1a`）。`system:create` 必须是**平台权限点**而不是矩阵
+  派生：创建发生在矩阵存在之前，没有人能在新系统上持有角色；V40 只 `INSERT IGNORE` 授予 `OPS`/`OPS_LEAD`，
+  不授予 ADMIN（V39 后 ADMIN 只做人员/平台配置），不修改 V1–V39，也不需要二阶段发布。`POST /subsystems`
+  接受四个可选初始角色 `PM`/`DEV_LEAD`/`OPS_LEAD`/`OPS_MASTER`（产品/研发/测试/备运维不可在创建时填），
+  创建人与初始角色同事务写入，任一校验失败则系统也不落库（`MatrixRules` 同时校验在职、重复、主运维唯一、
+  C20）。代价：初始角色只覆盖四类，其余角色必须后续由上级维护；这是刻意收窄，避免创建弹窗变成全矩阵编辑器。
+
+- Ruling R153: `SubsystemAuthority` 作为按系统权限的单一来源（`330cc76`、`c62899f`、`37bcd48`）。`MANAGERS`
+  是代码常量（主运维→项管/研发负责人/运维经理，运维经理→运维组长，运维组长→主/备运维，研发负责人→
+  产品/研发/测试），与 `SubsystemRole` 权限映射一样随发布变更，不提供前端编辑。`FULL`/`SELF`/`READ`
+  三态中 `FULL` 优先；ADMIN 对九个角色全量 `FULL`，但**基础信息与级别不认 ADMIN**（管理员只做人员兜底）。
+  读取改为「全量 / 任一矩阵角色 / 任一单元在范围内」，解决无单元新系统连主运维都读不到自己矩阵的问题。
+  capabilities 对无关人员返回全 false 而不是 40009，页面据此渲染只读态而不报错。
+
+- Ruling R154: 单角色矩阵保存（`4a24580`、`a65b45b`）。`PUT /api/v1/matrix/{subsystemId}/roles/{role}` 不挂
+  `@RequirePerm`，由 `SubsystemAuthority` 判定 FULL/SELF/READ；`SELF` 的本人移交规则是「必须持有、只能移除
+  自己、不能保留自己、不能移除其他现任」。`userIds` 缺失或含空白工号一律 40000，**只有显式空数组才清空**
+  ——畸形请求不能静默清空一个已配置的角色。写前 `SELECT ... FOR UPDATE` 锁子系统行，与整体替换串行，
+  避免两个并发保存各自基于旧快照通过 C20/主运维校验。集合未变化直接返回当前矩阵，不写审计/通知。
+  整体替换（`setting:manage`）保留为 ADMIN 兜底，但审计/通知改为按变化角色逐条，方便追溯。
+
+- Ruling R155: 级别/基础信息/窗口的授权收口（`7cc03b8`）。`PUT /subsystems/{id}` 去掉
+  `setting:manage` 与请求体 `level`，改由 `assertCanEditBaseInfo`（本系统主运维/运维组长）判定；级别独立为
+  `PUT /subsystems/{id}/level` 且仅本系统 `OPS_MASTER`，同值 no-op 不写审计；ADMIN 在两者都 40009。
+  窗口仍以 `window:manage` 为权限点（矩阵 `OPS_MASTER` 经认证层获得），但 SUBSYSTEM 保存额外放行「本系统
+  OPS_MASTER」，使没有部署单元的新系统也能配置发版窗口；UNIT 规则与继承语义不动。代价：系统属性不再有
+  管理员兜底，人员调整错误只能通过矩阵修复。
+
+- Ruling R156: 工作台、共用 `MatrixPanel`、创建入口与通知（`18bf15d`、`e384f2f`、`53e548d`、`9e3167a`、
+  `c420c6e`、`e96e939`、`8fb8ab8`、`b26d61b`、`5eb3066`）。`/subsystems/{id}` 改为
+  `?section=overview|resources|units|matrix|status` 工作台：左上系统切换器只改路径、保留分区；概览用
+  `POST /windows/check` + `GET /freezes?active=true` + `GET /releases?systemId=&size=5` + 矩阵缺位；研发协同源
+  保留 CODING 覆盖块并去掉级别字段；部署状态逐单元 summary（并发 4）。`MatrixPanel` 由工作台与 `/matrix`
+  共用，按 capabilities 渲染 FULL/SELF/READ，九角色按「前七 + 运维（主/备）」分组，保存按角色调用新端点，
+  矩阵未加载成功前不提供可保存控件（`9e3167a`）。`WindowPanel.canEdit` 用 `undefined` 区分「未传=回落
+  `/me` 探测」与「false=显式只读」（`b26d61b`），单元页行为不变。列表「新建系统」按 `system:create` 显示，
+  创建弹窗四项初始角色，成功后直接进工作台；`SUBSYSTEM` 通知点击跳 `?section=matrix`。证据：新增 64 测试
+  （`SystemCreateTest` 7、`SubsystemAuthorityTest` 21、`MatrixRoleSaveTest` 20、`SubsystemLevelTest` 8、
+  `SubsystemUpdateAuthorityTest` 4、`WindowUnitlessSystemTest` 4），全量 **1248 绿**（基线 1184）；9 个探针
+  双主题通过、0 console error；截图 `workspace-{light,dark}.png`、`matrix-authority-{light,dark}.png`。
+  残留：单元创建/编辑仍 `setting:manage`；人员变更只通知不阻塞；部署状态 N 次 summary；`canEditWindow`
+  是全局权限粗判（越权保存由 WindowService 拒绝）；单元新建按钮不做前端权限隐藏。

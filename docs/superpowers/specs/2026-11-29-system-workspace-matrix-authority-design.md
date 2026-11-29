@@ -85,7 +85,7 @@ INSERT IGNORE INTO role_permission (role, perm) VALUES
 | 接口 | 权限 | 说明 |
 |---|---|---|
 | `GET /api/v1/subsystems/{id}/capabilities` | 已登录 | 返回当前用户在该系统的可编辑能力 |
-| `PUT /api/v1/subsystems/{id}/level` | 本系统 `OPS_MASTER` / ADMIN | 级别 `L1/L2/L3`，审计 |
+| `PUT /api/v1/subsystems/{id}/level` | 本系统 `OPS_MASTER`（ADMIN 不参与） | 级别 `L1/L2/L3`，审计；ADMIN 的兜底只在职责矩阵人员 |
 | `PUT /api/v1/matrix/{subsystemId}/roles/{role}` | 管理路径 / 本人移交 / ADMIN | 单角色成员整体替换 |
 
 `CapabilitiesView`：

@@ -60,10 +60,11 @@
 | `/tasks` | 任务列表 | 筛选（系统/状态/关键字）+ 表格 + 新建任务弹窗 |
 | `/tasks/:id` | 任务详情 | 进度条 + 变更项表格（状态点/门禁列/发布按钮）+ 成员 + 新建变更项 |
 | `/releases/:publishNo` | 发布内容 | 四节点步骤条、节点任务卡、**验证确认面板**（见 §8）、状态点、发布记录 Tab |
-| `/subsystems` | 系统 | 列表 + 新建 |
-| `/subsystems/:id` | 系统详情 | 基本信息 + 部署单元列表 |
-| `/units/:id` | 部署单元 | 概述、CODING 任务绑定（三必填 + 日常可选）、环境 DE 列表 |
-| `/settings` | 设置 | 主题、身份（X-User-Id）、后端连通性、CODING 对接状态（只读提示） |
+| `/subsystems` | 系统 | 列表（环境/业务线/级别筛选）+ 新建（`system:create`） |
+| `/subsystems/:id` | 系统工作台 | 左上系统切换 + 左侧五分区（概览/研发协同源/部署单元/职责矩阵/部署状态），见 §32 |
+| `/units/:id` | 部署单元 | 概述、CODING 任务绑定（三必填 + 日常可选）、环境 DE 列表、发版窗口 |
+| `/matrix` | 职责矩阵 | 按系统（`MatrixPanel`）/ 按人查询，见 §32 |
+| `/settings` | 设置 | 主题、身份（X-User-Id）、后端连通性、平台设置与字典（不含系统级矩阵人员） |
 
 组件（自研，放在 `web/src/components`）：
 `StatusDot`（状态点 + 文案）、`PageHeader`、`DataSection`（标题 + 操作 + 内容）、`EmptyState`、`KeyValue`（键值对）、`StepBar`（四节点步骤条）、`CodeText`（等宽短文本）。
@@ -1640,9 +1641,10 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
 - **系统详情**（`/subsystems/{id}`）：右列新增「发布记录」块（`listReleases({systemId,size:10})`：发布单
   链接、变更项 CRID/版本、部署单元、状态、创建时间；`#actions` 放「查看全部」跳记录页带系统过滤）；页头新增
   「管控配置」按钮（`/control`；自切片① 起不再带系统参数，发布窗口已移至系统/单元详情页）。变更明细由
-  发布记录行承接，不做按系统列变更项的新端点。
+  发布记录行承接，不做按系统列变更项的新端点。**切片 ④ 起已被工作台取代**（见 §32）：发布记录并入概览的
+  「发版信息」（最近 5 条 + 查看全部），页头不再有「管控配置」按钮，右侧改为左侧分区导航。
 - **生产管控页**（`/control`）：只保留封板；自切片① 起不再读取 `route.query.subsystemId`（发布窗口已
-  移到系统详情与单元详情页）。
+  移到系统工作台的职责矩阵分区与单元详情页）。
 - **单元详情「消息通知」块降级不做**（已接受残留，见未实现清单 §6）。
 - 探针：`scripts/verify-p1b-ui.mjs`（复用 `demo-redeploy.sql` + 插入锁行验证占用态 + 管控入口跳转
   `/control` 并渲染封板块、无「发布窗口」tab）双主题绿、0 console error；截图
@@ -1658,6 +1660,7 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   「保存覆盖」按钮与「全局 → 系统覆盖」解析说明；`setting:manage` 才可读写，
   无权限显示提示；未配置块态为「未配置（走全局连接）」`configured:false`。凭证只显 `tokenHint`，留空沿用。
   （块内用原生 input 是 vue-tsc 对同文件多个 reactive 对象的 el-input v-model 泛型推断污染的规避。）
+  **切片 ④ 起该块位于工作台「研发协同源」分区，权限与内容不变**（见 §32）。
 - **单元详情页 DE 添加表单**：新增「CODING 部署目标」输入（`env_de.coding_deploy_target`，留空用 DE 名称）。
 - **设置页全局连接块**：不变；系统覆盖只在系统详情页维护。
 - 探针：`scripts/verify-p05-ui.mjs`（断言覆盖块恰 3 个输入且无「项目」标签/占位 → 保存真实覆盖行
@@ -1679,7 +1682,9 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   `el-select multiple collapse-tags`、业务线 clearable 单选、级别单选默认 L3；提交全量携带。筛选值先
   trim（level 另做大小写归一）；level 仅 L1/L2/L3（否则 40000），env/businessLine 不做字符集校验，
   环境 LIKE 通配符已转义（`%`/`_` 按字面匹配），业务线按 code 精确匹配）。
-- **系统详情/编辑**：编辑表单同样三字段（全替换语义：清空即清空；级别不传回 L3）。
+- **系统详情/编辑**：编辑表单同样三字段（全替换语义：清空即清空）。**切片 ④ 起级别不再随编辑表单提交**：
+  编辑对话框只有环境/业务线（CODING 项目、Git、描述等基础字段），级别改在工作台的职责矩阵分区由运维组长维护；
+  新建系统表单仍可设级别（默认 L3）。
 - **单元详情（`/units/{id}`）**：编辑对话框新增「级别（留空继承系统）」clearable 单选；详情头部展示
   「生效级别」——有自身级别显示级别，空显示系统级别 + 「单元未单独设置，继承所属系统的级别」说明；
   所属系统不存在（无法继承）时显示「—」与「所属系统不存在，无法继承级别」。
@@ -1704,6 +1709,8 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   删除覆盖（含规则/例外）并重新加载，成功后回到「沿用所属系统窗口」。
 - **系统详情（`/subsystems/{id}`）**：「发版窗口」块挂 `scope=SUBSYSTEM`，读写该系统自身窗口
   （`GET/PUT /api/v1/windows?subsystemId=`，保存体 `scopeId`）。「管控配置」入口只跳封板页，不再预选系统。
+  **切片 ④ 起**：系统窗口块移入工作台的「职责矩阵」分区（`MatrixPanel` 内，仍挂 `scope=SUBSYSTEM`，见 §32），
+  由 `caps.canEditWindow` 控制编辑；本系统运维组长即使系统没有单元也可保存。
 - **单元详情（`/units/{id}`）**：「发版窗口」块挂 `scope=UNIT`，头部固定提示「未设置时沿用所属系统窗口」；
   「当前生效」来自 `GET /api/v1/windows/unit/{id}`——单元没有覆盖时显示系统窗口并标「来源：所属系统窗口
   #id」，此时编辑器为空（不会把继承规则预填成覆盖）；保存走 `PUT /api/v1/windows/unit/{id}`，成功后
@@ -1747,6 +1754,10 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
 对应 PART-11 / 切片 ③；契约 `docs/superpowers/specs/2026-11-29-subsystem-attrs-windows-matrix-design.md`
 「切片 ③：职责矩阵」。
 
+> **切片 ④（2026-11-30）更新**：`/matrix` 按系统 Tab 改为复用 `MatrixPanel`（按 capabilities 三态、逐角色
+> 保存、运维主/备合并），不再有整体「保存矩阵」与 `setting:manage` 编辑门槛；系统详情只读矩阵块被工作台
+> 「职责矩阵」分区取代。下文保留 PART-11 交付时的描述，当前结构见 §32。
+
 - **侧栏**：平台组新增「职责矩阵」（`UserFilled` 图标，`/matrix`）。
 - **`/matrix` 页**（`MatrixView.vue`）：页头说明「研发负责人：提流水线/测试开发发布；测试：门禁；
   运维角色：生产发布/回滚；其余只读」。
@@ -1765,8 +1776,111 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   九角色 × 成员 chips（姓名 + 工号），空角色「未设置」，块头副标题显示矩阵条数；块头 `#actions`
   在 `setting:manage` 时显示「维护矩阵」链接到 `/matrix?subsystemId={id}`，否则仅展示。数据源与
   `/matrix` 相同（`GET /api/v1/matrix?subsystemId=`），读取失败显示服务端 message。
+  **切片 ④ 起已被 §32 的 `MatrixPanel` 取代**：工作台「职责矩阵」分区按 capabilities 渲染
+  FULL/SELF/READ 三态，逐角色保存，运维主/备合并；不再有「维护矩阵」链接与 `setting:manage` 门槛。
 - **探针**：`scripts/verify-matrix-ui.mjs` + `scripts/demo-matrix.sql`（系统 95001 八角色、备运维留空、
   主运维 1 人、最小发布单 `PO-DEMO-MATRIX` 门禁 PASS）——九行顺序/八成员 → UI 添加 `mx-dev-2` 并保存、
   API 回读 → 第二主运维保存 40002 且库中仍 1 人 → 按人 `mx-test` 命中演示系统 → 只读用户
   `mx-viewer` 的系统详情块可见且无「维护矩阵」链接 → `submit-prod` 40000 message/`missing` 含「备运维」→
   0 console error；双主题截图 `matrix-{light,dark}.png`。
+
+## 32. 切片 ⑥ · 系统工作台与职责矩阵人员权限（2026-11-30）
+
+对应 `docs/superpowers/specs/2026-11-29-system-workspace-matrix-authority-design.md` 与
+`docs/superpowers/plans/2026-11-29-system-workspace-matrix-authority.md`；接口见技术方案 §12.2.22，
+实现落点见 §8.28。交付提交 `af8cdc9..5eb3066`。
+
+### 32.1 系统列表与创建入口
+
+- 「新建系统」按钮按 `GET /api/v1/me` 的 `perms` 含 `system:create` 显示；无权限用户看不到入口，直接调接口
+  也是 40009（ADMIN 同样不显示）。
+- 创建对话框新增「初始职责（选填）」四项：项管 / 研发负责人 / 运维部门经理 / 运维组长，各自
+  `el-select multiple filterable remote` 复用 `searchUsers`；提示「创建人自动成为主运维（PRIMARY_OPS）」。
+  产品/研发/测试与主/备运维不能在此设置（40000），后续由对应上级在职责矩阵维护。
+- 提交 body 带 `initialRoles:[{role,userId}]`；成功后 `router.push('/subsystems/{id}?section=overview')`
+  直接进入新系统工作台。列表的三列（环境/业务线/级别）与三筛选不变。
+
+### 32.2 工作台（`/subsystems/:id`）
+
+```
+┌ [系统 ▾] ELOG-CWSP-CORE        负责人 · 代理 · 级别 L2      [刷新] ┐
+├──────────────┬────────────────────────────────────────────────────┤
+│ 概览          │ 系统摘要 / 发版信息 / 矩阵缺位                      │
+│ 研发协同源     │ Git / CODING / 环境 / 业务线 / 描述 / 连接覆盖       │
+│ 部署单元      │ 单元表 + 新建入口                                  │
+│ 职责矩阵      │ 系统发布配置（级别 + 窗口）+ 九角色矩阵              │
+│ 部署状态      │ 单元最近发布 + 占用锁                               │
+└──────────────┴────────────────────────────────────────────────────┘
+```
+
+- 分区走 `?section=overview|resources|units|matrix|status`，默认 `overview`；左侧 `el-menu` 与 query 双向
+  同步，分区链接可直接分享。
+- 左上系统切换器：`filterable remote` 调 `listSubsystems({keyword,pageSize:100})`，当前系统始终保留在选项里；
+  切换时 `router.replace` 只改路径并保留 `?section=`，页面标题随新系统刷新。
+- 页头右侧显示负责人 / 授权代理 / 级别徽标（只读，`title="在职责矩阵中配置"`）与刷新按钮；级别不在页头编辑。
+- **概览**：
+  - 系统摘要：ID、负责人、代理、部署环境/业务线（字典 label）、级别、状态、CODING 项目、Git、描述。
+  - 发版信息：`POST /api/v1/windows/check {subsystemId}` 的结论——「未配置（视为窗口外）」/「限制已关闭
+    （视为窗口内）」/「窗口内 · 免审批」/「窗口外 · 需运维部门经理审批」，并显示下一个窗口；当前生效封板
+    （全局或本系统，tooltip 带封板结束时间）；最近 5 条 `GET /releases?systemId=&size=5`（发布单链接、单元、CRID、
+    版本、状态、时间）与「查看全部」跳 `/records?systemId=`。
+  - 矩阵缺位：`GET /matrix?subsystemId=` 对照九角色列出空角色（主/备分别判断），附「去维护职责矩阵」
+    链接到 `/matrix?subsystemId={id}`；九角色齐全时显示「九角色均已配置」。
+- **研发协同源**：Git、CODING 项目（提示「唯一权威」）、部署环境、业务线、描述；`caps.canEditBaseInfo`
+  显示「编辑系统属性」按钮——弹窗只含基础字段与环境/业务线，**不再有级别**；无权限显示「编辑基础信息需要
+  本系统的主运维或运维组长权限」。CODING 连接覆盖块原样保留（`setting:manage` 可读写，凭证 `tokenHint`）。
+- **部署单元**：现有单元表与「新建部署单元」入口；创建/编辑仍由服务端 `setting:manage` 守门。
+- **职责矩阵**：`MatrixPanel`（`compact`），见 32.3。
+- **部署状态**：单元列表 + 逐单元 `GET /units/{id}/release-summary`（最近成功生产版本/发布单/时间、占用锁），
+  并发 4、失败行显示「—」，无批量端点。
+
+### 32.3 `MatrixPanel` 组件（工作台与 `/matrix` 共用）
+
+- Props `{ subsystemId, caps, compact? }`；`caps` 来自 `GET /subsystems/{id}/capabilities`。组件加载
+  `GET /matrix?subsystemId=`；**矩阵未成功加载前不渲染任何可保存的编辑控件**，失败显示服务端 message + 重试。
+- 顶部「系统发布配置」块：级别 `el-select` + 保存（`caps.canEditLevel`，仅运维组长；否则只读 tag +
+  「需要运维组长（OPS_MASTER）维护」）；发版窗口复用 `WindowPanel scope="SUBSYSTEM"`，`caps.canEditWindow`
+  控制可编辑（`WindowPanel` 的 `canEdit` 未传时仍回落到 `/me` 探测，单元页不受影响）。
+- 九角色按 `utils/matrix` 的规格顺序：前七个单角色，最后「运维」组内分「主」「备」两个子块
+  （「主/备为系统内标识，发布权限一致」，底层仍存 `PRIMARY_OPS`/`BACKUP_OPS`）。
+- 每个底层角色三态：
+  - `FULL`（`caps.editableRoles` 或 `admin`）：chips 可删、远程用户 picker 可加、行内「保存」调
+    `PUT /matrix/{id}/roles/{role}`；集合与已存值一致时保存按钮禁用。
+  - `SELF`（`caps.selfRoles`）：chips 只读 + 「移交」按钮，弹窗选择接手人，提交「其他现任 + 接手人」；
+    确认文案「变更立即生效，并将通知该角色的当前成员」。
+  - `READ`：chips + 「需要<上级角色>维护」（`MANAGER_OF` 与后端 `SubsystemAuthority.MANAGERS` 保持一致）。
+- 保存按角色立即生效；若保存会移除现有成员，先弹二次确认。成功后重新 GET 矩阵与 capabilities 并
+  `emit('changed')`，工作台据此刷新页头级别、概览窗口与缺位。业务拒绝（40009/40000/40002）在行内提示，
+  不影响其他角色继续编辑。
+
+### 32.4 `/matrix` 复用
+
+- 「按系统」Tab：系统远程检索 + 选中后加载 capabilities，渲染同一个 `MatrixPanel`（非 compact）；保存后重读
+  capabilities（本人移交可能移除自己的角色），不再有整体「保存矩阵」。
+- 「按人」Tab 不变：关键词 + 可选角色 → `GET /matrix/by-user`，系统名链接 `/subsystems/{id}`。
+- `?subsystemId=` 预选仍保留，工作台「去维护职责矩阵」与通知点击都走该入口。
+
+### 32.5 通知跳转
+
+- `notificationTarget` 新增 `SUBSYSTEM` 分支：`/subsystems/{objectId}?section=matrix`；消息中心与顶栏铃铛
+  点击后直接落到该系统的职责矩阵分区。
+
+### 32.6 探针与截图
+
+- 新增 `scripts/verify-system-workspace-ui.mjs` + `scripts/demo-workspace.sql`（WS-ALPHA 96001 / WS-BETA 96101、
+  五个探针身份、矩阵行、系统窗口、生效封板、一条 DONE 发布单；`finally` 清理）：切系统改 URL 标题且保留分区、
+  五个分区可切换、概览窗口/封板/最近发布、五种身份的能力态（主运维 FULL/SELF 与不可编辑级别、运维组长可编
+  级别与窗口、研发负责人只改产品/研发/测试、研发仅「移交」、只读行有「需要…维护」）、`system:create` 显示
+  「新建系统」而普通研发不显示、0 console error；截图 `workspace-{light,dark}.png`、
+  `matrix-authority-{light,dark}.png`。
+- 既有 8 个探针同步修正选择器并复跑（`verify-matrix-ui`、`verify-attrs-ui`、`verify-window-ui`、
+  `verify-p1b-ui`、`verify-p3-ui`、`verify-p05-ui`、`verify-coding-project-ui`、`verify-p6a-ui`），合计 9 个
+  双主题通过、0 console error。
+
+### 32.7 已知限制
+
+- `canEditWindow` 是 `/me` 权限点 `window:manage` 的全局粗判，不按系统收敛：在其他系统任运维组长的人，
+  在本系统也可能看到窗口可编辑，保存时由 `WindowService` 的系统级规则以 40009 拒绝。
+- 「部署状态」逐单元读取 summary（并发 4），N 个单元 N 次调用，无批量端点。
+- 部署单元创建/编辑未下放给主运维/运维组长，仍为 `setting:manage`；单元页「新建」按钮不做权限隐藏。
+- 人员变更只通知、不阻塞，没有审批/同意/拒绝状态。
