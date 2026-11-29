@@ -560,20 +560,47 @@ export const releaseFreeze = (id: number, reason: string) =>
     body: JSON.stringify({ reason })
   })
 
-/** The effective window of a system (subsystem override → GLOBAL default). */
+/**
+ * The window configured on one subsystem (no platform fallback). A subsystem without a window
+ * answers `configured:false`; a negative id is rejected.
+ */
 export const getWindow = (subsystemId?: number) =>
   api<WindowView>(`/api/v1/windows${qs({ subsystemId })}`)
 
+/** The effective window of a unit: its own override, else its subsystem's (`inherited:true`). */
+export const getUnitWindow = (unitId: number) =>
+  api<WindowView>(`/api/v1/windows/unit/${unitId}`)
+
+/** Save the subsystem window (`window:manage`). */
 export const saveWindow = (body: {
   scope: string
-  subsystemId?: number | null
+  scopeId?: number | null
   enabled: boolean
   timezone: string
   rules: Array<{ dayOfWeek: number; start: string; end: string }>
   exceptions: Array<{ date: string; mode: string; start?: string | null; end?: string | null }>
 }) => api<WindowView>('/api/v1/windows', { method: 'PUT', body: JSON.stringify(body) })
 
-export const checkWindow = (body: { subsystemId?: number; at?: string | null }) =>
+/** Save the unit's own UNIT override (`window:manage`); the unit id travels in the path. */
+export const saveUnitWindow = (
+  unitId: number,
+  body: {
+    enabled: boolean
+    timezone: string
+    rules: Array<{ dayOfWeek: number; start: string; end: string }>
+    exceptions: Array<{ date: string; mode: string; start?: string | null; end?: string | null }>
+  }
+) =>
+  api<WindowView>(`/api/v1/windows/unit/${unitId}`, {
+    method: 'PUT',
+    body: JSON.stringify(body)
+  })
+
+/**
+ * Is a planned instant inside? `unitId` wins over `subsystemId`; a missing unit is 40000
+ * (fail-closed), while a subsystem without a window answers `configured:false`.
+ */
+export const checkWindow = (body: { subsystemId?: number; unitId?: number; at?: string | null }) =>
   api<WindowCheckView>('/api/v1/windows/check', { method: 'POST', body: JSON.stringify(body) })
 
 // ------------------------------------------------- rollback execute (P4-A)

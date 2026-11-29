@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -30,8 +31,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * override, else the window of the subsystem it belongs to, else nothing at all.
  *
  * <p>"Nothing at all" is <em>outside</em> the window, never "always exempt": a unit without any
- * window still needs approval. The old GLOBAL level is gone for good — a leftover GLOBAL row in
- * the table must not become a hidden fallback again.
+ * window still needs approval. The old GLOBAL level is gone for good — V36's CHECK constraint makes
+ * a GLOBAL row unrepresentable, and the resolution never queries that scope either.
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -178,19 +179,19 @@ class WindowUnitScopeTest {
     }
 
     @Test
-    void a_leftover_global_row_is_not_a_hidden_fallback() {
+    void a_global_row_is_rejected_by_the_schema_guard() {
         long subsystemId = givenSubsystem("WU-GLOBAL");
         long unitId = givenUnit(subsystemId, "wu-global-unit");
-        // Simulate a row that survived a partial migration: the resolution layer must ignore it.
-        jdbc.update("INSERT INTO release_window (scope, scope_id, enabled, timezone, created_at,"
-            + " updated_at) VALUES ('GLOBAL', 0, 0, 'Asia/Shanghai', NOW(3), NOW(3))");
-        Long globalId = jdbc.queryForObject(
-            "SELECT id FROM release_window WHERE scope = 'GLOBAL'", Long.class);
-        jdbc.update("INSERT INTO window_rule (window_id, day_of_week, start_time, end_time)"
-            + " VALUES (?, 1, '09:00:00', '18:00:00')", globalId);
+        // V36 makes GLOBAL unrepresentable: even a manual insert cannot recreate the retired
+        // fallback. The resolution layer additionally never queries scope='GLOBAL'.
+        assertThatThrownBy(() -> jdbc.update(
+            "INSERT INTO release_window (scope, scope_id, enabled, timezone, created_at,"
+                + " updated_at) VALUES ('GLOBAL', 0, 0, 'Asia/Shanghai', NOW(3), NOW(3))"))
+            .isInstanceOf(DataAccessException.class)
+            .hasMessageContaining("chk_release_window_scope");
 
         assertThat(windows.effectiveWindowForUnit(unitId))
-            .as("a GLOBAL row is not a window any more")
+            .as("no GLOBAL row can exist, so the unit has no window")
             .isNull();
         assertThat(windows.effectiveWindow(subsystemId)).isNull();
         assertThat(windows.checkForUnit(unitId, instant(MONDAY, 10, 0)).configured()).isFalse();

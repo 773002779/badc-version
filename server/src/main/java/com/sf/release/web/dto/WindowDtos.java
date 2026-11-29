@@ -22,9 +22,11 @@ import java.util.List;
  * always round-trips.
  *
  * <p>{@link WindowResponse#configured()} keeps the two "allowed anyway" cases apart: an
- * unconfigured unit or subsystem answers {@code configured:false} with {@code enabled:false}
+ * unconfigured <em>subsystem</em> answers {@code configured:false} with {@code enabled:false}
  * (nothing is inside, so a release still needs approval), while a configured window with
- * {@code enabled:false} is a deliberately switched-off constraint (everything is inside).
+ * {@code enabled:false} is a deliberately switched-off constraint (everything is inside). A
+ * <em>unit</em> that does not exist is not "unconfigured": the unit endpoints reject it with 40000
+ * (fail-closed), because answering {@code configured:false} would silently hide a broken unit id.
  */
 public final class WindowDtos {
 
@@ -89,7 +91,8 @@ public final class WindowDtos {
 
     /**
      * The effective window. {@code scope} is {@code UNIT} (own override) or {@code SUBSYSTEM}
-     * (inherited, {@code inherited = true}); {@code scopeId} is the id of that level.
+     * (inherited); {@code scopeId} is the id of that level. {@code inherited} is true only when a
+     * unit read fell back to its subsystem's window — a subsystem read is never inherited.
      * {@code warnings} carries the short/long-slot notes of the last save (empty on a read).
      */
     public record WindowResponse(
@@ -131,7 +134,7 @@ public final class WindowDtos {
      * The check answer. {@code configured}/{@code enabled} tell the page which of the two
      * "allowed" cases applies; {@code windowId}, {@code timezone}, {@code scope} and
      * {@code inherited} say which window decided (all null/false when nothing is configured) —
-     * {@code inherited} means the subsystem fell back to the GLOBAL default.
+     * {@code inherited} is true only when a unit check fell back to its subsystem's window.
      */
     public record WindowCheckResponse(
         boolean inWindow,

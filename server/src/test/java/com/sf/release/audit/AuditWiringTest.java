@@ -454,8 +454,25 @@ class AuditWiringTest {
         Map<String, Object> row = lastRow("WINDOW_UPDATE");
         assertThat(row.get("object_id")).isEqualTo("WINDOW:SUBSYSTEM:" + subsystem);
         assertThat(((Number) row.get("scope_subsystem_id")).longValue()).isEqualTo(subsystem);
+        assertThat(row.get("scope_unit_id")).isNull();
         assertThat((String) row.get("after_json")).contains("\"ruleCount\": 1")
             .contains("Asia/Shanghai");
+    }
+
+    @Test
+    void unit_window_save_writes_the_window_update_with_its_scope_unit_id() {
+        TestUserContext.allUnits(AuditFixtures.USER);
+
+        windows.save(new WindowService.SaveCommand("UNIT", unit, true, "Asia/Shanghai",
+            List.of(new WindowService.RuleInput(2, LocalTime.of(9, 0), LocalTime.of(10, 0))),
+            List.of()));
+
+        Map<String, Object> row = lastRow("WINDOW_UPDATE");
+        assertThat(row.get("object_id")).isEqualTo("WINDOW:UNIT:" + unit);
+        assertThat(((Number) row.get("scope_unit_id")).longValue()).isEqualTo(unit);
+        assertThat(row.get("scope_subsystem_id")).isNull();
+        assertThat((String) row.get("summary")).contains("单元").contains(String.valueOf(unit));
+        assertThat((String) row.get("after_json")).contains("\"ruleCount\": 1");
     }
 
     @Test

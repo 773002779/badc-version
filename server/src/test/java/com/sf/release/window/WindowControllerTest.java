@@ -25,7 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>Pinned here: a subsystem without a window answers {@code configured:false} (not an error), a
  * unit without an override reports its subsystem window as {@code inherited:true}, a save
  * round-trips rules and exceptions including the short-slot warning, validation failures are 40000
- * with the offending field, and only the saves need {@code setting:manage} — reading windows and
+ * with the offending field, and only the saves need {@code window:manage} — reading windows and
  * asking "is this instant inside?" are open to every logged-in user because the submit dialog asks
  * before it sends anything.
  *
@@ -240,21 +240,67 @@ class WindowControllerTest {
     }
 
     @Test
-    void saving_requires_setting_manage() throws Exception {
+    void saving_requires_window_manage() throws Exception {
         mvc.perform(put("/api/v1/windows")
                 .header(USER_HEADER, DEV)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"scope\":\"SUBSYSTEM\",\"scopeId\":" + subsystemId
                     + ",\"rules\":[]}"))
             .andExpect(jsonPath("$.code").value(40009))
-            .andExpect(jsonPath("$.data.perm").value("setting:manage"));
+            .andExpect(jsonPath("$.data.perm").value("window:manage"));
 
         mvc.perform(put("/api/v1/windows/unit/{unitId}", unitId)
                 .header(USER_HEADER, DEV)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"rules\":[]}"))
             .andExpect(jsonPath("$.code").value(40009))
-            .andExpect(jsonPath("$.data.perm").value("setting:manage"));
+            .andExpect(jsonPath("$.data.perm").value("window:manage"));
+    }
+
+    @Test
+    void reading_an_unknown_unit_fails_closed_with_40000() throws Exception {
+        mvc.perform(get("/api/v1/windows/unit/{unitId}", 999_999L)
+                .header(USER_HEADER, ADMIN))
+            .andExpect(jsonPath("$.code").value(40000))
+            .andExpect(jsonPath("$.data.unitId").isNotEmpty());
+
+        mvc.perform(get("/api/v1/windows/unit/{unitId}", -1L)
+                .header(USER_HEADER, ADMIN))
+            .andExpect(jsonPath("$.code").value(40000))
+            .andExpect(jsonPath("$.data.unitId").isNotEmpty());
+    }
+
+    @Test
+    void checking_an_unknown_unit_fails_closed_with_40000() throws Exception {
+        mvc.perform(post("/api/v1/windows/check")
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"unitId\":999999}"))
+            .andExpect(jsonPath("$.code").value(40000))
+            .andExpect(jsonPath("$.data.unitId").isNotEmpty());
+    }
+
+    @Test
+    void check_prefers_unit_id_over_subsystem_id() throws Exception {
+        saveSubsystemMondayWindow();
+        mvc.perform(put("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":true,"
+                    + "\"rules\":[{\"dayOfWeek\":2,\"start\":\"09:00\",\"end\":\"10:00\"}]}"))
+            .andExpect(jsonPath("$.code").value(0));
+
+        // 2026-11-24 is a Tuesday: 09:30 local is inside the UNIT override but outside the
+        // subsystem's Monday-night window (which ended at 02:00). unitId must decide.
+        mvc.perform(post("/api/v1/windows/check")
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"unitId\":" + unitId + ",\"subsystemId\":" + subsystemId
+                    + ",\"at\":\"2026-11-24T01:30:00Z\"}"))
+            .andExpect(jsonPath("$.code").value(0))
+            .andExpect(jsonPath("$.data.inWindow").value(true))
+            .andExpect(jsonPath("$.data.scope").value("UNIT"))
+            .andExpect(jsonPath("$.data.inherited").value(false));
     }
 
     @Test

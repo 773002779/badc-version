@@ -10,8 +10,11 @@ import java.util.List;
  *
  * <p>{@code scope} names which level decided the window: {@code UNIT} (the unit has its own
  * override, {@code inherited = false}) or {@code SUBSYSTEM} (a unit without an override falls back
- * to its subsystem's window, {@code inherited = true}). {@code scopeId} is the id of that level:
- * {@code deploy_unit.id} for {@code UNIT}, {@code subsystem.id} for {@code SUBSYSTEM}.
+ * to its subsystem's window, {@code inherited = true}). {@code inherited} is therefore true only
+ * for a unit read that fell back; a subsystem read never inherits. {@code scopeId} is the id of
+ * that level: {@code deploy_unit.id} for {@code UNIT}, {@code subsystem.id} for
+ * {@code SUBSYSTEM}. A unit that does not exist is rejected with 40000 (fail-closed), whereas a
+ * subsystem without a window is not an error: it answers {@code configured:false}.
  * {@code enabled = false} means the operator switched the constraint off ("always inside"), which
  * is not the same as "no window configured" — the latter makes the resolution return {@code null}
  * and the page renders {@code configured: false}.

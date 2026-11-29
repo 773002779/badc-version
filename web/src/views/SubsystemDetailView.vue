@@ -20,6 +20,7 @@ import DataSection from '../components/DataSection.vue'
 import EmptyState from '../components/EmptyState.vue'
 import KeyValue from '../components/KeyValue.vue'
 import StatusDot from '../components/StatusDot.vue'
+import WindowPanel from '../components/WindowPanel.vue'
 import { formatDateTime } from '../utils/format'
 import { ARTIFACT_COORDINATE_HINT, artifactCoordinateError } from '../utils/artifact'
 
@@ -260,9 +261,9 @@ async function submit() {
     <PageHeader :title="subsystem?.name ?? '系统详情'" description="基本信息、部署单元与发布记录。">
       <el-button @click="load">刷新</el-button>
       <el-button type="primary" @click="dialog = true">新建部署单元</el-button>
-      <!-- PART-01: the 管控配置 entry jumps to the control page with this system preselected. -->
-      <router-link :to="{ path: '/control', query: { subsystemId: id } }">
-        <el-button title="查看该系统的冻结与发布窗口（生产管控页预选本系统）">管控配置</el-button>
+      <!-- PART-01: 封板仍集中在生产管控页；发版窗口已移到本页与单元详情。 -->
+      <router-link to="/control">
+        <el-button title="查看封板记录与发起封板">管控配置</el-button>
       </router-link>
     </PageHeader>
 
@@ -300,6 +301,14 @@ async function submit() {
           <el-button link type="primary" size="small" @click="editProject">编辑系统属性</el-button>
         </div>
       </DataSection>
+
+      <!-- Slice ①: the system's own release window (unit overrides live on the unit page). -->
+      <WindowPanel
+        class="system-window"
+        scope="SUBSYSTEM"
+        :scope-id="id"
+        style="grid-column: 1 / -1; margin-bottom: 16px"
+      />
 
       <!-- PART-05: this system's CODING connection override (the engine resolves GLOBAL→系统). -->
       <DataSection class="coding-override" title="CODING 连接覆盖" :subtitle="connOverride && connOverride.configured ? '已配置' : '未配置（走全局连接）'" style="margin-bottom: 16px">

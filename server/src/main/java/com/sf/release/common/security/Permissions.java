@@ -30,8 +30,8 @@ public final class Permissions {
      */
     public static final String DICT_MANAGE = "dict:manage";
     /**
-     * Maintains the release-window matrix. Same transitional ADMIN seed as
-     * {@link #DICT_MANAGE}; the window endpoints adopt it in a later slice of the plan.
+     * Maintains the release windows (subsystem and unit saves). Same transitional ADMIN seed as
+     * {@link #DICT_MANAGE}; the final gate is the duty matrix's OPS_MASTER role.
      */
     public static final String WINDOW_MANAGE = "window:manage";
 

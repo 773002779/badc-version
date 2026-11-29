@@ -1,34 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import {
-  checkWindow,
-  createFreeze,
-  getMe,
-  getWindow,
-  listFreezes,
-  listSubsystems,
-  releaseFreeze,
-  saveWindow
-} from '../api'
-import type { FreezeView, SubsystemView, WindowCheckView, WindowView } from '../api/types'
+import { createFreeze, getMe, listFreezes, listSubsystems, releaseFreeze } from '../api'
+import type { FreezeView, SubsystemView } from '../api/types'
 import { ApiError } from '../api/http'
 import PageHeader from '../components/PageHeader.vue'
 import DataSection from '../components/DataSection.vue'
 import EmptyState from '../components/EmptyState.vue'
-import KeyValue from '../components/KeyValue.vue'
 import { formatDateTime } from '../utils/format'
 
-const tab = ref<'freezes' | 'windows'>('freezes')
-const route = useRoute()
+const tab = ref<'freezes'>('freezes')
 const me = ref<{ perms: string[]; roles: string[]; userId: string } | null>(null)
+// The freeze dialog's 「指定系统」 picker (the window tab no longer uses this list).
 const subsystems = ref<SubsystemView[]>([])
 const error = ref<string | null>(null)
 
 const canFreeze = computed(() => has('control:freeze'))
 const canUnfreeze = computed(() => has('control:unfreeze'))
-const canManage = computed(() => has('setting:manage'))
 
 function has(perm: string) {
   return !!me.value?.perms.includes(perm)
@@ -146,144 +134,27 @@ async function doUnfreeze(freeze: FreezeView) {
 }
 
 // ------------------------------------------------------------------ window
-const targetSubsystem = ref<number | null>(null)
-const windowView = ref<WindowView | null>(null)
-const windowLoading = ref(false)
-const windowSaving = ref(false)
-const windowDraft = reactive({
-  scope: 'GLOBAL',
-  enabled: true,
-  timezone: 'Asia/Shanghai',
-  rules: [] as Array<{ dayOfWeek: number; start: string; end: string }>,
-  exceptions: [] as Array<{ date: string; mode: string; start?: string | null; end?: string | null }>
-})
-const checkAt = ref<Date>(new Date())
-const checkResult = ref<WindowCheckView | null>(null)
-const warnings = ref<string[]>([])
-
-const DAYS = [
-  { value: 1, label: '周一' },
-  { value: 2, label: '周二' },
-  { value: 3, label: '周三' },
-  { value: 4, label: '周四' },
-  { value: 5, label: '周五' },
-  { value: 6, label: '周六' },
-  { value: 7, label: '周日' }
-]
-
-function dayLabel(day: number) {
-  return DAYS.find((d) => d.value === day)?.label ?? `Day ${day}`
-}
-
-async function loadWindow() {
-  windowLoading.value = true
-  try {
-    const view = await getWindow(targetSubsystem.value ?? undefined)
-    windowView.value = view
-    windowDraft.scope = targetSubsystem.value ? 'SUBSYSTEM' : 'GLOBAL'
-    windowDraft.enabled = view.configured ? view.enabled : true
-    windowDraft.timezone = view.timezone ?? 'Asia/Shanghai'
-    windowDraft.rules = view.rules.map((r) => ({
-      dayOfWeek: r.dayOfWeek,
-      start: r.start.slice(0, 5),
-      end: r.end.slice(0, 5)
-    }))
-    windowDraft.exceptions = view.exceptions.map((x) => ({
-      date: x.date,
-      mode: x.mode,
-      start: x.start ? x.start.slice(0, 5) : null,
-      end: x.end ? x.end.slice(0, 5) : null
-    }))
-    warnings.value = []
-    await doCheck()
-  } catch (e) {
-    error.value = e instanceof ApiError ? e.message : '读取发布窗口失败'
-  } finally {
-    windowLoading.value = false
-  }
-}
-
-async function doCheck() {
-  try {
-    checkResult.value = await checkWindow({
-      subsystemId: targetSubsystem.value ?? undefined,
-      at: checkAt.value ? checkAt.value.toISOString() : null
-    })
-  } catch (e) {
-    checkResult.value = null
-    if (e instanceof ApiError) ElMessage.warning(e.message)
-  }
-}
-
-function addRule() {
-  windowDraft.rules.push({ dayOfWeek: 5, start: '22:00', end: '23:59' })
-}
-
-function addException() {
-  const today = new Date().toISOString().slice(0, 10)
-  windowDraft.exceptions.push({ date: today, mode: 'CLOSED', start: null, end: null })
-}
-
-async function saveWindowConfig() {
-  if (!canManage.value) {
-    ElMessage.warning('需要平台管理员权限（setting:manage）')
-    return
-  }
-  windowSaving.value = true
-  try {
-    const view = await saveWindow({
-      scope: windowDraft.scope,
-      subsystemId: windowDraft.scope === 'SUBSYSTEM' ? targetSubsystem.value : null,
-      enabled: windowDraft.enabled,
-      timezone: windowDraft.timezone || 'Asia/Shanghai',
-      rules: windowDraft.rules.map((r) => ({
-        dayOfWeek: r.dayOfWeek,
-        start: r.start.length === 5 ? `${r.start}:00` : r.start,
-        end: r.end.length === 5 ? `${r.end}:00` : r.end
-      })),
-      exceptions: windowDraft.exceptions.map((x) => ({
-        date: x.date,
-        mode: x.mode,
-        start: x.start ? (x.start.length === 5 ? `${x.start}:00` : x.start) : null,
-        end: x.end ? (x.end.length === 5 ? `${x.end}:00` : x.end) : null
-      }))
-    })
-    windowView.value = view
-    warnings.value = view.warnings ?? []
-    ElMessage.success(warnings.value.length ? `已保存，${warnings.value.length} 条提醒` : '发布窗口已保存')
-    await doCheck()
-  } catch (e) {
-    ElMessage.error(e instanceof ApiError ? e.message : '保存失败')
-  } finally {
-    windowSaving.value = false
-  }
-}
-
-function spanText(span?: { start: string; end: string } | null) {
-  return span ? `${span.start.replace('T', ' ')} → ${span.end.replace('T', ' ')}` : '—'
-}
+// The release window moved to the subsystem and unit detail pages (slice ①), each editing its
+// own scope through WindowPanel. This page keeps only 封板.
 
 onMounted(async () => {
   try {
-    const [myself, page] = await Promise.all([getMe().catch(() => null), listSubsystems({ pageNo: 1, pageSize: 100 })])
-    if (myself) me.value = myself
-    subsystems.value = page.records
+    const [myself, page] = await Promise.all([
+      getMe().catch(() => null),
+      listSubsystems({ pageNo: 1, pageSize: 100 }).catch(() => null)
+    ])
+    me.value = myself
+    subsystems.value = page?.records ?? []
   } catch {
     subsystems.value = []
   }
-  // PART-01: 系统详情的「管控配置」入口跳转带 subsystemId，进来即预选该系统（窗口与检查都
-  // 按它过滤；未知/被删的 id 只落在下拉里回显 `#id`，不报错）。
-  const fromQuery = Number(route.query.subsystemId)
-  if (Number.isFinite(fromQuery) && fromQuery > 0) {
-    targetSubsystem.value = fromQuery
-  }
-  await Promise.all([loadFreezes(), loadWindow()])
+  await loadFreezes()
 })
 </script>
 
 <template>
   <div>
-    <PageHeader title="生产管控" description="发布窗口、封板，以及它们对生产准入的影响。" />
+    <PageHeader title="生产管控" description="封板及其对生产准入的影响；发版窗口已移到系统详情与单元详情维护。" />
 
     <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" style="margin-bottom: 16px" />
 
@@ -368,110 +239,6 @@ onMounted(async () => {
           </div>
         </DataSection>
       </el-tab-pane>
-
-      <el-tab-pane label="发布窗口" name="windows">
-        <div class="grid-2">
-          <DataSection title="窗口规则" :subtitle="windowView?.configured ? (windowView.inherited ? '继承全局默认' : '系统覆盖') : '未配置'">
-            <template #actions>
-              <el-select v-model="targetSubsystem" placeholder="全局默认" clearable style="width: 200px" @change="loadWindow">
-                <el-option label="全局默认" :value="null" />
-                <el-option v-for="s in subsystems" :key="s.id" :label="s.name" :value="s.id" />
-              </el-select>
-              <el-button :loading="windowLoading" @click="loadWindow">重新读取</el-button>
-            </template>
-
-            <div class="row" style="gap: 16px; margin-bottom: 10px">
-              <span class="weak small">启用窗口限制</span>
-              <el-switch v-model="windowDraft.enabled" />
-              <span class="weak small">
-                {{ windowDraft.enabled
-                  ? '只有计划时间落在窗口内才免审批'
-                  : '已关闭限制：提交即免审批（谨慎）' }}
-              </span>
-            </div>
-
-            <div class="rule-head">
-              <span class="weak small">星期规则</span>
-              <el-button size="small" @click="addRule">加一条</el-button>
-            </div>
-            <div v-for="(r, i) in windowDraft.rules" :key="`r-${i}`" class="rule-row">
-              <el-select v-model="r.dayOfWeek" style="width: 100px">
-                <el-option v-for="d in DAYS" :key="d.value" :label="d.label" :value="d.value" />
-              </el-select>
-              <el-time-picker v-model="r.start" format="HH:mm" value-format="HH:mm" placeholder="开始" style="width: 110px" />
-              <span class="weak">→</span>
-              <el-time-picker v-model="r.end" format="HH:mm" value-format="HH:mm" placeholder="结束" style="width: 110px" />
-              <span class="weak small">跨零点按区间判定</span>
-              <el-button link type="danger" @click="windowDraft.rules.splice(i, 1)">删除</el-button>
-            </div>
-            <p v-if="!windowDraft.rules.length" class="weak small" style="margin: 6px 0 0">
-              没有任何星期规则时，任何时间都不在窗口内（提交需要审批）。
-            </p>
-
-            <div class="rule-head" style="margin-top: 16px">
-              <span class="weak small">日期例外</span>
-              <el-button size="small" @click="addException">加一条</el-button>
-            </div>
-            <div v-for="(x, i) in windowDraft.exceptions" :key="`x-${i}`" class="rule-row">
-              <el-date-picker v-model="x.date" type="date" value-format="YYYY-MM-DD" style="width: 140px" />
-              <el-select v-model="x.mode" style="width: 110px">
-                <el-option label="关闭整天" value="CLOSED" />
-                <el-option label="临时开放" value="OPEN" />
-              </el-select>
-              <template v-if="x.mode === 'OPEN'">
-                <el-time-picker v-model="x.start" format="HH:mm" value-format="HH:mm" placeholder="开始（可空）" style="width: 140px" />
-                <el-time-picker v-model="x.end" format="HH:mm" value-format="HH:mm" placeholder="结束（可空）" style="width: 140px" />
-              </template>
-              <el-button link type="danger" @click="windowDraft.exceptions.splice(i, 1)">删除</el-button>
-            </div>
-
-            <el-alert
-              v-for="(w, i) in warnings"
-              :key="`w-${i}`"
-              type="warning"
-              :closable="false"
-              :title="w"
-              style="margin-top: 8px"
-            />
-
-            <div class="row" style="margin-top: 16px; gap: 10px">
-              <el-button type="primary" :loading="windowSaving" :disabled="!canManage" :title="canManage ? '保存' : '需要设置权限'" @click="saveWindowConfig">
-                保存窗口
-              </el-button>
-              <span v-if="!canManage" class="weak small">需要平台管理员权限（setting:manage）</span>
-              <span class="weak small">时区 {{ windowDraft.timezone }}</span>
-            </div>
-          </DataSection>
-
-          <div class="stack">
-            <DataSection title="窗口试算">
-              <el-date-picker v-model="checkAt" type="datetime" format="YYYY-MM-DD HH:mm" style="width: 100%" @change="doCheck" />
-              <div v-if="checkResult" style="margin-top: 10px">
-                <KeyValue label="判定">
-                  <span :style="{ color: checkResult.inWindow ? 'var(--accent)' : 'var(--warn)' }">
-                    {{ checkResult.inWindow ? '窗口内 · 免审批' : '窗口外 · 需运维组长审批' }}
-                  </span>
-                  <span v-if="!checkResult.configured" class="weak small">（未配置窗口：任何时间都在窗口外）</span>
-                  <span v-else-if="!checkResult.enabled" class="weak small">（窗口限制已关闭：任何时间都在窗口内）</span>
-                </KeyValue>
-                <KeyValue label="所属区间" :value="spanText(checkResult.span)" mono />
-                <KeyValue label="下一个窗口" :value="spanText(checkResult.next)" mono />
-                <KeyValue label="规则来源" :value="checkResult.scope === 'GLOBAL' ? '全局默认' : `系统 #${targetSubsystem}`" />
-              </div>
-              <p class="weak small" style="margin: 10px 0 0">
-                判定以开发提交时填写的计划生产时间为准；执行时只复核封板/豁免/镜像，不重算窗口。
-              </p>
-            </DataSection>
-
-            <DataSection title="当前规则">
-              <div v-for="r in windowDraft.rules" :key="`s-${r.dayOfWeek}-${r.start}`">
-                <KeyValue :label="dayLabel(r.dayOfWeek)" :value="`${r.start} → ${r.end}`" mono />
-              </div>
-              <EmptyState v-if="!windowDraft.rules.length" title="没有星期规则" />
-            </DataSection>
-          </div>
-        </div>
-      </el-tab-pane>
     </el-tabs>
 
     <el-dialog v-model="freezeDialog" title="发起封板" width="560px">
@@ -553,32 +320,5 @@ onMounted(async () => {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
   background: var(--danger-weak);
-}
-.grid-2 {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: 16px;
-}
-.stack {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.rule-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 12px 0 6px;
-}
-.rule-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 0;
-}
-@media (max-width: 1100px) {
-  .grid-2 {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

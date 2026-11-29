@@ -32,6 +32,7 @@ import DataSection from '../components/DataSection.vue'
 import EmptyState from '../components/EmptyState.vue'
 import KeyValue from '../components/KeyValue.vue'
 import StatusDot from '../components/StatusDot.vue'
+import WindowPanel from '../components/WindowPanel.vue'
 import { formatDateTime } from '../utils/format'
 import { shortTraceId } from '../utils/audit'
 import { ARTIFACT_COORDINATE_HINT, artifactCoordinateError } from '../utils/artifact'
@@ -930,6 +931,15 @@ async function submitDe() {
         </DataSection>
       </div>
     </div>
+
+    <!-- Slice ①: the unit's own window override and the effective window it currently gets. -->
+    <WindowPanel
+      class="unit-window"
+      scope="UNIT"
+      :scope-id="id"
+      inherited-from="SUBSYSTEM"
+      style="margin-bottom: 16px"
+    />
 
     <DataSection class="unit-audit" title="操作日志" :subtitle="`${auditTotal} 条`" flush>
       <template #actions>

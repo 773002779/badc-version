@@ -1679,3 +1679,28 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   三筛选 → 环境筛选请求 `env=ALI` 且仅留演示行 → 真实新建系统表单填三属性并保存、API 回读一致 → 单元
   自有级别 L1 → 编辑对话框用 clear 图标清空级别并保存 → 详情与 API 回落到系统 L2 + 继承说明）双主题绿、
   0 console error；截图 `attrs-{light,dark}.png`。
+
+## 29. PART-09 · 两级发版窗口：系统详情与单元详情（2026-11-29）
+
+对应 PART-09 / 切片 ①；契约 `docs/superpowers/specs/2026-11-29-subsystem-attrs-windows-matrix-design.md`。
+
+- **公共组件 `WindowPanel.vue`**：props `{ scope: 'SUBSYSTEM'|'UNIT', scopeId, inheritedFrom? }`。
+  内容依次为：当前生效窗口摘要（规则按「周二 22:00–23:00」拼接；`inherited` 时标「来源：所属系统窗口
+  #id」）、启用开关、星期规则表（`el-select` 1–7 + 两个 `el-time-picker`，跨午夜合法）、日期例外表
+  （日期 + OPEN/CLOSED + OPEN 时可空起止时间）、保存、窗口试算（`el-date-picker type="datetime"` + 试算
+  按钮，回显在/不在窗口内、命中区间、下一个窗口与规则来源）。保存/加行/删除只在 `/me` 含
+  `window:manage` 时出现，否则整块只读并显示「只读：维护发版窗口需要 window:manage 权限」。
+- **系统详情（`/subsystems/{id}`）**：「发版窗口」块挂 `scope=SUBSYSTEM`，读写该系统自身窗口
+  （`GET/PUT /api/v1/windows?subsystemId=`，保存体 `scopeId`）。「管控配置」入口只跳封板页，不再预选系统。
+- **单元详情（`/units/{id}`）**：「发版窗口」块挂 `scope=UNIT`，头部固定提示「未设置时沿用所属系统窗口」；
+  「当前生效」来自 `GET /api/v1/windows/unit/{id}`——单元没有覆盖时显示系统窗口并标「来源：所属系统窗口
+  #id」，此时编辑器为空（不会把继承规则预填成覆盖）；保存走 `PUT /api/v1/windows/unit/{id}`，成功后
+  切换为「本单元窗口」。
+- **生产管控（`/control`）**：删除「发布窗口」集中 tab 及其加载/保存/试算状态；只保留封板 tab（封板选择
+  系统仍复用系统列表）。
+- 探针：`scripts/verify-window-ui.mjs`（`demo-window.sql` 种子：系统 93001 周二 22:00–23:00、单元
+  93002 无覆盖、无 `window:manage` 用户 `window-viewer` → 单元详情显示「未设置 · 沿用所属系统窗口」与
+  继承规则 → 通过 UI 加周三 10:00–11:00 规则并保存、`GET /windows/unit/93002` 回 `scope=UNIT` →
+  试算周三 10:30 窗口内、周二 22:30 窗口外（覆盖屏蔽系统）→ 只读用户无保存/加行按钮）双主题绿、
+  0 console error；截图 `window-unit-{light,dark}.png`。
+

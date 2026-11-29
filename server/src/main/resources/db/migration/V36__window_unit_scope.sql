@@ -15,3 +15,9 @@ DELETE FROM release_window WHERE scope = 'GLOBAL';
 ALTER TABLE release_window
   CHANGE COLUMN subsystem_id scope_id BIGINT NOT NULL DEFAULT 0
     COMMENT 'SUBSYSTEM -> subsystem.id; UNIT -> deploy_unit.id';
+
+-- Only the two levels exist now. The CHECK is the schema-level guard against a later write
+-- reintroducing GLOBAL (which the resolution layer would silently ignore anyway).
+ALTER TABLE release_window
+  MODIFY COLUMN scope VARCHAR(16) NOT NULL COMMENT 'SUBSYSTEM / UNIT',
+  ADD CONSTRAINT chk_release_window_scope CHECK (scope IN ('SUBSYSTEM', 'UNIT'));

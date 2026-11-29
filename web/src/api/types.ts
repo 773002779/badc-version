@@ -497,8 +497,10 @@ export interface WindowView {
   configured: boolean
   id?: number | null
   scope?: string | null
-  subsystemId: number
+  /** `deploy_unit.id` for UNIT, `subsystem.id` for SUBSYSTEM. */
+  scopeId: number
   enabled: boolean
+  /** True only when a unit read fell back to its subsystem window. */
   inherited: boolean
   timezone?: string | null
   rules: WindowRuleView[]

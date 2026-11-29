@@ -7,6 +7,8 @@ import com.sf.release.common.ApiResponse;
 import com.sf.release.common.security.Permissions;
 import com.sf.release.common.security.RequirePerm;
 import com.sf.release.web.dto.WindowDtos.CheckWindowRequest;
+import com.sf.release.web.dto.WindowDtos.ExceptionRequest;
+import com.sf.release.web.dto.WindowDtos.RuleRequest;
 import com.sf.release.web.dto.WindowDtos.SaveUnitWindowRequest;
 import com.sf.release.web.dto.WindowDtos.SaveWindowRequest;
 import com.sf.release.web.dto.WindowDtos.WindowCheckResponse;
@@ -27,16 +29,25 @@ import java.util.List;
  * falls back to its subsystem's window; there is no platform-wide window any more.
  *
  * <ul>
- *   <li>{@code GET  /api/v1/windows?subsystemId=} — the window configured on that subsystem;</li>
+ *   <li>{@code GET  /api/v1/windows?subsystemId=} — the window configured on that subsystem;
+ *       a subsystem without a window answers {@code configured:false} (never an error);</li>
  *   <li>{@code GET  /api/v1/windows/unit/{unitId}} — the effective window of a unit (its own
- *       override, else its subsystem's window marked {@code inherited});</li>
- *   <li>{@code PUT  /api/v1/windows} — save the subsystem window; {@code setting:manage} until
- *       slice ① switches maintenance to {@code window:manage};</li>
- *   <li>{@code PUT  /api/v1/windows/unit/{unitId}} — save the unit's UNIT override;</li>
+ *       override, else its subsystem's window marked {@code inherited}); a unit that does not
+ *       exist is rejected with 40000 (fail-closed: answering "no window" would be indistinguishable
+ *       from a deleted unit and could hide a broken id);</li>
+ *   <li>{@code PUT  /api/v1/windows} — save the subsystem window ({@code window:manage});</li>
+ *   <li>{@code PUT  /api/v1/windows/unit/{unitId}} — save the unit's UNIT override
+ *       ({@code window:manage});</li>
  *   <li>{@code POST /api/v1/windows/check} — is a planned instant inside? Any logged-in user,
  *       because the submit dialog asks before it sends anything; {@code unitId} selects the
- *       two-level resolution, {@code subsystemId} the subsystem window.</li>
+ *       two-level resolution (and a missing unit is 40000, fail-closed), {@code subsystemId} the
+ *       subsystem window.</li>
  * </ul>
+ *
+ * <p>{@code inherited} is true only when a unit read/check fell back to its subsystem window; a
+ * subsystem read can never be inherited, and a unit with its own override always reports
+ * {@code inherited:false}. "Nothing configured" is reported as {@code configured:false} and
+ * {@code inWindow:false} — never "always exempt".
  *
  * <p>The controller only maps web DTOs to application commands; every rule (overlaps, start ==
  * end, subsystem/unit existence) is enforced by {@link WindowService} so the same validation
@@ -68,7 +79,7 @@ public class WindowController {
             : WindowResponse.of(view, List.of()));
     }
 
-    @RequirePerm(Permissions.SETTING_MANAGE)
+    @RequirePerm(Permissions.WINDOW_MANAGE)
     @PutMapping
     public ApiResponse<WindowResponse> save(
             @RequestBody(required = false) SaveWindowRequest request) {
@@ -76,7 +87,7 @@ public class WindowController {
         return ApiResponse.ok(WindowResponse.of(result.window(), result.warnings()));
     }
 
-    @RequirePerm(Permissions.SETTING_MANAGE)
+    @RequirePerm(Permissions.WINDOW_MANAGE)
     @PutMapping("/unit/{unitId}")
     public ApiResponse<WindowResponse> saveUnit(
             @PathVariable("unitId") long unitId,
@@ -123,8 +134,7 @@ public class WindowController {
             exceptionsOf(request.exceptions() == null ? List.of() : request.exceptions()));
     }
 
-    private static List<WindowService.RuleInput> rulesOf(
-            List<com.sf.release.web.dto.WindowDtos.RuleRequest> rules) {
+    private static List<WindowService.RuleInput> rulesOf(List<RuleRequest> rules) {
         return rules.stream()
             .map(rule -> rule == null ? null
                 : new WindowService.RuleInput(rule.dayOfWeek(), rule.start(), rule.end()))
@@ -132,7 +142,7 @@ public class WindowController {
     }
 
     private static List<WindowService.ExceptionInput> exceptionsOf(
-            List<com.sf.release.web.dto.WindowDtos.ExceptionRequest> exceptions) {
+            List<ExceptionRequest> exceptions) {
         return exceptions.stream()
             .map(exception -> exception == null ? null
                 : new WindowService.ExceptionInput(exception.date(), exception.mode(),
