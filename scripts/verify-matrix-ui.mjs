@@ -1,0 +1,463 @@
+// Asserts the 职责矩阵 (slice ③) delivery in a real browser, in both themes, against the dev
+// database. `scripts/demo-matrix.sql` seeds the probe rows (system 95001, unit 95002, eight of
+// the nine roles, one release whose gates pass) and the probe's finally block deletes them.
+//
+//   * 按系统：the page renders the nine role rows in spec order, the eight seeded members, and
+//     「未设置」 on the deliberately empty BACKUP_OPS row;
+//   * a real UI add (mx-dev-2 under DEV) + 保存矩阵 writes through PUT /api/v1/matrix; the API
+//     read-back contains the person and the page reloads from the server;
+//   * adding a second PRIMARY_OPS and saving answers 40002 with the backend's 「主运维」 message,
+//     and the stored matrix still has only the first primary ops (the rejected save wrote nothing);
+//   * 按人：querying the demo 工号 mx-test hits the demo system row;
+//   * completeness: POST /api/v1/releases/PO-DEMO-MATRIX/submit-prod passes admission but fails
+//     the nine-role gate → code 40000 and the message names the missing 备运维;
+//   * 0 console errors.
+//
+//   node scripts/verify-matrix-ui.mjs http://127.0.0.1:5173
+//   node scripts/verify-matrix-ui.mjs http://127.0.0.1:5173 --shots docs/design/shots
+//
+// --shots writes matrix-{light,dark}.png. Run from the repository root. When the file is copied
+// into a scratch directory for module resolution, set MATRIX_SEED to the absolute SQL path.
+import puppeteer from 'puppeteer-core'
+import { spawnSync } from 'node:child_process'
+import { mkdir } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+
+const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+const BASE = process.argv[2] ?? 'http://127.0.0.1:5173'
+const SHOTS_FLAG = process.argv.indexOf('--shots')
+const SHOTS = SHOTS_FLAG > 0 ? resolve(process.argv[SHOTS_FLAG + 1]) : null
+
+const ADMIN = 'dev'
+const SUBSYSTEM = 95001
+const PUBLISH = 'PO-DEMO-MATRIX'
+const SEED = process.env.MATRIX_SEED ?? 'scripts/demo-matrix.sql'
+
+const ROLE_LABELS = [
+  '项管',
+  '产品',
+  '研发负责人',
+  '研发',
+  '测试',
+  '运维负责人',
+  '运维组长',
+  '主运维',
+  '备运维'
+]
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const appendTheme = (path, theme) => `${path}${path.includes('?') ? '&' : '?'}theme=${theme}`
+const flat = (text) => (text ?? '').replace(/\s+/g, ' ').trim()
+
+// ---------------------------------------------------------------- mysql / API helpers
+
+function mysql(statements) {
+  return spawnSync('mysql', [
+    '--host=127.0.0.1',
+    '--user=root',
+    '--default-character-set=utf8mb4',
+    '--database=release_pipeline',
+    `--execute=${statements}`
+  ], {
+    encoding: 'utf8',
+    timeout: 30000,
+    env: { ...process.env, MYSQL_PWD: 'root' }
+  })
+}
+
+function runSql(statements, label) {
+  const res = mysql(statements)
+  if (res.error || res.status !== 0) {
+    throw new Error(`${label} failed: ${res.stderr || res.error?.message}`)
+  }
+}
+
+function seed() {
+  const res = mysql(`source ${SEED}`)
+  if (res.error || res.status !== 0) {
+    throw new Error(`seed failed: ${res.stderr || res.error?.message}`)
+  }
+}
+
+/** Deletes exactly the demo rows; safe when a theme failed half-way. */
+function cleanup() {
+  runSql(
+    "DELETE FROM audit_log WHERE scope_subsystem_id = 95001 OR object_id = '95001'; " +
+      'DELETE FROM approval WHERE order_id = 95011; ' +
+      'DELETE FROM admission_snapshot WHERE item_id = 95011; ' +
+      'DELETE FROM pipeline_instance WHERE order_id = 95011; ' +
+      'DELETE FROM gate_check WHERE item_id = 95011; ' +
+      'DELETE FROM release_order WHERE id = 95011; ' +
+      'DELETE FROM release_item WHERE id = 95011; ' +
+      'DELETE FROM release_task WHERE id = 95010; ' +
+      'DELETE FROM subsystem_role WHERE subsystem_id = 95001; ' +
+      'DELETE FROM deploy_unit WHERE id = 95002; ' +
+      'DELETE FROM subsystem WHERE id = 95001; ' +
+      "DELETE FROM user_role WHERE user_id LIKE 'mx-%'; " +
+      "DELETE FROM user_scope WHERE user_id LIKE 'mx-%'; " +
+      "DELETE FROM app_user WHERE id LIKE 'mx-%';",
+    'cleanup'
+  )
+}
+
+async function fetchMatrix() {
+  const res = await fetch(`${BASE}/api/v1/matrix?subsystemId=${SUBSYSTEM}`, {
+    headers: { 'X-User-Id': ADMIN }
+  })
+  const body = await res.json().catch(() => null)
+  if (!res.ok || !body || body.code !== 0) {
+    throw new Error(`GET matrix failed: ${body?.message ?? `HTTP ${res.status}`}`)
+  }
+  return body.data
+}
+
+async function submitProd() {
+  const res = await fetch(`${BASE}/api/v1/releases/${PUBLISH}/submit-prod`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-User-Id': ADMIN },
+    body: JSON.stringify({
+      plannedReleaseTime: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      oaTicketNo: 'OA-DEMO-MATRIX'
+    })
+  })
+  const body = await res.json().catch(() => null)
+  return { status: res.status, body }
+}
+
+// ---------------------------------------------------------------------- page helpers
+
+async function setUser(page, userId) {
+  if (!page.url().startsWith(BASE)) {
+    await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 30000 })
+  }
+  await page.evaluate((id) => localStorage.setItem('rp.userId', id), userId)
+}
+
+async function open(page, path, theme) {
+  await page.goto(appendTheme(`${BASE}${path}`, theme), {
+    waitUntil: 'networkidle2',
+    timeout: 30000
+  })
+}
+
+/** Waits until some visible ElMessage contains `text`; false when it never appears. */
+async function waitMessage(page, text, timeout = 10000) {
+  try {
+    await page.waitForFunction(
+      (wanted) =>
+        Array.from(document.querySelectorAll('.el-message')).some(
+          (n) => n.getBoundingClientRect().width > 0 && (n.textContent ?? '').includes(wanted)
+        ),
+      { timeout, polling: 100 },
+      text
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function clickButton(page, text) {
+  return page.evaluate((text) => {
+    const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+    const button = Array.from(document.querySelectorAll('button')).find(
+      (b) => clean(b.textContent) === text && b.getBoundingClientRect().width > 0
+    )
+    if (!button) return false
+    button.click()
+    return true
+  }, text)
+}
+
+async function clickTab(page, text) {
+  return page.evaluate((text) => {
+    const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+    const tab = Array.from(document.querySelectorAll('.el-tabs__item')).find(
+      (n) => clean(n.textContent) === text && n.getBoundingClientRect().width > 0
+    )
+    if (!tab) return false
+    tab.click()
+    return true
+  }, text)
+}
+
+/** The visible matrix table rows as {role, text, members}. */
+async function matrixRows(page) {
+  return page.evaluate(() => {
+    const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+    const table = document.querySelector('.matrix-table')
+    if (!table) return []
+    return Array.from(table.querySelectorAll('.el-table__row')).map((tr) => {
+      const role = Array.from(tr.querySelectorAll('.mono')).map((n) => clean(n.textContent))
+      return {
+        roleCode: role.find((t) => /^[A-Z_]+$/.test(t)) ?? '',
+        text: clean(tr.textContent),
+        members: Array.from(tr.querySelectorAll('.matrix-member')).map((n) => clean(n.textContent))
+      }
+    })
+  })
+}
+
+/**
+ * Opens the el-select of one role row, types a keyword into its remote input and clicks the
+ * option whose label contains `expected`. Element Plus renders the dropdown into <body>, so the
+ * option is looked up globally among the visible items.
+ */
+async function pickUser(page, role, keyword, expected) {
+  const selector = `.matrix-add-${role}`
+  const opened = await page.evaluate((sel) => {
+    const wrapper = document.querySelector(`${sel} .el-select__wrapper`)
+    if (!wrapper) return false
+    wrapper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return true
+  }, selector)
+  if (!opened) return false
+
+  await sleep(200)
+  const input = await page.$(`${selector} input`)
+  if (!input) return false
+  await input.click({ clickCount: 3 })
+  await page.keyboard.down('Control')
+  await page.keyboard.press('KeyA')
+  await page.keyboard.up('Control')
+  await page.keyboard.type(keyword)
+  await sleep(600)
+
+  try {
+    await page.waitForFunction(
+      (wanted) =>
+        Array.from(document.querySelectorAll('.el-select-dropdown__item')).some(
+          (li) =>
+            li.getBoundingClientRect().width > 0 &&
+            (li.textContent ?? '').replace(/\s+/g, ' ').includes(wanted)
+        ),
+      { timeout: 6000, polling: 100 },
+      expected
+    )
+  } catch {
+    return false
+  }
+
+  return page.evaluate((wanted) => {
+    const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+    const item = Array.from(document.querySelectorAll('.el-select-dropdown__item')).find(
+      (li) => li.getBoundingClientRect().width > 0 && clean(li.textContent).includes(wanted)
+    )
+    if (!item) return false
+    item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    item.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    item.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return true
+  }, expected)
+}
+
+// ---------------------------------------------------------------------------- main run
+
+try {
+  seed()
+  console.log('seeded: DEMO-MATRIX-SYS 95001 with eight roles and a gated release')
+} catch (e) {
+  console.error(`cannot prepare: ${e.message}`)
+  process.exit(1)
+}
+
+if (SHOTS) await mkdir(SHOTS, { recursive: true })
+
+const browser = await puppeteer.launch({
+  executablePath: EDGE,
+  headless: 'new',
+  args: ['--disable-gpu', '--hide-scrollbars', '--no-first-run', '--window-size=1440,900']
+})
+
+let failures = 0
+const lines = []
+try {
+  for (const theme of ['light', 'dark']) {
+    const page = await browser.newPage()
+    await page.setViewport({ width: 1440, height: 900 })
+    const errors = []
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+    page.on('pageerror', (e) => errors.push(e.message))
+    const putRequests = []
+    page.on('request', (req) => {
+      if (req.method() === 'PUT' && req.url().includes('/api/v1/matrix')) {
+        putRequests.push({ url: req.url(), body: req.postData() ?? '' })
+      }
+    })
+    const fails = []
+    const expect = (ok, message) => {
+      if (!ok) fails.push(message)
+    }
+
+    seed()
+    await setUser(page, ADMIN)
+
+    // ------------------------------------------------ ① nine role rows + seeded members
+    await open(page, `/matrix?subsystemId=${SUBSYSTEM}`, theme)
+    await page.waitForSelector('.matrix-table .el-table__row', { timeout: 20000 })
+    await sleep(500)
+
+    const initialRows = await matrixRows(page)
+    const labels = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.matrix-role-label')).map((n) =>
+        (n.textContent ?? '').trim()
+      )
+    )
+    expect(initialRows.length === 9, `role rows (${initialRows.length}, expected 9)`)
+    expect(
+      JSON.stringify(labels) === JSON.stringify(ROLE_LABELS),
+      `role labels (${labels.join('/')})`
+    )
+    const initialMembers = initialRows.flatMap((row) => row.members)
+    expect(initialMembers.length === 8, `seeded member chips (${initialMembers.length}, expected 8)`)
+    expect(
+      initialMembers.some((m) => m.includes('矩阵测试') && m.includes('mx-test')),
+      `mx-test chip (${initialMembers.join(' | ')})`
+    )
+    const backup = initialRows.find((row) => row.roleCode === 'BACKUP_OPS')
+    expect(backup?.text.includes('未设置'), `empty BACKUP_OPS row (${backup?.text})`)
+    const pageText = flat(await page.evaluate(() => document.querySelector('.matrix-picker')?.textContent))
+    expect(pageText.includes('DEMO-MATRIX-SYS'), `preselected system (${pageText})`)
+
+    if (SHOTS) {
+      await page.screenshot({ path: join(SHOTS, `matrix-${theme}.png`) })
+    }
+
+    // ------------------------------------------------ ② UI add + save + API read-back
+    const picked = await pickUser(page, 'DEV', 'mx-dev-2', 'mx-dev-2')
+    expect(picked, 'the DEV member picker did not offer mx-dev-2')
+    await sleep(400)
+    const afterPick = (await matrixRows(page)).find((row) => row.roleCode === 'DEV')
+    expect(
+      afterPick?.members.some((m) => m.includes('mx-dev-2')),
+      `DEV chip after pick (${afterPick?.members.join(' | ')})`
+    )
+
+    expect(await clickButton(page, '保存矩阵'), 'the save button was not found')
+    expect(await waitMessage(page, '职责矩阵已保存'), 'the save success toast is missing')
+    await sleep(700)
+    const savedPut = putRequests.find((req) => req.body.includes('mx-dev-2'))
+    expect(Boolean(savedPut), `the PUT body lacks mx-dev-2 (${putRequests.map((r) => r.body).join(' ')})`)
+    const savedMatrix = await fetchMatrix()
+    expect(
+      savedMatrix.some((row) => row.role === 'DEV' && row.userId === 'mx-dev-2'),
+      'the API read-back lacks DEV/mx-dev-2'
+    )
+
+    // ------------------------------------------------ ③ second PRIMARY_OPS -> 40002
+    const pickedSecond = await pickUser(page, 'PRIMARY_OPS', 'mx-primary-2', 'mx-primary-2')
+    expect(pickedSecond, 'the PRIMARY_OPS picker did not offer mx-primary-2')
+    await sleep(400)
+    expect(await clickButton(page, '保存矩阵'), 'the second save button was not found')
+    const conflictShown = await waitMessage(page, '主运维')
+    expect(conflictShown, 'the 40002 message did not mention 主运维')
+    const errorText = await page.evaluate(() => {
+      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+      const node = Array.from(document.querySelectorAll('.el-message--error')).find(
+        (n) => n.getBoundingClientRect().width > 0
+      )
+      return clean(node?.textContent)
+    })
+    expect(errorText.includes('主运维'), `the visible error toast (${errorText})`)
+    const afterConflict = await fetchMatrix()
+    const primaries = afterConflict.filter((row) => row.role === 'PRIMARY_OPS')
+    expect(primaries.length === 1, `PRIMARY_OPS rows after rejection (${primaries.length})`)
+    expect(primaries[0]?.userId === 'mx-primary', `primary ops held by (${primaries[0]?.userId})`)
+
+    // ------------------------------------------------ ④ 按人 query hits the demo system
+    expect(await clickTab(page, '按人'), 'the 按人 tab was not found')
+    await sleep(500)
+    const typed = await page.evaluate(() => {
+      const input = document.querySelector('.matrix-person-keyword input')
+      if (!input) return false
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+      setter.call(input, 'mx-test')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      return true
+    })
+    expect(typed, 'the 按人 keyword input was not found')
+    expect(await clickButton(page, '查询'), 'the 查询 button was not found')
+    await page.waitForSelector('.matrix-person-table .el-table__row', { timeout: 10000 })
+    await sleep(300)
+    const personText = flat(
+      await page.evaluate(() => document.querySelector('.matrix-person-table')?.textContent)
+    )
+    expect(personText.includes('DEMO-MATRIX-SYS'), `按人 row system (${personText})`)
+    expect(personText.includes('mx-test'), `按人 row 工号 (${personText})`)
+    expect(personText.includes('测试'), `按人 row role (${personText})`)
+
+    // ------------------------------- the system detail block (read-only viewer: no edit link)
+    await setUser(page, 'mx-viewer')
+    await open(page, `/subsystems/${SUBSYSTEM}`, theme)
+    await page.waitForSelector('.duty-matrix', { timeout: 20000 })
+    await sleep(500)
+    const detail = await page.evaluate(() => {
+      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+      const block = document.querySelector('.duty-matrix')
+      return {
+        labels: Array.from(block?.querySelectorAll('.matrix-role-label') ?? []).map((n) =>
+          clean(n.textContent)
+        ),
+        members: block?.querySelectorAll('.matrix-member').length ?? 0,
+        links: Array.from(block?.querySelectorAll('a') ?? []).map((n) => clean(n.textContent))
+      }
+    })
+    expect(detail.labels.length === 9, `detail role rows (${detail.labels.length})`)
+    // Eight seeded holders + the mx-dev-2 added through the matrix page in step ②.
+    expect(detail.members === 9, `detail member chips (${detail.members})`)
+    expect(
+      !detail.links.some((text) => text.includes('维护矩阵')),
+      `read-only viewer saw the edit link (${detail.links.join('/')})`
+    )
+
+    // ------------------------------------------------ ⑤ completeness gate on submit-prod
+    const submit = await submitProd()
+    expect(
+      submit.body?.code === 40000,
+      `submit-prod code (${submit.body?.code} / HTTP ${submit.status})`
+    )
+    expect(
+      (submit.body?.message ?? '').includes('备运维'),
+      `submit-prod message (${submit.body?.message})`
+    )
+    expect(
+      Array.isArray(submit.body?.data?.missing) && submit.body.data.missing.includes('备运维'),
+      `submit-prod missing payload (${JSON.stringify(submit.body?.data)})`
+    )
+
+    await sleep(250)
+    if (errors.length) fails.push(`console errors (${errors.length})`)
+    if (fails.length) failures++
+
+    lines.push(
+      `matrix-${theme}: rows=${initialRows.length} labels=${labels.join('/')} ` +
+        `members=${initialMembers.length} save=${savedMatrix.some((r) => r.role === 'DEV' && r.userId === 'mx-dev-2')} ` +
+        `conflict=${conflictShown} primaries=${primaries.length} ` +
+        `byPerson=${personText.includes('DEMO-MATRIX-SYS')} ` +
+        `submit=${submit.body?.code}:${(submit.body?.message ?? '').includes('备运维')} ` +
+        `errors=${errors.length}`
+    )
+    if (fails.length) lines.push('   FAIL ' + fails.join('; '))
+    errors.slice(0, 5).forEach((e) => lines.push('   ' + e))
+    await page.close()
+  }
+} finally {
+  try {
+    cleanup()
+    lines.push('restored: demo matrix rows deleted')
+  } catch (e) {
+    failures++
+    lines.push(`RESTORE FAILED: ${e.message}`)
+  }
+  await browser.close()
+}
+
+lines.forEach((line) => console.log(line))
+if (failures) {
+  console.log(`FAILED (${failures} theme run(s))`)
+  process.exit(1)
+}
+console.log('OK all 职责矩阵 assertions passed')

@@ -13,6 +13,7 @@ const routes = [
   { path: '/records', name: 'records', component: () => import('./views/RecordsView.vue'), meta: { title: '发布记录', crumb: '发布记录' } },
   { path: '/todos', name: 'todos', component: () => import('./views/TodoView.vue'), meta: { title: '待办', crumb: '待办中心' } },
   { path: '/audit', name: 'audit', component: () => import('./views/AuditView.vue'), meta: { title: '审计日志', crumb: '审计日志' } },
+  { path: '/matrix', name: 'matrix', component: () => import('./views/MatrixView.vue'), meta: { title: '职责矩阵', crumb: '职责矩阵' } },
   { path: '/notifications', name: 'notifications', component: () => import('./views/NotificationsView.vue'), meta: { title: '消息通知', crumb: '消息通知' } },
   { path: '/settings', name: 'settings', component: () => import('./views/SettingsView.vue'), meta: { title: '设置', crumb: '设置' } },
   { path: '/:pathMatch(.*)*', redirect: '/' }

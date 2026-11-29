@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import {
   createUnit,
   getCodingConn,
+  getMatrix,
   getMe,
   getSubsystem,
   listDicts,
@@ -13,7 +14,14 @@ import {
   saveCodingConn,
   updateSubsystem
 } from '../api'
-import type { CodingConnView, DictView, ReleaseRecordRow, SubsystemView, UnitView } from '../api/types'
+import type {
+  CodingConnView,
+  DictView,
+  MatrixRowView,
+  ReleaseRecordRow,
+  SubsystemView,
+  UnitView
+} from '../api/types'
 import { ApiError } from '../api/http'
 import PageHeader from '../components/PageHeader.vue'
 import DataSection from '../components/DataSection.vue'
@@ -23,6 +31,7 @@ import StatusDot from '../components/StatusDot.vue'
 import WindowPanel from '../components/WindowPanel.vue'
 import { formatDateTime } from '../utils/format'
 import { ARTIFACT_COORDINATE_HINT, artifactCoordinateError } from '../utils/artifact'
+import { MATRIX_ROLES } from '../utils/matrix'
 
 const route = useRoute()
 const id = Number(route.params.id)
@@ -185,9 +194,36 @@ async function saveOverride() {
   }
 }
 
+// Slice ③: the system's nine-role duty matrix. Read-only here; 「维护矩阵」 jumps to /matrix with
+// this system preselected. The read is login + data scope, so a caller outside the scope sees the
+// error instead of a misleading empty matrix.
+const matrixRows = ref<MatrixRowView[]>([])
+const matrixError = ref<string | null>(null)
+const matrixLoading = ref(false)
+const matrixRoleRows = computed(() =>
+  MATRIX_ROLES.map((role) => ({
+    ...role,
+    members: matrixRows.value.filter((row) => row.role === role.role)
+  }))
+)
+
+async function loadMatrix() {
+  matrixLoading.value = true
+  matrixError.value = null
+  try {
+    matrixRows.value = await getMatrix(id)
+  } catch (e) {
+    matrixError.value = e instanceof ApiError ? e.message : '读取职责矩阵失败'
+    matrixRows.value = []
+  } finally {
+    matrixLoading.value = false
+  }
+}
+
 onMounted(() => {
   load()
   loadDicts()
+  loadMatrix()
 })
 
 function editProject() {
@@ -308,6 +344,64 @@ async function submit() {
         :scope-id="id"
         style="grid-column: 1 / -1; margin-bottom: 16px"
       />
+
+      <!-- Slice ③: the nine-role duty matrix (read-only; editing lives on /matrix). -->
+      <DataSection
+        class="duty-matrix"
+        title="职责矩阵"
+        :subtitle="matrixRows.length ? `${matrixRows.length} 项` : '未设置'"
+        style="grid-column: 1 / -1; margin-bottom: 16px"
+        flush
+      >
+        <template #actions>
+          <router-link
+            v-if="canManage"
+            :to="{ path: '/matrix', query: { subsystemId: id } }"
+            class="small"
+          >
+            维护矩阵
+          </router-link>
+        </template>
+        <div class="panel-pad" style="padding-bottom: 0">
+          <p class="weak small" style="margin: 12px 16px 0">
+            九角色驱动操作权限：研发负责人提流水线/测试开发发布，测试管门禁，运维角色做生产发布/回滚，
+            其余只读。提交生产前每个角色至少 1 人。
+          </p>
+          <el-alert
+            v-if="matrixError"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="matrixError"
+            style="margin: 12px 16px 0"
+          />
+        </div>
+        <div v-if="matrixLoading" style="padding: 24px"><el-skeleton :rows="4" animated /></div>
+        <el-table v-else :data="matrixRoleRows" row-key="role" class="matrix-table" style="width: 100%">
+          <el-table-column label="角色" width="180">
+            <template #default="{ row }">
+              <span class="matrix-role-label">{{ row.label }}</span>
+              <div class="weak small mono">{{ row.role }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="成员">
+            <template #default="{ row }">
+              <div class="matrix-members">
+                <el-tag
+                  v-for="m in row.members"
+                  :key="m.userId"
+                  class="matrix-member"
+                  disable-transitions
+                >
+                  {{ m.userName }}
+                  <span class="matrix-member-id mono">{{ m.userId }}</span>
+                </el-tag>
+                <span v-if="!row.members.length" class="weak small">未设置</span>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </DataSection>
 
       <!-- PART-05: this system's CODING connection override (the engine resolves GLOBAL→系统). -->
       <DataSection class="coding-override" title="CODING 连接覆盖" :subtitle="connOverride && connOverride.configured ? '已配置' : '未配置（走全局连接）'" style="margin-bottom: 16px">
@@ -513,5 +607,16 @@ async function submit() {
 }
 .conn-grid .span-2 {
   grid-column: span 2;
+}
+.matrix-members {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.matrix-member-id {
+  margin-left: 4px;
+  opacity: 0.7;
+  font-size: 11px;
 }
 </style>

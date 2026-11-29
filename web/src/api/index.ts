@@ -24,6 +24,8 @@ import type {
   DictView,
   LibDependentsView,
   LockSettingView,
+  MatrixRowView,
+  MatrixUserRowView,
   MeView,
   NotificationPage,
   NotificationSettingView,
@@ -42,6 +44,7 @@ import type {
   TaskView,
   TodoBoardView,
   UnitView,
+  UserBriefView,
   WaiverSettingView,
   WindowCheckView,
   WindowView
@@ -785,3 +788,27 @@ export async function exportAudit(
  */
 export const listTodos = (limit = 5) =>
   api<TodoBoardView>(`/api/v1/todos${qs({ limit })}`)
+
+// -------------------------------------------------------------- duty matrix (slice 3)
+
+/** The nine-role matrix of one subsystem, in the server's spec order. */
+export const getMatrix = (subsystemId: number) =>
+  api<MatrixRowView[]>(`/api/v1/matrix${qs({ subsystemId })}`)
+
+/**
+ * Whole replacement of a subsystem's matrix (`setting:manage`). An explicit empty `rows` clears
+ * it; more than one `PRIMARY_OPS` answers 40002 with the backend's Chinese message.
+ */
+export const saveMatrix = (subsystemId: number, rows: Array<{ role: string; userId: string }>) =>
+  api<MatrixRowView[]>(`/api/v1/matrix${qs({ subsystemId })}`, {
+    method: 'PUT',
+    body: JSON.stringify({ rows })
+  })
+
+/** 「按人」: the systems one person serves on; `role` optionally narrows to one role. */
+export const matrixByUser = (keyword: string, role?: string) =>
+  api<MatrixUserRowView[]>(`/api/v1/matrix/by-user${qs({ keyword, role })}`)
+
+/** The member type-ahead of the matrix picker (工号前缀 or 姓名模糊, at most 20 rows). */
+export const searchUsers = (keyword: string) =>
+  api<UserBriefView[]>(`/api/v1/users${qs({ keyword })}`)

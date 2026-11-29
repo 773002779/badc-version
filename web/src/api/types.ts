@@ -350,6 +350,36 @@ export interface MeView {
   unitIds: number[]
 }
 
+// ------------------------------------------------------------- duty matrix (slice 3)
+
+/**
+ * One assignment of a subsystem's duty matrix (`GET/PUT /api/v1/matrix`): the persisted role
+ * name plus the display labels the page renders. `PRIMARY_OPS` has at most one holder per system.
+ */
+export interface MatrixRowView {
+  role: string
+  roleLabel: string
+  userId: string
+  userName: string
+}
+
+/** One row of 「按人」: the systems a person serves on, optionally narrowed to one role. */
+export interface MatrixUserRowView {
+  subsystemId: number
+  subsystemName: string
+  role: string
+  roleLabel: string
+  userId: string
+  userName: string
+}
+
+/** One active user of the member type-ahead (`GET /api/v1/users?keyword=`). */
+export interface UserBriefView {
+  id: string
+  name: string
+  status: string
+}
+
 // ------------------------------------------------------- CODING connection config
 
 /**

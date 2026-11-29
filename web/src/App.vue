@@ -14,7 +14,8 @@ import {
   Setting,
   Sunny,
   Tickets,
-  User
+  User,
+  UserFilled
 } from '@element-plus/icons-vue'
 import { getUnreadNotificationCount, listNotifications, listTodos, markNotificationRead } from './api'
 import { ApiError, currentUser, setCurrentUser } from './api/http'
@@ -224,6 +225,9 @@ const initial = computed(() => (userId.value || '?').slice(0, 1).toUpperCase())
       </router-link>
       <router-link class="nav-item" to="/audit">
         <el-icon><Memo /></el-icon><span>审计日志</span>
+      </router-link>
+      <router-link class="nav-item" to="/matrix">
+        <el-icon><UserFilled /></el-icon><span>职责矩阵</span>
       </router-link>
       <router-link class="nav-item" to="/">
         <el-icon><Odometer /></el-icon><span>总览</span>

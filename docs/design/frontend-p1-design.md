@@ -1735,3 +1735,32 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   `40000` 且页面提示含「绑定 CODING 项目」→ 绑定 `proj-x` 后查询为 `50001`「CODING 连接未配置：
   job.list」、页面不再出现绑定提示）双主题绿、0 console error；截图
   `coding-authority-{light,dark}.png`。
+
+## 31. PART-11 · 职责矩阵：`/matrix` 与系统详情矩阵块（2026-11-29）
+
+对应 PART-11 / 切片 ③；契约 `docs/superpowers/specs/2026-11-29-subsystem-attrs-windows-matrix-design.md`
+「切片 ③：职责矩阵」。
+
+- **侧栏**：平台组新增「职责矩阵」（`UserFilled` 图标，`/matrix`）。
+- **`/matrix` 页**（`MatrixView.vue`）：页头说明「研发负责人：提流水线/测试开发发布；测试：门禁；
+  运维角色：生产发布/回滚；其余只读」。
+  - **按系统 tab**：系统远程检索下拉（`listSubsystems({keyword})`）＋选中后加载
+    `GET /api/v1/matrix?subsystemId=`；表格固定九行（项管/产品/研发负责人/研发/测试/运维负责人/
+    运维组长/主运维/备运维），每行成员 chips（姓名 + 工号），空角色显示「未设置」。管理员
+    （`/me` 含 `setting:manage`）才出现 chips 删除、行内「工号或姓名检索」远程用户选择（`GET /api/v1/users`，
+    选项显示 `工号 姓名`）与「保存矩阵」；保存是对九行全体成员的 `PUT` 整体替换，成功后重新 GET 回读
+    并 toast；40002 直接把后端 message（含「主运维」）用 `ElMessage.error` 展示。只读用户看到提示
+    「维护职责矩阵需要 setting:manage 权限」。
+  - **按人 tab**：关键词（工号/姓名）+ 可选角色下拉 → `GET /api/v1/matrix/by-user`；表格列
+    系统（名称链接 `/subsystems/{id}`，副行 `#id`）/ 角色（中文 + code）/ 工号 / 姓名；空结果显示空态。
+  - **预选**：`/matrix?subsystemId=` 时先 `getSubsystem` 补进下拉并直接加载该系统的矩阵，供系统详情
+    「维护矩阵」链接使用。
+- **系统详情（`/subsystems/{id}`）**：「发版窗口」块之后新增只读「职责矩阵」块（`.duty-matrix`）：
+  九角色 × 成员 chips（姓名 + 工号），空角色「未设置」，块头副标题显示矩阵条数；块头 `#actions`
+  在 `setting:manage` 时显示「维护矩阵」链接到 `/matrix?subsystemId={id}`，否则仅展示。数据源与
+  `/matrix` 相同（`GET /api/v1/matrix?subsystemId=`），读取失败显示服务端 message。
+- **探针**：`scripts/verify-matrix-ui.mjs` + `scripts/demo-matrix.sql`（系统 95001 八角色、备运维留空、
+  主运维 1 人、最小发布单 `PO-DEMO-MATRIX` 门禁 PASS）——九行顺序/八成员 → UI 添加 `mx-dev-2` 并保存、
+  API 回读 → 第二主运维保存 40002 且库中仍 1 人 → 按人 `mx-test` 命中演示系统 → 只读用户
+  `mx-viewer` 的系统详情块可见且无「维护矩阵」链接 → `submit-prod` 40000 message/`missing` 含「备运维」→
+  0 console error；双主题截图 `matrix-{light,dark}.png`。
