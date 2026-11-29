@@ -152,6 +152,45 @@ class SubsystemAuthorityTest {
             "PM", "PRODUCT", "DEV_LEAD", "DEV", "TEST", "OPS_LEAD", "OPS_MASTER",
             "PRIMARY_OPS", "BACKUP_OPS");
         assertThat(caps.selfRoles()).isEmpty();
+        assertThat(caps.canEditBaseInfo())
+            .as("ADMIN edits personnel, not system base info").isFalse();
+        assertThat(caps.canEditLevel())
+            .as("ADMIN edits personnel, not the system level").isFalse();
+    }
+
+    @Test
+    void admin_does_not_edit_system_base_info() {
+        TestUserContext.as("sa-admin", Set.of(Roles.ADMIN), Set.of());
+
+        assertThatThrownBy(() -> authority.assertCanEditBaseInfo(alpha))
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN);
+                assertThat(ex.getMessage()).contains("基本信息");
+                assertThat(payload(ex)).containsEntry("subsystemId", alpha);
+            });
+    }
+
+    @Test
+    void admin_does_not_change_the_system_level() {
+        TestUserContext.as("sa-admin", Set.of(Roles.ADMIN), Set.of());
+
+        assertThatThrownBy(() -> authority.assertCanEditLevel(alpha))
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN);
+                assertThat(ex.getMessage()).contains("级别");
+                assertThat(payload(ex)).containsEntry("subsystemId", alpha);
+            });
+    }
+
+    @Test
+    void admin_holding_the_matrix_role_may_edit_what_that_role_may() {
+        givenMatrixMember("sa-admin-ops-master", SubsystemRole.OPS_MASTER);
+        TestUserContext.as("sa-admin-ops-master", Set.of(Roles.ADMIN), Set.of());
+
+        assertThatCode(() -> authority.assertCanEditBaseInfo(alpha)).doesNotThrowAnyException();
+        assertThatCode(() -> authority.assertCanEditLevel(alpha)).doesNotThrowAnyException();
+        CapabilitiesView caps = authority.capabilities(alpha);
+        assertThat(caps.admin()).isTrue();
         assertThat(caps.canEditBaseInfo()).isTrue();
         assertThat(caps.canEditLevel()).isTrue();
     }
@@ -297,8 +336,12 @@ class SubsystemAuthorityTest {
             });
 
         TestUserContext.as("sa-admin", Set.of(Roles.ADMIN), Set.of());
-        assertThatCode(() -> authority.assertCanEditBaseInfo(alpha)).doesNotThrowAnyException();
-        assertThatCode(() -> authority.assertCanEditLevel(alpha)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> authority.assertCanEditBaseInfo(alpha))
+            .isInstanceOfSatisfying(BizException.class,
+                ex -> assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN));
+        assertThatThrownBy(() -> authority.assertCanEditLevel(alpha))
+            .isInstanceOfSatisfying(BizException.class,
+                ex -> assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN));
 
         TestUserContext.noUnits("sa-stranger");
         assertThatThrownBy(() -> authority.assertCanEditBaseInfo(alpha))

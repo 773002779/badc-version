@@ -49,8 +49,9 @@ import java.util.Set;
  * the UI's {@link CapabilitiesView}. When a role matches both a management relation and the
  * caller's own role, {@code FULL} wins, so it appears only in {@code editableRoles} (the page then
  * offers whole replacement, not handover). The other flags are the documented single-purpose
- * answers: base info is 主运维/运维组长/ADMIN, level is 运维组长/ADMIN, and the release window
- * keeps the {@code window:manage} permission point.
+ * answers: base info is 主运维/运维组长, level is 运维组长, and the release window keeps the
+ * {@code window:manage} permission point. {@code ADMIN} does not appear in the base-info or level
+ * answers: its fallback is limited to duty-matrix personnel changes, not system attributes.
  */
 @Service
 public class SubsystemAuthority {
@@ -134,29 +135,33 @@ public class SubsystemAuthority {
 
     /**
      * Asserts that the caller may edit the subsystem's basic information: its
-     * {@code PRIMARY_OPS}/{@code OPS_MASTER}, or a platform {@code ADMIN}.
+     * {@code PRIMARY_OPS} or {@code OPS_MASTER}.
+     *
+     * <p>{@code ADMIN} is deliberately not admitted: the platform fallback covers duty-matrix
+     * personnel only, never the system's own attributes.
      *
      * @throws BizException 40009 otherwise
      */
     public void assertCanEditBaseInfo(long subsystemId) {
         CurrentUser me = UserContext.current();
         Set<SubsystemRole> held = heldRoles(subsystemId, me.userId());
-        if (isAdmin(me) || held.contains(SubsystemRole.PRIMARY_OPS)
-            || held.contains(SubsystemRole.OPS_MASTER)) {
+        if (held.contains(SubsystemRole.PRIMARY_OPS) || held.contains(SubsystemRole.OPS_MASTER)) {
             return;
         }
         throw forbidden("无权编辑该系统的基本信息", subsystemId);
     }
 
     /**
-     * Asserts that the caller may change the subsystem's level: its {@code OPS_MASTER}, or a
-     * platform {@code ADMIN}.
+     * Asserts that the caller may change the subsystem's level: its {@code OPS_MASTER}.
+     *
+     * <p>{@code ADMIN} and {@code PRIMARY_OPS} are deliberately not admitted: level belongs to
+     * 运维组长 alone.
      *
      * @throws BizException 40009 otherwise
      */
     public void assertCanEditLevel(long subsystemId) {
         CurrentUser me = UserContext.current();
-        if (isAdmin(me) || heldRoles(subsystemId, me.userId()).contains(SubsystemRole.OPS_MASTER)) {
+        if (heldRoles(subsystemId, me.userId()).contains(SubsystemRole.OPS_MASTER)) {
             return;
         }
         throw forbidden("无权修改该系统级别", subsystemId);
@@ -179,9 +184,8 @@ public class SubsystemAuthority {
             }
         }
         return new CapabilitiesView(List.copyOf(editableRoles), List.copyOf(selfRoles),
-            admin || held.contains(SubsystemRole.PRIMARY_OPS)
-                || held.contains(SubsystemRole.OPS_MASTER),
-            admin || held.contains(SubsystemRole.OPS_MASTER),
+            held.contains(SubsystemRole.PRIMARY_OPS) || held.contains(SubsystemRole.OPS_MASTER),
+            held.contains(SubsystemRole.OPS_MASTER),
             me.hasPerm(Permissions.WINDOW_MANAGE),
             admin);
     }
