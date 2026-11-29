@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.within;
  * <p>The item is built by hand (task + unit + item + order + instance + one passing check): these
  * tests are about the submission, not about the pipeline that produces a {@code GATE_PENDING} item.
  * The window fixtures are chosen so the current clock is irrelevant: an {@code enabled = false}
- * GLOBAL window is "always inside", and no window row at all is "outside".
+ * subsystem window is "always inside" for its units, and no window row at all is "outside".
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -144,6 +144,26 @@ class AdmissionServiceTest {
         assertThat(view.chain()).extracting(ApprovalStepView::role).containsExactly("OPS_LEAD");
         assertThat(view.chain().get(0).status()).isEqualTo("PENDING");
         assertThat(view.chain().get(0).stepNo()).isEqualTo(1);
+        assertThat(windowResult()).isEqualTo("OUT");
+        assertThat(itemStatus()).isEqualTo("PENDING_APPROVAL");
+    }
+
+    @Test
+    void a_unit_override_decides_the_window_of_the_order() {
+        // The subsystem window would allow any instant (constraint off), but the unit's own
+        // override has no rules: the planned time is outside, so the order needs approval. A
+        // 发布单 carries exactly one unit, which is the per-unit judgement of the spec.
+        givenWindowConstraintOff();
+        WindowService.SaveResult override = windows.save(new WindowService.SaveCommand("UNIT",
+            unitId, true, null, List.of(), List.of()));
+
+        AdmissionView view = submitProdService.submit(PUBLISH_NO, planned(), OA);
+
+        assertThat(view.snapshot().inWindow())
+            .as("the UNIT override shadows the permissive subsystem window")
+            .isFalse();
+        assertThat(view.snapshot().windowId()).isEqualTo(override.window().id());
+        assertThat(view.chain()).extracting(ApprovalStepView::role).containsExactly("OPS_LEAD");
         assertThat(windowResult()).isEqualTo("OUT");
         assertThat(itemStatus()).isEqualTo("PENDING_APPROVAL");
     }
@@ -524,8 +544,8 @@ class AdmissionServiceTest {
     }
 
     private void givenWindowConstraintOff() {
-        windows.save(new WindowService.SaveCommand("GLOBAL", null, false, null, List.of(),
-            List.of()));
+        windows.save(new WindowService.SaveCommand("SUBSYSTEM", subsystemId, false, null,
+            List.of(), List.of()));
     }
 
     private long givenSubsystem(String name) {

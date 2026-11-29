@@ -11,11 +11,12 @@ import java.time.ZoneId;
 import java.util.List;
 
 /**
- * Persistence object for {@code release_window} (V21), the header of a release window.
+ * Persistence object for {@code release_window} (V21, generalised in V36), the header of a release
+ * window.
  *
- * <p>A GLOBAL row stores the sentinel {@code subsystem_id = 0}: MySQL unique keys treat NULLs as
- * distinct, so a NULL would let several "global" rows exist next to {@code uk_window_scope}.
- * {@code enabled} is stored as a TINYINT(1) and mapped to a {@code Boolean}.
+ * <p>{@code scope_id} is the {@code subsystem.id} of a {@code SUBSYSTEM} window or the
+ * {@code deploy_unit.id} of a {@code UNIT} override; {@code uk_window_scope} keeps one row per
+ * scope and id. {@code enabled} is stored as a TINYINT(1) and mapped to a {@code Boolean}.
  *
  * <p>The child rows ({@code window_rule}, {@code window_exception}) are not part of this object;
  * {@link #toDomain(List, List)} receives them already loaded, which keeps the PO a single-table
@@ -28,7 +29,7 @@ public class ReleaseWindowPO {
     private Long id;
 
     private String scope;
-    private Long subsystemId;
+    private Long scopeId;
     private Boolean enabled;
     private String timezone;
     private Instant createdAt;
@@ -38,7 +39,7 @@ public class ReleaseWindowPO {
     public static ReleaseWindowPO of(ReleaseWindow window, Instant createdAt, Instant updatedAt) {
         ReleaseWindowPO po = new ReleaseWindowPO();
         po.scope = window.scope().name();
-        po.subsystemId = window.subsystemId();
+        po.scopeId = window.scopeId();
         po.enabled = window.enabled();
         po.timezone = window.zoneId().getId();
         po.createdAt = createdAt;
@@ -49,7 +50,7 @@ public class ReleaseWindowPO {
     /**
      * The domain window assembled from this header plus its loaded child rows.
      *
-     * <p>A row with a NULL scope, subsystem id or enabled flag cannot be interpreted: guessing
+     * <p>A row with a NULL scope, scope id or enabled flag cannot be interpreted: guessing
      * (for example "enabled defaults to false") would fail <em>open</em>, because
      * {@code enabled = false} means "always inside the window". Those states are data corruption,
      * so they throw instead of producing a permissive window.
@@ -60,15 +61,15 @@ public class ReleaseWindowPO {
         if (scope == null || scope.isBlank()) {
             throw new IllegalStateException("release_window " + id + " has no scope");
         }
-        if (subsystemId == null) {
-            throw new IllegalStateException("release_window " + id + " has no subsystem_id");
+        if (scopeId == null) {
+            throw new IllegalStateException("release_window " + id + " has no scope_id");
         }
         if (enabled == null) {
             throw new IllegalStateException("release_window " + id + " has no enabled flag");
         }
         return new ReleaseWindow(
             WindowScope.valueOf(scope),
-            subsystemId,
+            scopeId,
             enabled,
             timezone == null || timezone.isBlank()
                 ? ReleaseWindow.DEFAULT_ZONE : ZoneId.of(timezone),
@@ -93,12 +94,12 @@ public class ReleaseWindowPO {
         this.scope = scope;
     }
 
-    public Long getSubsystemId() {
-        return subsystemId;
+    public Long getScopeId() {
+        return scopeId;
     }
 
-    public void setSubsystemId(Long subsystemId) {
-        this.subsystemId = subsystemId;
+    public void setScopeId(Long scopeId) {
+        this.scopeId = scopeId;
     }
 
     public Boolean getEnabled() {

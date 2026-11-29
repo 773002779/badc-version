@@ -257,8 +257,9 @@ class ApprovalFlowTest {
     void approving_a_release_that_no_longer_waits_for_approval_is_40001() throws Exception {
         // The window constraint is switched off: the release needs no signature at all.
         jdbc.update("DELETE FROM freeze_event WHERE id = ?", freezeId);
-        jdbc.update("INSERT INTO release_window (scope, subsystem_id, enabled, timezone, created_at,"
-            + " updated_at) VALUES ('GLOBAL', 0, 0, 'Asia/Shanghai', NOW(3), NOW(3))");
+        jdbc.update("INSERT INTO release_window (scope, scope_id, enabled, timezone, created_at,"
+            + " updated_at) VALUES ('SUBSYSTEM', ?, 0, 'Asia/Shanghai', NOW(3), NOW(3))",
+            subsystemId);
 
         submitOk(DEV);
 

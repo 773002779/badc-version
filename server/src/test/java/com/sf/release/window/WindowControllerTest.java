@@ -19,12 +19,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * HTTP seam of 发布窗口配置 (tech design 4.8): the {@code /api/v1/windows} contract with the real
- * interceptor and the real test schema.
+ * HTTP seam of 发布窗口配置 (tech design 4.8): the two-level {@code /api/v1/windows} contract with
+ * the real interceptor and the real test schema.
  *
- * <p>Pinned here: an unconfigured platform answers {@code configured:false} (not an error), a save
+ * <p>Pinned here: a subsystem without a window answers {@code configured:false} (not an error), a
+ * unit without an override reports its subsystem window as {@code inherited:true}, a save
  * round-trips rules and exceptions including the short-slot warning, validation failures are 40000
- * with the offending field, and only the save needs {@code setting:manage} — reading the window and
+ * with the offending field, and only the saves need {@code setting:manage} — reading windows and
  * asking "is this instant inside?" are open to every logged-in user because the submit dialog asks
  * before it sends anything.
  *
@@ -44,20 +45,29 @@ class WindowControllerTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
 
+    private long subsystemId;
+    private long unitId;
+
     @BeforeEach
     void resetFixtures() {
         jdbc.update("DELETE FROM window_exception");
         jdbc.update("DELETE FROM window_rule");
         jdbc.update("DELETE FROM release_window");
+        jdbc.update("DELETE FROM deploy_unit");
+        jdbc.update("DELETE FROM subsystem");
         jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?)", ADMIN, DEV);
         jdbc.update("DELETE FROM app_user WHERE id IN (?, ?)", ADMIN, DEV);
         givenUser(ADMIN, "ADMIN");
         givenUser(DEV, "DEV");
+        subsystemId = givenSubsystem("W-HTTP");
+        unitId = givenUnit(subsystemId, "w-http-unit");
     }
 
     @Test
-    void an_unconfigured_platform_answers_configured_false() throws Exception {
-        mvc.perform(get("/api/v1/windows").header(USER_HEADER, ADMIN))
+    void an_unconfigured_subsystem_answers_configured_false() throws Exception {
+        mvc.perform(get("/api/v1/windows")
+                .param("subsystemId", String.valueOf(subsystemId))
+                .header(USER_HEADER, ADMIN))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data.configured").value(false))
@@ -70,12 +80,15 @@ class WindowControllerTest {
         mvc.perform(put("/api/v1/windows")
                 .header(USER_HEADER, ADMIN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"scope\":\"GLOBAL\",\"enabled\":true,"
+                .content("{\"scope\":\"SUBSYSTEM\",\"scopeId\":" + subsystemId
+                    + ",\"enabled\":true,"
                     + "\"rules\":[{\"dayOfWeek\":1,\"start\":\"22:00\",\"end\":\"02:00\"}],"
                     + "\"exceptions\":[{\"date\":\"2026-12-01\",\"mode\":\"CLOSED\"}]}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data.configured").value(true))
+            .andExpect(jsonPath("$.data.scope").value("SUBSYSTEM"))
+            .andExpect(jsonPath("$.data.scopeId").value(subsystemId))
             .andExpect(jsonPath("$.data.enabled").value(true))
             .andExpect(jsonPath("$.data.timezone").value("Asia/Shanghai"))
             .andExpect(jsonPath("$.data.inherited").value(false))
@@ -86,7 +99,9 @@ class WindowControllerTest {
             .andExpect(jsonPath("$.data.exceptions[0].mode").value("CLOSED"))
             .andExpect(jsonPath("$.data.warnings").isEmpty());
 
-        mvc.perform(get("/api/v1/windows").header(USER_HEADER, ADMIN))
+        mvc.perform(get("/api/v1/windows")
+                .param("subsystemId", String.valueOf(subsystemId))
+                .header(USER_HEADER, ADMIN))
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data.configured").value(true))
             .andExpect(jsonPath("$.data.rules.length()").value(1))
@@ -94,31 +109,59 @@ class WindowControllerTest {
     }
 
     @Test
-    void a_subsystem_window_inherits_the_global_default_first() throws Exception {
-        long subsystemId = givenSubsystem("W-HTTP");
-
-        mvc.perform(get("/api/v1/windows").param("subsystemId", String.valueOf(subsystemId))
+    void a_unit_without_an_override_inherits_the_subsystem_window() throws Exception {
+        mvc.perform(get("/api/v1/windows/unit/{unitId}", unitId)
                 .header(USER_HEADER, ADMIN))
             .andExpect(jsonPath("$.data.configured").value(false));
 
-        saveGlobalMondayWindow();
+        saveSubsystemMondayWindow();
 
-        mvc.perform(get("/api/v1/windows").param("subsystemId", String.valueOf(subsystemId))
+        mvc.perform(get("/api/v1/windows/unit/{unitId}", unitId)
                 .header(USER_HEADER, ADMIN))
             .andExpect(jsonPath("$.data.configured").value(true))
             .andExpect(jsonPath("$.data.inherited").value(true))
-            .andExpect(jsonPath("$.data.scope").value("GLOBAL"));
+            .andExpect(jsonPath("$.data.scope").value("SUBSYSTEM"))
+            .andExpect(jsonPath("$.data.scopeId").value(subsystemId));
 
         mvc.perform(post("/api/v1/windows/check")
                 .header(USER_HEADER, ADMIN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"subsystemId\":" + subsystemId
-                    + ",\"at\":\"2026-11-23T17:00:00Z\"}"))
+                .content("{\"unitId\":" + unitId + ",\"at\":\"2026-11-23T17:00:00Z\"}"))
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data.inWindow").value(true))
-            .andExpect(jsonPath("$.data.scope").value("GLOBAL"))
+            .andExpect(jsonPath("$.data.scope").value("SUBSYSTEM"))
             .andExpect(jsonPath("$.data.inherited").value(true))
             .andExpect(jsonPath("$.data.timezone").value("Asia/Shanghai"));
+    }
+
+    @Test
+    void a_unit_override_can_be_saved_and_read_back() throws Exception {
+        saveSubsystemMondayWindow();
+
+        mvc.perform(put("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":true,"
+                    + "\"rules\":[{\"dayOfWeek\":2,\"start\":\"09:00\",\"end\":\"10:00\"}]}"))
+            .andExpect(jsonPath("$.code").value(0))
+            .andExpect(jsonPath("$.data.scope").value("UNIT"))
+            .andExpect(jsonPath("$.data.scopeId").value(unitId))
+            .andExpect(jsonPath("$.data.inherited").value(false))
+            .andExpect(jsonPath("$.data.rules[0].dayOfWeek").value(2));
+
+        mvc.perform(get("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, ADMIN))
+            .andExpect(jsonPath("$.data.configured").value(true))
+            .andExpect(jsonPath("$.data.scope").value("UNIT"))
+            .andExpect(jsonPath("$.data.inherited").value(false));
+
+        mvc.perform(post("/api/v1/windows/check")
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"unitId\":" + unitId + ",\"at\":\"2026-11-24T01:30:00Z\"}"))
+            .andExpect(jsonPath("$.data.inWindow").value(true))
+            .andExpect(jsonPath("$.data.scope").value("UNIT"))
+            .andExpect(jsonPath("$.data.inherited").value(false));
     }
 
     @Test
@@ -126,7 +169,8 @@ class WindowControllerTest {
         mvc.perform(put("/api/v1/windows")
                 .header(USER_HEADER, ADMIN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"scope\":\"GLOBAL\",\"rules\":[{\"dayOfWeek\":1,"
+                .content("{\"scope\":\"SUBSYSTEM\",\"scopeId\":" + subsystemId
+                    + ",\"rules\":[{\"dayOfWeek\":1,"
                     + "\"start\":\"22:00\",\"end\":\"22:10\"}]}"))
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data.rules.length()").value(1))
@@ -138,13 +182,16 @@ class WindowControllerTest {
         mvc.perform(put("/api/v1/windows")
                 .header(USER_HEADER, ADMIN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"scope\":\"GLOBAL\",\"rules\":[{\"dayOfWeek\":1,"
+                .content("{\"scope\":\"SUBSYSTEM\",\"scopeId\":" + subsystemId
+                    + ",\"rules\":[{\"dayOfWeek\":1,"
                     + "\"start\":\"22:00\",\"end\":\"22:00\"}]}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(40000))
             .andExpect(jsonPath("$.data.start").isNotEmpty());
 
-        mvc.perform(get("/api/v1/windows").header(USER_HEADER, ADMIN))
+        mvc.perform(get("/api/v1/windows")
+                .param("subsystemId", String.valueOf(subsystemId))
+                .header(USER_HEADER, ADMIN))
             .andExpect(jsonPath("$.data.configured").value(false));
     }
 
@@ -153,7 +200,8 @@ class WindowControllerTest {
         mvc.perform(put("/api/v1/windows")
                 .header(USER_HEADER, ADMIN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"scope\":\"GLOBAL\",\"rules\":["
+                .content("{\"scope\":\"SUBSYSTEM\",\"scopeId\":" + subsystemId
+                    + ",\"rules\":["
                     + "{\"dayOfWeek\":1,\"start\":\"09:00\",\"end\":\"12:00\"},"
                     + "{\"dayOfWeek\":1,\"start\":\"11:00\",\"end\":\"13:00\"}]}"))
             .andExpect(jsonPath("$.code").value(40000))
@@ -165,10 +213,30 @@ class WindowControllerTest {
         mvc.perform(put("/api/v1/windows")
                 .header(USER_HEADER, ADMIN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"scope\":\"SUBSYSTEM\",\"subsystemId\":999999,"
+                .content("{\"scope\":\"SUBSYSTEM\",\"scopeId\":999999,"
                     + "\"rules\":[{\"dayOfWeek\":1,\"start\":\"09:00\",\"end\":\"10:00\"}]}"))
             .andExpect(jsonPath("$.code").value(40000))
             .andExpect(jsonPath("$.data.subsystemId").isNotEmpty());
+    }
+
+    @Test
+    void a_removed_global_scope_is_rejected() throws Exception {
+        mvc.perform(put("/api/v1/windows")
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"scope\":\"GLOBAL\",\"rules\":[]}"))
+            .andExpect(jsonPath("$.code").value(40000))
+            .andExpect(jsonPath("$.data.scope").isNotEmpty());
+    }
+
+    @Test
+    void writing_a_unit_override_requires_an_existing_unit() throws Exception {
+        mvc.perform(put("/api/v1/windows/unit/{unitId}", 999_999L)
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rules\":[]}"))
+            .andExpect(jsonPath("$.code").value(40000))
+            .andExpect(jsonPath("$.data.unitId").isNotEmpty());
     }
 
     @Test
@@ -176,20 +244,34 @@ class WindowControllerTest {
         mvc.perform(put("/api/v1/windows")
                 .header(USER_HEADER, DEV)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"scope\":\"GLOBAL\",\"rules\":[]}"))
+                .content("{\"scope\":\"SUBSYSTEM\",\"scopeId\":" + subsystemId
+                    + ",\"rules\":[]}"))
+            .andExpect(jsonPath("$.code").value(40009))
+            .andExpect(jsonPath("$.data.perm").value("setting:manage"));
+
+        mvc.perform(put("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, DEV)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rules\":[]}"))
             .andExpect(jsonPath("$.code").value(40009))
             .andExpect(jsonPath("$.data.perm").value("setting:manage"));
     }
 
     @Test
     void reading_and_checking_are_open_to_any_logged_in_user() throws Exception {
-        mvc.perform(get("/api/v1/windows").header(USER_HEADER, DEV))
+        mvc.perform(get("/api/v1/windows")
+                .param("subsystemId", String.valueOf(subsystemId))
+                .header(USER_HEADER, DEV))
+            .andExpect(jsonPath("$.code").value(0));
+
+        mvc.perform(get("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, DEV))
             .andExpect(jsonPath("$.code").value(0));
 
         mvc.perform(post("/api/v1/windows/check")
                 .header(USER_HEADER, DEV)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"subsystemId\":0}"))
+                .content("{\"subsystemId\":" + subsystemId + "}"))
             .andExpect(jsonPath("$.code").value(0));
     }
 
@@ -198,7 +280,8 @@ class WindowControllerTest {
         mvc.perform(post("/api/v1/windows/check")
                 .header(USER_HEADER, ADMIN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"subsystemId\":0,\"at\":\"2026-11-23T14:00:00Z\"}"))
+                .content("{\"subsystemId\":" + subsystemId
+                    + ",\"at\":\"2026-11-23T14:00:00Z\"}"))
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data.inWindow").value(false))
             .andExpect(jsonPath("$.data.configured").value(false))
@@ -212,18 +295,19 @@ class WindowControllerTest {
 
     @Test
     void a_check_inside_the_window_reports_the_span_and_the_next_one() throws Exception {
-        saveGlobalMondayWindow();
+        saveSubsystemMondayWindow();
 
         mvc.perform(post("/api/v1/windows/check")
                 .header(USER_HEADER, ADMIN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"subsystemId\":0,\"at\":\"2026-11-23T17:00:00Z\"}"))
+                .content("{\"subsystemId\":" + subsystemId
+                    + ",\"at\":\"2026-11-23T17:00:00Z\"}"))
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data.inWindow").value(true))
             .andExpect(jsonPath("$.data.configured").value(true))
             .andExpect(jsonPath("$.data.enabled").value(true))
             .andExpect(jsonPath("$.data.windowId").isNumber())
-            .andExpect(jsonPath("$.data.scope").value("GLOBAL"))
+            .andExpect(jsonPath("$.data.scope").value("SUBSYSTEM"))
             .andExpect(jsonPath("$.data.timezone").value("Asia/Shanghai"))
             .andExpect(jsonPath("$.data.inherited").value(false))
             .andExpect(jsonPath("$.data.span.start")
@@ -251,12 +335,12 @@ class WindowControllerTest {
 
     @Test
     void a_check_without_an_at_uses_now_and_still_answers() throws Exception {
-        saveGlobalMondayWindow();
+        saveSubsystemMondayWindow();
 
         mvc.perform(post("/api/v1/windows/check")
                 .header(USER_HEADER, ADMIN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"subsystemId\":0}"))
+                .content("{\"subsystemId\":" + subsystemId + "}"))
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data.configured").value(true))
             .andExpect(jsonPath("$.data.windowId").isNumber());
@@ -270,11 +354,12 @@ class WindowControllerTest {
 
     // ------------------------------------------------------------------ fixtures
 
-    private void saveGlobalMondayWindow() throws Exception {
+    private void saveSubsystemMondayWindow() throws Exception {
         mvc.perform(put("/api/v1/windows")
                 .header(USER_HEADER, ADMIN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"scope\":\"GLOBAL\",\"enabled\":true,"
+                .content("{\"scope\":\"SUBSYSTEM\",\"scopeId\":" + subsystemId
+                    + ",\"enabled\":true,"
                     + "\"rules\":[{\"dayOfWeek\":1,\"start\":\"22:00\",\"end\":\"02:00\"}]}"))
             .andExpect(jsonPath("$.code").value(0));
     }
@@ -283,6 +368,15 @@ class WindowControllerTest {
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
             + " VALUES (?, 't21-owner', 'ACTIVE', NOW(3), NOW(3))", name);
         Long id = jdbc.queryForObject("SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        return id == null ? 0L : id;
+    }
+
+    private long givenUnit(long subsystem, String name) {
+        jdbc.update("INSERT INTO deploy_unit (subsystem_id, name, type, owner_id, status,"
+                + " created_at, updated_at) VALUES (?, ?, 'UNIT', 't21-owner', 'ACTIVE', NOW(3),"
+                + " NOW(3))", subsystem, name);
+        Long id = jdbc.queryForObject("SELECT id FROM deploy_unit WHERE name = ?", Long.class,
+            name);
         return id == null ? 0L : id;
     }
 

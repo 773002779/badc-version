@@ -22,9 +22,9 @@ import java.util.List;
  * always round-trips.
  *
  * <p>{@link WindowResponse#configured()} keeps the two "allowed anyway" cases apart: an
- * unconfigured platform answers {@code configured:false} with {@code enabled:false} (nothing is
- * inside, so a release still needs approval), while a configured window with {@code enabled:false}
- * is a deliberately switched-off constraint (everything is inside).
+ * unconfigured unit or subsystem answers {@code configured:false} with {@code enabled:false}
+ * (nothing is inside, so a release still needs approval), while a configured window with
+ * {@code enabled:false} is a deliberately switched-off constraint (everything is inside).
  */
 public final class WindowDtos {
 
@@ -40,21 +40,34 @@ public final class WindowDtos {
     }
 
     /**
-     * Save form of one window. {@code enabled} defaults to true; {@code rules}/{@code exceptions}
+     * Save form of one subsystem window. {@code scope} is {@code SUBSYSTEM} (the only scope the
+     * generic endpoint writes; a UNIT override has its own path) and {@code scopeId} its
+     * {@code subsystem.id}. {@code enabled} defaults to true; {@code rules}/{@code exceptions}
      * may be omitted (an empty window: configured but nothing inside, which is a legitimate way to
      * say "no production window at all").
      */
     public record SaveWindowRequest(
         String scope,
-        Long subsystemId,
+        Long scopeId,
         Boolean enabled,
         String timezone,
         List<RuleRequest> rules,
         List<ExceptionRequest> exceptions) {
     }
 
-    /** Check form: which subsystem, and when (omitted {@code at} means now). */
-    public record CheckWindowRequest(Long subsystemId, Instant at) {
+    /** Save form of one deployment-unit override; the unit id travels in the path. */
+    public record SaveUnitWindowRequest(
+        Boolean enabled,
+        String timezone,
+        List<RuleRequest> rules,
+        List<ExceptionRequest> exceptions) {
+    }
+
+    /**
+     * Check form: which level decides ({@code unitId} wins over {@code subsystemId}) and when
+     * (omitted {@code at} means now).
+     */
+    public record CheckWindowRequest(Long subsystemId, Long unitId, Instant at) {
     }
 
     /** One weekly slot as stored. */
@@ -75,14 +88,15 @@ public final class WindowDtos {
     }
 
     /**
-     * The effective window. {@code inherited} says the subsystem fell back to the GLOBAL default;
+     * The effective window. {@code scope} is {@code UNIT} (own override) or {@code SUBSYSTEM}
+     * (inherited, {@code inherited = true}); {@code scopeId} is the id of that level.
      * {@code warnings} carries the short/long-slot notes of the last save (empty on a read).
      */
     public record WindowResponse(
         boolean configured,
         Long id,
         String scope,
-        long subsystemId,
+        long scopeId,
         boolean enabled,
         boolean inherited,
         String timezone,
@@ -97,7 +111,7 @@ public final class WindowDtos {
         }
 
         public static WindowResponse of(WindowView view, List<String> warnings) {
-            return new WindowResponse(true, view.id(), view.scope(), view.subsystemId(),
+            return new WindowResponse(true, view.id(), view.scope(), view.scopeId(),
                 view.enabled(), view.inherited(), view.timezone(),
                 view.rules().stream().map(RuleResponse::of).toList(),
                 view.exceptions().stream().map(ExceptionResponse::of).toList(),

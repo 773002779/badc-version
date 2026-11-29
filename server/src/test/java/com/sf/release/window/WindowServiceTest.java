@@ -9,11 +9,13 @@ import com.sf.release.application.WindowService.SaveResult;
 import com.sf.release.application.WindowView;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
+import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.ReleaseWindowMapper;
 import com.sf.release.infra.repo.SubsystemMapper;
 import com.sf.release.infra.repo.WindowExceptionMapper;
 import com.sf.release.infra.repo.WindowRuleMapper;
 import com.sf.release.infra.repo.po.ReleaseWindowPO;
+import com.sf.release.infra.repo.po.SubsystemPO;
 import com.sf.release.infra.repo.po.WindowRulePO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,8 +50,9 @@ import static org.mockito.Mockito.when;
 
 /**
  * The 发布窗口 service against the real test schema: persistence of rules and exceptions, the
- * global→subsystem fallback, the save validation, the short/long-slot warnings and the check
- * answer (in window, span, next, configured, windowId).
+ * subsystem-level read model, the save validation, the short/long-slot warnings and the check
+ * answer (in window, span, next, configured, windowId). The two-level unit resolution has its own
+ * {@link WindowUnitScopeTest}.
  *
  * <p>Every test seeds its own rows: the test schema is cleaned when the Spring context is created,
  * not between test methods.
@@ -80,29 +83,33 @@ class WindowServiceTest {
      */
     private static final long LOCK_HOLD_MS = 300;
 
+    /** The subsystem the generic save helper writes; created fresh for every test method. */
+    private long owner;
+
     @BeforeEach
     void cleanFixtures() {
         jdbc.update("DELETE FROM window_exception");
         jdbc.update("DELETE FROM window_rule");
         jdbc.update("DELETE FROM release_window");
         jdbc.update("DELETE FROM subsystem");
+        owner = givenSubsystem("W-SELF");
     }
 
     // ------------------------------------------------------------------ read model
 
     @Test
-    void save_then_read_round_trips_the_global_window() {
-        SaveResult result = saveGlobal(true,
+    void save_then_read_round_trips_the_subsystem_window() {
+        SaveResult result = saveSubsystem(true,
             List.of(new RuleInput(TUE, NINE, TEN), new RuleInput(MON, NINE, EIGHTEEN)),
             List.of(new ExceptionInput(MONDAY.plusDays(9), "CLOSED", null, null)));
 
         assertThat(result.warnings()).isEmpty();
-        WindowView view = windows.effectiveWindow(0L);
+        WindowView view = windows.effectiveWindow(owner);
 
         assertThat(view).isNotNull();
         assertThat(view.id()).isEqualTo(result.window().id());
-        assertThat(view.scope()).isEqualTo("GLOBAL");
-        assertThat(view.subsystemId()).isZero();
+        assertThat(view.scope()).isEqualTo("SUBSYSTEM");
+        assertThat(view.scopeId()).isEqualTo(owner);
         assertThat(view.enabled()).isTrue();
         assertThat(view.inherited()).isFalse();
         assertThat(view.timezone()).isEqualTo("Asia/Shanghai");
@@ -115,111 +122,105 @@ class WindowServiceTest {
     }
 
     @Test
-    void an_unconfigured_platform_has_no_window_at_all() {
-        assertThat(windows.effectiveWindow(0L)).isNull();
+    void an_unconfigured_subsystem_has_no_window_at_all() {
+        assertThat(windows.effectiveWindow(owner)).isNull();
         assertThat(windows.effectiveWindow(42L)).isNull();
     }
 
     @Test
-    void a_subsystem_without_its_own_window_inherits_the_global_one() {
-        long subsystemId = givenSubsystem("W-INHERIT");
-        saveGlobal(true, List.of(new RuleInput(MON, NINE, EIGHTEEN)), List.of());
+    void a_subsystem_without_a_window_has_none() {
+        long subsystemId = givenSubsystem("W-NONE");
 
-        WindowView view = windows.effectiveWindow(subsystemId);
-
-        assertThat(view).isNotNull();
-        assertThat(view.inherited()).isTrue();
-        assertThat(view.scope()).isEqualTo("GLOBAL");
-        assertThat(view.rules()).hasSize(1);
+        assertThat(windows.effectiveWindow(subsystemId)).isNull();
+        assertThat(windows.check(subsystemId, instant(MONDAY, 10, 0)).configured())
+            .as("no window row: outside, so a release still needs approval")
+            .isFalse();
     }
 
     @Test
-    void a_subsystem_window_overrides_the_global_one() {
-        long subsystemId = givenSubsystem("W-OVERRIDE");
-        saveGlobal(true, List.of(new RuleInput(MON, NINE, EIGHTEEN)), List.of());
-        windows.save(new SaveCommand("SUBSYSTEM", subsystemId, true, null,
-            List.of(new RuleInput(TUE, TEN, TWELVE)), List.of()));
+    void a_window_belongs_only_to_its_own_subsystem() {
+        long other = givenSubsystem("W-OTHER");
+        saveSubsystem(true, List.of(new RuleInput(MON, NINE, EIGHTEEN)), List.of());
 
-        WindowView view = windows.effectiveWindow(subsystemId);
+        WindowView view = windows.effectiveWindow(owner);
 
-        assertThat(view.inherited()).isFalse();
+        assertThat(view).isNotNull();
         assertThat(view.scope()).isEqualTo("SUBSYSTEM");
-        assertThat(view.subsystemId()).isEqualTo(subsystemId);
-        assertThat(view.rules()).extracting(WindowView.RuleView::dayOfWeek)
-            .containsExactly(TUE);
-        assertThat(windows.effectiveWindow(0L).rules())
-            .as("the global default is untouched")
-            .hasSize(1);
+        assertThat(view.scopeId()).isEqualTo(owner);
+        assertThat(view.inherited()).isFalse();
+        assertThat(windows.effectiveWindow(other))
+            .as("the window of one subsystem is not visible to another")
+            .isNull();
     }
 
     @Test
     void saving_the_same_scope_twice_replaces_its_children() {
-        saveGlobal(true, List.of(new RuleInput(MON, NINE, TEN), new RuleInput(MON, TEN, TWELVE)),
+        saveSubsystem(true, List.of(new RuleInput(MON, NINE, TEN), new RuleInput(MON, TEN, TWELVE)),
             List.of());
-        saveGlobal(true, List.of(new RuleInput(MON, NINE, EIGHTEEN)), List.of());
+        saveSubsystem(true, List.of(new RuleInput(MON, NINE, EIGHTEEN)), List.of());
 
         assertThat(count("SELECT COUNT(*) FROM release_window")).isOne();
         assertThat(count("SELECT COUNT(*) FROM window_rule")).isOne();
-        assertThat(windows.effectiveWindow(0L).rules()).hasSize(1);
+        assertThat(windows.effectiveWindow(owner).rules()).hasSize(1);
     }
 
     // ------------------------------------------------------------------ save validation
 
     @Test
     void a_rule_with_equal_start_and_end_is_rejected() {
-        assertParamInvalid(() -> saveGlobal(true,
+        assertParamInvalid(() -> saveSubsystem(true,
             List.of(new RuleInput(MON, TEN, TEN)), List.of()), "start");
     }
 
     @Test
     void overlapping_rules_of_the_same_weekday_are_rejected() {
-        assertParamInvalid(() -> saveGlobal(true, List.of(
+        assertParamInvalid(() -> saveSubsystem(true, List.of(
             new RuleInput(MON, NINE, TWELVE),
             new RuleInput(MON, LocalTime.of(11, 0), EIGHTEEN)), List.of()), "rules");
     }
 
     @Test
     void rules_that_touch_at_their_boundary_are_accepted() {
-        saveGlobal(true, List.of(
+        saveSubsystem(true, List.of(
             new RuleInput(MON, NINE, TWELVE),
             new RuleInput(MON, TWELVE, EIGHTEEN)), List.of());
 
-        assertThat(windows.effectiveWindow(0L).rules()).hasSize(2);
+        assertThat(windows.effectiveWindow(owner).rules()).hasSize(2);
     }
 
     @Test
     void rules_of_different_weekdays_may_overlap_in_time() {
-        saveGlobal(true, List.of(
+        saveSubsystem(true, List.of(
             new RuleInput(MON, NINE, EIGHTEEN),
             new RuleInput(TUE, NINE, EIGHTEEN)), List.of());
 
-        assertThat(windows.effectiveWindow(0L).rules()).hasSize(2);
+        assertThat(windows.effectiveWindow(owner).rules()).hasSize(2);
     }
 
     @Test
     void a_bad_weekday_is_rejected() {
-        assertParamInvalid(() -> saveGlobal(true,
+        assertParamInvalid(() -> saveSubsystem(true,
             List.of(new RuleInput(0, NINE, EIGHTEEN)), List.of()), "dayOfWeek");
     }
 
     @Test
     void a_short_slot_is_saved_with_a_warning() {
-        SaveResult result = saveGlobal(true,
+        SaveResult result = saveSubsystem(true,
             List.of(new RuleInput(MON, TWENTY_TWO, LocalTime.of(22, 10))), List.of());
 
         assertThat(result.warnings()).hasSize(1);
         assertThat(result.warnings().get(0)).contains("少于 30 分钟");
-        assertThat(windows.effectiveWindow(0L).rules()).hasSize(1);
+        assertThat(windows.effectiveWindow(owner).rules()).hasSize(1);
     }
 
     @Test
     void a_long_slot_is_saved_with_a_warning() {
-        SaveResult result = saveGlobal(true,
+        SaveResult result = saveSubsystem(true,
             List.of(new RuleInput(MON, LocalTime.of(8, 0), LocalTime.of(21, 0))), List.of());
 
         assertThat(result.warnings()).hasSize(1);
         assertThat(result.warnings().get(0)).contains("超过 12 小时");
-        assertThat(windows.effectiveWindow(0L).rules()).hasSize(1);
+        assertThat(windows.effectiveWindow(owner).rules()).hasSize(1);
     }
 
     @Test
@@ -236,35 +237,35 @@ class WindowServiceTest {
 
     @Test
     void a_bad_timezone_is_rejected() {
-        assertParamInvalid(() -> windows.save(new SaveCommand("GLOBAL", null, true, "Mars/Base",
+        assertParamInvalid(() -> windows.save(new SaveCommand("SUBSYSTEM", owner, true, "Mars/Base",
             List.of(), List.of())), "timezone");
     }
 
     @Test
     void two_exceptions_on_the_same_date_are_rejected() {
-        assertParamInvalid(() -> saveGlobal(true, List.of(), List.of(
+        assertParamInvalid(() -> saveSubsystem(true, List.of(), List.of(
             new ExceptionInput(MONDAY, "OPEN", null, null),
             new ExceptionInput(MONDAY, "CLOSED", null, null))), "date");
     }
 
     @Test
     void an_unknown_exception_mode_is_rejected() {
-        assertParamInvalid(() -> saveGlobal(true, List.of(), List.of(
+        assertParamInvalid(() -> saveSubsystem(true, List.of(), List.of(
             new ExceptionInput(MONDAY, "MAYBE", null, null))), "mode");
     }
 
     @Test
     void an_exception_with_only_one_bound_is_rejected() {
-        assertParamInvalid(() -> saveGlobal(true, List.of(), List.of(
+        assertParamInvalid(() -> saveSubsystem(true, List.of(), List.of(
             new ExceptionInput(MONDAY, "OPEN", TWENTY_TWO, null))), "start");
     }
 
     @Test
     void a_closed_exception_drops_any_submitted_times() {
-        saveGlobal(true, List.of(), List.of(
+        saveSubsystem(true, List.of(), List.of(
             new ExceptionInput(MONDAY, "CLOSED", TWENTY_TWO, TWO)));
 
-        WindowView.ExceptionView stored = windows.effectiveWindow(0L).exceptions().get(0);
+        WindowView.ExceptionView stored = windows.effectiveWindow(owner).exceptions().get(0);
 
         assertThat(stored.mode()).isEqualTo("CLOSED");
         assertThat(stored.start()).isNull();
@@ -275,7 +276,7 @@ class WindowServiceTest {
 
     @Test
     void a_check_without_a_window_is_outside_and_not_configured() {
-        WindowCheckView check = windows.check(0L, instant(MONDAY, 10, 0));
+        WindowCheckView check = windows.check(owner, instant(MONDAY, 10, 0));
 
         assertThat(check.inWindow()).isFalse();
         assertThat(check.configured()).isFalse();
@@ -290,16 +291,16 @@ class WindowServiceTest {
 
     @Test
     void a_check_inside_the_window_reports_the_span_and_the_next_window() {
-        saveGlobal(true, List.of(new RuleInput(MON, TWENTY_TWO, TWO)), List.of());
+        saveSubsystem(true, List.of(new RuleInput(MON, TWENTY_TWO, TWO)), List.of());
 
-        WindowCheckView check = windows.check(0L, instant(TUESDAY, 1, 0));
+        WindowCheckView check = windows.check(owner, instant(TUESDAY, 1, 0));
 
         assertThat(check.configured()).isTrue();
         assertThat(check.enabled()).isTrue();
         assertThat(check.inWindow()).isTrue();
         assertThat(check.windowId()).isNotNull();
         assertThat(check.timezone()).isEqualTo("Asia/Shanghai");
-        assertThat(check.scope()).isEqualTo("GLOBAL");
+        assertThat(check.scope()).isEqualTo("SUBSYSTEM");
         assertThat(check.inherited()).isFalse();
         assertThat(check.span().start()).isEqualTo(MONDAY.atTime(22, 0));
         assertThat(check.span().end()).isEqualTo(TUESDAY.atTime(2, 0));
@@ -315,9 +316,9 @@ class WindowServiceTest {
 
     @Test
     void a_check_outside_the_window_reports_the_next_one() {
-        saveGlobal(true, List.of(new RuleInput(MON, TWENTY_TWO, TWO)), List.of());
+        saveSubsystem(true, List.of(new RuleInput(MON, TWENTY_TWO, TWO)), List.of());
 
-        WindowCheckView check = windows.check(0L, instant(MONDAY, 21, 0));
+        WindowCheckView check = windows.check(owner, instant(MONDAY, 21, 0));
 
         assertThat(check.inWindow()).isFalse();
         assertThat(check.span()).isNull();
@@ -327,9 +328,9 @@ class WindowServiceTest {
 
     @Test
     void a_switched_off_window_answers_inside_and_says_why() {
-        SaveResult saved = saveGlobal(false, List.of(), List.of());
+        SaveResult saved = saveSubsystem(false, List.of(), List.of());
 
-        WindowCheckView check = windows.check(0L, instant(TUESDAY, 3, 0));
+        WindowCheckView check = windows.check(owner, instant(TUESDAY, 3, 0));
 
         assertThat(check.inWindow())
             .as("enabled=false is the constraint switched off: always inside, even with no rules")
@@ -338,47 +339,49 @@ class WindowServiceTest {
         assertThat(check.enabled()).isFalse();
         assertThat(check.windowId()).isEqualTo(saved.window().id());
         assertThat(check.timezone()).isEqualTo("Asia/Shanghai");
-        assertThat(check.scope()).isEqualTo("GLOBAL");
+        assertThat(check.scope()).isEqualTo("SUBSYSTEM");
         assertThat(check.inherited()).isFalse();
         assertThat(check.span()).isNull();
         assertThat(check.next()).isNull();
     }
 
     @Test
-    void a_check_uses_the_subsystem_override() {
-        long subsystemId = givenSubsystem("W-CHECK");
-        saveGlobal(true, List.of(new RuleInput(MON, TWENTY_TWO, TWO)), List.of());
-        windows.save(new SaveCommand("SUBSYSTEM", subsystemId, true, null,
+    void a_check_is_scoped_to_the_subsystem_it_asks_about() {
+        long other = givenSubsystem("W-CHECK");
+        saveSubsystem(true, List.of(new RuleInput(MON, TWENTY_TWO, TWO)), List.of());
+        windows.save(new SaveCommand("SUBSYSTEM", other, true, null,
             List.of(new RuleInput(TUE, NINE, TEN)), List.of()));
 
-        WindowCheckView override = windows.check(subsystemId, instant(TUESDAY, 9, 30));
+        WindowCheckView otherCheck = windows.check(other, instant(TUESDAY, 9, 30));
 
-        assertThat(override.inWindow())
-            .as("the override opens Tuesday morning")
+        assertThat(otherCheck.inWindow())
+            .as("the other subsystem's own window opens Tuesday morning")
             .isTrue();
-        assertThat(override.scope()).isEqualTo("SUBSYSTEM");
-        assertThat(override.inherited())
-            .as("the subsystem has its own window, it is not inherited")
+        assertThat(otherCheck.scope()).isEqualTo("SUBSYSTEM");
+        assertThat(otherCheck.inherited())
+            .as("a subsystem window is never inherited from another subsystem")
             .isFalse();
-        assertThat(override.windowId()).isNotEqualTo(windows.effectiveWindow(0L).id());
-        assertThat(windows.check(subsystemId, instant(MONDAY, 23, 0)).inWindow())
-            .as("the global evening rule does not apply to the overridden subsystem")
+        assertThat(otherCheck.windowId()).isNotEqualTo(windows.effectiveWindow(owner).id());
+        assertThat(windows.check(other, instant(MONDAY, 23, 0)).inWindow())
+            .as("the first subsystem's evening rule does not apply here")
             .isFalse();
-        assertThat(windows.check(0L, instant(MONDAY, 23, 0)).inWindow()).isTrue();
+        assertThat(windows.check(owner, instant(MONDAY, 23, 0)).inWindow()).isTrue();
     }
 
     @Test
-    void a_check_of_a_subsystem_without_an_override_uses_the_global_window() {
-        long subsystemId = givenSubsystem("W-FALLBACK");
-        SaveResult saved = saveGlobal(true, List.of(new RuleInput(MON, TWENTY_TWO, TWO)),
-            List.of());
+    void a_check_of_an_unconfigured_subsystem_is_not_configured() {
+        long other = givenSubsystem("W-NO-WINDOW");
+        saveSubsystem(true, List.of(new RuleInput(MON, TWENTY_TWO, TWO)), List.of());
 
-        WindowCheckView check = windows.check(subsystemId, instant(TUESDAY, 1, 0));
+        WindowCheckView check = windows.check(other, instant(TUESDAY, 1, 0));
 
-        assertThat(check.inWindow()).isTrue();
-        assertThat(check.windowId()).isEqualTo(saved.window().id());
-        assertThat(check.scope()).isEqualTo("GLOBAL");
-        assertThat(check.inherited()).isTrue();
+        assertThat(check.configured())
+            .as("there is no platform fallback any more")
+            .isFalse();
+        assertThat(check.inWindow()).isFalse();
+        assertThat(check.windowId()).isNull();
+        assertThat(check.scope()).isNull();
+        assertThat(check.inherited()).isFalse();
     }
 
     @Test
@@ -386,10 +389,10 @@ class WindowServiceTest {
         // A window that opens on a fixed date two days from now: if a null `at` were silently
         // replaced by some default (epoch, a fixed date), the next window would not be this date.
         LocalDate target = LocalDate.now(SHANGHAI).plusDays(2);
-        saveGlobal(true, List.of(), List.of(new ExceptionInput(target, "OPEN", null, null)));
+        saveSubsystem(true, List.of(), List.of(new ExceptionInput(target, "OPEN", null, null)));
 
-        WindowCheckView viaNull = windows.check(0L, null);
-        WindowCheckView viaNow = windows.check(0L, Instant.now());
+        WindowCheckView viaNull = windows.check(owner, null);
+        WindowCheckView viaNow = windows.check(owner, Instant.now());
 
         assertThat(viaNull.configured()).isTrue();
         assertThat(viaNull.inWindow()).isFalse();
@@ -399,10 +402,10 @@ class WindowServiceTest {
 
     @Test
     void the_check_result_uses_the_configured_timezone() {
-        windows.save(new SaveCommand("GLOBAL", null, true, "UTC",
+        windows.save(new SaveCommand("SUBSYSTEM", owner, true, "UTC",
             List.of(new RuleInput(MON, TWENTY_TWO, TWO)), List.of()));
 
-        WindowCheckView check = windows.check(0L, Instant.parse("2026-11-24T01:00:00Z"));
+        WindowCheckView check = windows.check(owner, Instant.parse("2026-11-24T01:00:00Z"));
 
         assertThat(check.inWindow())
             .as("01:00 UTC is Monday 22:00-24:00 in the UTC window")
@@ -414,15 +417,15 @@ class WindowServiceTest {
 
     @Test
     void a_rule_time_with_seconds_is_rejected() {
-        assertParamInvalid(() -> saveGlobal(true, List.of(
+        assertParamInvalid(() -> saveSubsystem(true, List.of(
             new RuleInput(MON, LocalTime.of(22, 0, 30), LocalTime.of(23, 0))), List.of()), "start");
-        assertParamInvalid(() -> saveGlobal(true, List.of(
+        assertParamInvalid(() -> saveSubsystem(true, List.of(
             new RuleInput(MON, LocalTime.of(22, 0), LocalTime.of(23, 0, 0, 1))), List.of()), "end");
     }
 
     @Test
     void an_exception_time_with_seconds_is_rejected() {
-        assertParamInvalid(() -> saveGlobal(true, List.of(), List.of(
+        assertParamInvalid(() -> saveSubsystem(true, List.of(), List.of(
             new ExceptionInput(MONDAY, "OPEN", LocalTime.of(20, 0, 0, 500_000_000),
                 TWENTY_TWO))), "start");
     }
@@ -436,16 +439,16 @@ class WindowServiceTest {
         rules.add(new RuleInput(MON, LocalTime.of(8, 0), LocalTime.of(9, 0)));
         assertThat(rules).hasSize(29);
 
-        assertParamInvalid(() -> saveGlobal(true, rules, List.of()), "rules");
+        assertParamInvalid(() -> saveSubsystem(true, rules, List.of()), "rules");
     }
 
     @Test
     void twenty_eight_non_overlapping_rules_are_accepted() {
         List<RuleInput> rules = weekdaySlots(4);
 
-        saveGlobal(true, rules, List.of());
+        saveSubsystem(true, rules, List.of());
 
-        assertThat(windows.effectiveWindow(0L).rules()).hasSize(28);
+        assertThat(windows.effectiveWindow(owner).rules()).hasSize(28);
     }
 
     @Test
@@ -454,7 +457,7 @@ class WindowServiceTest {
         for (int i = 0; i <= 100; i++) {
             exceptions.add(new ExceptionInput(MONDAY.plusDays(i), "CLOSED", null, null));
         }
-        assertParamInvalid(() -> saveGlobal(true, List.of(), exceptions), "exceptions");
+        assertParamInvalid(() -> saveSubsystem(true, List.of(), exceptions), "exceptions");
     }
 
     @Test
@@ -463,20 +466,22 @@ class WindowServiceTest {
         WindowRuleMapper ruleMapper = mock(WindowRuleMapper.class);
         WindowExceptionMapper exceptionMapper = mock(WindowExceptionMapper.class);
         SubsystemMapper subsystemMapper = mock(SubsystemMapper.class);
+        DeployUnitMapper unitMapper = mock(DeployUnitMapper.class);
+        when(subsystemMapper.selectById(owner)).thenReturn(new SubsystemPO());
         ReleaseWindowPO raced = new ReleaseWindowPO();
         raced.setId(77L);
-        raced.setScope("GLOBAL");
-        raced.setSubsystemId(0L);
+        raced.setScope("SUBSYSTEM");
+        raced.setScopeId(owner);
         raced.setEnabled(true);
         raced.setTimezone("Asia/Shanghai");
-        when(windowMapper.selectByScope("GLOBAL", 0L)).thenReturn(null);
-        when(windowMapper.selectByScopeForUpdate("GLOBAL", 0L)).thenReturn(raced);
+        when(windowMapper.selectByScope("SUBSYSTEM", owner)).thenReturn(null);
+        when(windowMapper.selectByScopeForUpdate("SUBSYSTEM", owner)).thenReturn(raced);
         when(windowMapper.insert(any(ReleaseWindowPO.class)))
             .thenThrow(new DuplicateKeyException("simulated concurrent save"));
 
         WindowService racing = new WindowService(windowMapper, ruleMapper, exceptionMapper,
-            subsystemMapper);
-        SaveResult result = racing.save(new SaveCommand("GLOBAL", null, true, null,
+            subsystemMapper, unitMapper);
+        SaveResult result = racing.save(new SaveCommand("SUBSYSTEM", owner, true, null,
             List.of(new RuleInput(MON, NINE, EIGHTEEN)), List.of()));
 
         assertThat(result.window().id())
@@ -489,7 +494,7 @@ class WindowServiceTest {
     @Test
     @Timeout(10)
     void a_header_committed_by_another_transaction_is_adopted() throws Exception {
-        // A second connection inserts the GLOBAL header and holds it uncommitted. Our insert
+        // A second connection inserts the subsystem header and holds it uncommitted. Our insert
         // blocks on the unique key, then fails after the holder commits; only a LOCKING re-read
         // can see the committed row (a plain one still sees the pre-collision snapshot).
         CountDownLatch inserted = new CountDownLatch(1);
@@ -498,9 +503,10 @@ class WindowServiceTest {
             try (Connection connection = dataSource.getConnection()) {
                 connection.setAutoCommit(false);
                 try (PreparedStatement statement = connection.prepareStatement(
-                    "INSERT INTO release_window (scope, subsystem_id, enabled, timezone,"
+                    "INSERT INTO release_window (scope, scope_id, enabled, timezone,"
                         + " created_at, updated_at)"
-                        + " VALUES ('GLOBAL', 0, 1, 'UTC', NOW(3), NOW(3))")) {
+                        + " VALUES ('SUBSYSTEM', ?, 1, 'UTC', NOW(3), NOW(3))")) {
+                    statement.setLong(1, owner);
                     statement.executeUpdate();
                 }
                 inserted.countDown();
@@ -515,13 +521,14 @@ class WindowServiceTest {
         try {
             assertThat(inserted.await(5, TimeUnit.SECONDS)).isTrue();
 
-            SaveResult result = saveGlobal(true,
+            SaveResult result = saveSubsystem(true,
                 List.of(new RuleInput(MON, NINE, EIGHTEEN)), List.of());
 
             assertThat(result.window().id())
                 .as("the save adopts the committed header instead of failing")
                 .isNotNull();
-            assertThat(result.window().scope()).isEqualTo("GLOBAL");
+            assertThat(result.window().scope()).isEqualTo("SUBSYSTEM");
+            assertThat(result.window().scopeId()).isEqualTo(owner);
             assertThat(result.window().rules()).hasSize(1);
             assertThat(count("SELECT COUNT(*) FROM release_window")).isOne();
             assertThat(count("SELECT COUNT(*) FROM window_rule")).isOne();
@@ -533,9 +540,9 @@ class WindowServiceTest {
 
     // ------------------------------------------------------------------ fixtures
 
-    private SaveResult saveGlobal(boolean enabled, List<RuleInput> rules,
+    private SaveResult saveSubsystem(boolean enabled, List<RuleInput> rules,
                                   List<ExceptionInput> exceptions) {
-        return windows.save(new SaveCommand("GLOBAL", null, enabled, null, rules, exceptions));
+        return windows.save(new SaveCommand("SUBSYSTEM", owner, enabled, null, rules, exceptions));
     }
 
     private long givenSubsystem(String name) {

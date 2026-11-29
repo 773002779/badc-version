@@ -107,7 +107,11 @@ public class AdmissionService {
         Long windowId = null;
         boolean inWindow = false;
         if (plannedAt != null) {
-            WindowCheckView window = windowService.check(subsystemId, plannedAt);
+            // The window belongs to the unit being released: its UNIT override, else its
+            // subsystem's window. A 发布单 carries exactly one 变更项 (= one unit), so judging the
+            // item's unit is the whole order; when a release task submits several orders, each one
+            // is judged on its own unit — "any unit outside -> approval" follows from that.
+            WindowCheckView window = windowService.checkForUnit(item.getUnitId(), plannedAt);
             inWindow = window.inWindow();
             windowId = window.windowId();
         }

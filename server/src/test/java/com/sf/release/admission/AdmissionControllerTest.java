@@ -302,8 +302,9 @@ class AdmissionControllerTest {
     }
 
     private void givenWindowConstraintOff() {
-        jdbc.update("INSERT INTO release_window (scope, subsystem_id, enabled, timezone, created_at,"
-            + " updated_at) VALUES ('GLOBAL', 0, 0, 'Asia/Shanghai', NOW(3), NOW(3))");
+        jdbc.update("INSERT INTO release_window (scope, scope_id, enabled, timezone, created_at,"
+            + " updated_at) VALUES ('SUBSYSTEM', ?, 0, 'Asia/Shanghai', NOW(3), NOW(3))",
+            subsystemId);
     }
 
     private long givenSubsystem(String name) {

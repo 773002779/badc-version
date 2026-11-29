@@ -12,8 +12,9 @@ import java.util.Optional;
 
 /**
  * A release window (需求 5.6, tech design 4.1): a weekly rule set plus date exceptions, evaluated
- * in one zone. The application layer decides <em>which</em> window is effective for a subsystem
- * (subsystem override, else the GLOBAL default); this class only answers the time questions.
+ * in one zone. The application layer decides <em>which</em> window is effective for a subsystem or
+ * a deployment unit (unit override, else the subsystem window); this class only answers the time
+ * questions.
  *
  * <p><strong>Not configured vs. switched off.</strong> Two states are easily confused and mean
  * opposite things:
@@ -41,11 +42,8 @@ import java.util.Optional;
  * <p>All scans are minute-stepped and bounded by {@link #MAX_SEARCH_DAYS} days, so a broken rule
  * cannot make a request loop forever.
  */
-public record ReleaseWindow(WindowScope scope, long subsystemId, boolean enabled, ZoneId zoneId,
+public record ReleaseWindow(WindowScope scope, long scopeId, boolean enabled, ZoneId zoneId,
                             List<WindowRule> rules, List<WindowException> exceptions) {
-
-    /** Sentinel subsystem id of the GLOBAL row (MySQL unique keys treat NULLs as distinct). */
-    public static final long GLOBAL_SUBSYSTEM_ID = 0L;
 
     /** Zone the rules are written in unless the operator configured another one. */
     public static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Shanghai");

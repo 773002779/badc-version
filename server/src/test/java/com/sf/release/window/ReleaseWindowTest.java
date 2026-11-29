@@ -97,7 +97,7 @@ class ReleaseWindowTest {
 
     @Test
     void a_switched_off_window_covers_everything_and_has_no_next_span() {
-        ReleaseWindow disabled = new ReleaseWindow(WindowScope.GLOBAL, 0L, false,
+        ReleaseWindow disabled = new ReleaseWindow(WindowScope.SUBSYSTEM, 1L, false,
             ReleaseWindow.DEFAULT_ZONE, List.of(), List.of());
 
         assertThat(disabled.covers(at(MONDAY, 3, 0))).isTrue();
@@ -296,13 +296,13 @@ class ReleaseWindowTest {
     // ------------------------------------------------------------------ fixtures
 
     private static ReleaseWindow window(WindowRule... rules) {
-        return new ReleaseWindow(WindowScope.GLOBAL, 0L, true, ReleaseWindow.DEFAULT_ZONE,
+        return new ReleaseWindow(WindowScope.SUBSYSTEM, 1L, true, ReleaseWindow.DEFAULT_ZONE,
             List.of(rules), List.of());
     }
 
     private static ReleaseWindow withExceptions(List<WindowException> exceptions,
                                                 WindowRule... rules) {
-        return new ReleaseWindow(WindowScope.GLOBAL, 0L, true, ReleaseWindow.DEFAULT_ZONE,
+        return new ReleaseWindow(WindowScope.SUBSYSTEM, 1L, true, ReleaseWindow.DEFAULT_ZONE,
             List.of(rules), exceptions);
     }
 

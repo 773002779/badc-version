@@ -447,12 +447,13 @@ class AuditWiringTest {
     void window_save_writes_the_window_update() {
         TestUserContext.allUnits(AuditFixtures.USER);
 
-        windows.save(new WindowService.SaveCommand("GLOBAL", null, true, "Asia/Shanghai",
+        windows.save(new WindowService.SaveCommand("SUBSYSTEM", subsystem, true, "Asia/Shanghai",
             List.of(new WindowService.RuleInput(1, LocalTime.of(9, 0), LocalTime.of(18, 0))),
             List.of()));
 
         Map<String, Object> row = lastRow("WINDOW_UPDATE");
-        assertThat(row.get("object_id")).isEqualTo("WINDOW:GLOBAL");
+        assertThat(row.get("object_id")).isEqualTo("WINDOW:SUBSYSTEM:" + subsystem);
+        assertThat(((Number) row.get("scope_subsystem_id")).longValue()).isEqualTo(subsystem);
         assertThat((String) row.get("after_json")).contains("\"ruleCount\": 1")
             .contains("Asia/Shanghai");
     }

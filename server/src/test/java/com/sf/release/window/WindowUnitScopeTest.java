@@ -1,0 +1,231 @@
+package com.sf.release.window;
+
+import com.sf.release.application.WindowCheckView;
+import com.sf.release.application.WindowService;
+import com.sf.release.application.WindowService.RuleInput;
+import com.sf.release.application.WindowService.SaveCommand;
+import com.sf.release.application.WindowService.SaveResult;
+import com.sf.release.application.WindowView;
+import com.sf.release.common.BizError;
+import com.sf.release.common.BizException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * The two-level release window (slice ①): a deployment unit's effective window is its own UNIT
+ * override, else the window of the subsystem it belongs to, else nothing at all.
+ *
+ * <p>"Nothing at all" is <em>outside</em> the window, never "always exempt": a unit without any
+ * window still needs approval. The old GLOBAL level is gone for good — a leftover GLOBAL row in
+ * the table must not become a hidden fallback again.
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+class WindowUnitScopeTest {
+
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+    private static final LocalDate MONDAY = LocalDate.of(2026, 11, 23);
+    private static final LocalDate TUESDAY = MONDAY.plusDays(1);
+    private static final int MON = 1;
+    private static final int TUE = 2;
+    private static final LocalTime NINE = LocalTime.of(9, 0);
+    private static final LocalTime TEN = LocalTime.of(10, 0);
+    private static final LocalTime TWENTY_TWO = LocalTime.of(22, 0);
+    private static final LocalTime TWO = LocalTime.of(2, 0);
+
+    @Autowired WindowService windows;
+    @Autowired JdbcTemplate jdbc;
+
+    @BeforeEach
+    void cleanFixtures() {
+        jdbc.update("DELETE FROM window_exception");
+        jdbc.update("DELETE FROM window_rule");
+        jdbc.update("DELETE FROM release_window");
+        jdbc.update("DELETE FROM deploy_unit");
+        jdbc.update("DELETE FROM subsystem");
+    }
+
+    // ------------------------------------------------------------------ resolution
+
+    @Test
+    void a_unit_without_an_override_inherits_the_window_of_its_subsystem() {
+        long subsystemId = givenSubsystem("WU-INHERIT");
+        long unitId = givenUnit(subsystemId, "wu-inherit-unit");
+        windows.save(new SaveCommand("SUBSYSTEM", subsystemId, true, null,
+            List.of(new RuleInput(MON, TWENTY_TWO, TWO)), List.of()));
+
+        WindowView view = windows.effectiveWindowForUnit(unitId);
+
+        assertThat(view).isNotNull();
+        assertThat(view.scope()).isEqualTo("SUBSYSTEM");
+        assertThat(view.scopeId()).isEqualTo(subsystemId);
+        assertThat(view.inherited())
+            .as("the unit has no override, the subsystem window is inherited")
+            .isTrue();
+        assertThat(view.rules()).hasSize(1);
+
+        WindowCheckView check = windows.checkForUnit(unitId, instant(TUESDAY, 1, 0));
+        assertThat(check.inWindow()).isTrue();
+        assertThat(check.scope()).isEqualTo("SUBSYSTEM");
+        assertThat(check.inherited()).isTrue();
+    }
+
+    @Test
+    void a_unit_override_wins_and_shadows_the_subsystem_window() {
+        long subsystemId = givenSubsystem("WU-OVERRIDE");
+        long unitId = givenUnit(subsystemId, "wu-override-unit");
+        windows.save(new SaveCommand("SUBSYSTEM", subsystemId, true, null,
+            List.of(new RuleInput(MON, TWENTY_TWO, TWO)), List.of()));
+        SaveResult saved = windows.save(new SaveCommand("UNIT", unitId, true, null,
+            List.of(new RuleInput(TUE, NINE, TEN)), List.of()));
+
+        WindowView view = windows.effectiveWindowForUnit(unitId);
+
+        assertThat(view).isNotNull();
+        assertThat(view.scope()).isEqualTo("UNIT");
+        assertThat(view.scopeId()).isEqualTo(unitId);
+        assertThat(view.id()).isEqualTo(saved.window().id());
+        assertThat(view.inherited()).isFalse();
+        assertThat(view.rules()).extracting(WindowView.RuleView::dayOfWeek).containsExactly(TUE);
+
+        assertThat(windows.checkForUnit(unitId, instant(TUESDAY, 9, 30)).inWindow())
+            .as("the UNIT override opens Tuesday morning")
+            .isTrue();
+        assertThat(windows.checkForUnit(unitId, instant(MONDAY, 23, 0)).inWindow())
+            .as("the subsystem's Monday night rule is shadowed by the override")
+            .isFalse();
+        assertThat(windows.effectiveWindow(subsystemId).rules())
+            .as("the subsystem window itself is untouched")
+            .hasSize(1);
+    }
+
+    @Test
+    void a_unit_with_neither_override_nor_subsystem_window_has_no_window() {
+        long subsystemId = givenSubsystem("WU-NONE");
+        long unitId = givenUnit(subsystemId, "wu-none-unit");
+
+        assertThat(windows.effectiveWindowForUnit(unitId)).isNull();
+
+        WindowCheckView check = windows.checkForUnit(unitId, instant(MONDAY, 10, 0));
+        assertThat(check.configured()).isFalse();
+        assertThat(check.inWindow())
+            .as("not configured is outside: the release still needs approval")
+            .isFalse();
+        assertThat(check.windowId()).isNull();
+        assertThat(check.scope()).isNull();
+        assertThat(check.inherited()).isFalse();
+    }
+
+    @Test
+    void a_switched_off_unit_override_answers_inside() {
+        long subsystemId = givenSubsystem("WU-OFF");
+        long unitId = givenUnit(subsystemId, "wu-off-unit");
+        SaveResult saved = windows.save(new SaveCommand("UNIT", unitId, false, null,
+            List.of(), List.of()));
+
+        WindowCheckView check = windows.checkForUnit(unitId, instant(TUESDAY, 3, 0));
+
+        assertThat(check.inWindow())
+            .as("enabled=false is the constraint switched off: always inside")
+            .isTrue();
+        assertThat(check.configured()).isTrue();
+        assertThat(check.enabled()).isFalse();
+        assertThat(check.windowId()).isEqualTo(saved.window().id());
+        assertThat(check.scope()).isEqualTo("UNIT");
+        assertThat(check.inherited()).isFalse();
+    }
+
+    // ------------------------------------------------------------------ save validation
+
+    @Test
+    void saving_a_unit_override_validates_rules_like_a_subsystem_window() {
+        long subsystemId = givenSubsystem("WU-VALIDATE");
+        long unitId = givenUnit(subsystemId, "wu-validate-unit");
+
+        assertParamInvalid(() -> windows.save(new SaveCommand("UNIT", unitId, true, null,
+            List.of(new RuleInput(MON, TEN, TEN)), List.of())), "start");
+        assertParamInvalid(() -> windows.save(new SaveCommand("UNIT", unitId, true, null,
+            List.of(new RuleInput(MON, NINE, LocalTime.of(12, 0)),
+                new RuleInput(MON, LocalTime.of(11, 0), LocalTime.of(13, 0))), List.of())),
+            "rules");
+
+        SaveResult crossMidnight = windows.save(new SaveCommand("UNIT", unitId, true, null,
+            List.of(new RuleInput(MON, TWENTY_TWO, TWO)), List.of()));
+        assertThat(crossMidnight.window().scope()).isEqualTo("UNIT");
+        assertThat(crossMidnight.window().rules()).hasSize(1);
+    }
+
+    @Test
+    void a_unit_override_requires_an_existing_deployment_unit() {
+        assertParamInvalid(() -> windows.save(new SaveCommand("UNIT", 999_999L, true, null,
+            List.of(), List.of())), "unitId");
+        assertParamInvalid(() -> windows.save(new SaveCommand("UNIT", null, true, null,
+            List.of(), List.of())), "unitId");
+    }
+
+    @Test
+    void a_leftover_global_row_is_not_a_hidden_fallback() {
+        long subsystemId = givenSubsystem("WU-GLOBAL");
+        long unitId = givenUnit(subsystemId, "wu-global-unit");
+        // Simulate a row that survived a partial migration: the resolution layer must ignore it.
+        jdbc.update("INSERT INTO release_window (scope, scope_id, enabled, timezone, created_at,"
+            + " updated_at) VALUES ('GLOBAL', 0, 0, 'Asia/Shanghai', NOW(3), NOW(3))");
+        Long globalId = jdbc.queryForObject(
+            "SELECT id FROM release_window WHERE scope = 'GLOBAL'", Long.class);
+        jdbc.update("INSERT INTO window_rule (window_id, day_of_week, start_time, end_time)"
+            + " VALUES (?, 1, '09:00:00', '18:00:00')", globalId);
+
+        assertThat(windows.effectiveWindowForUnit(unitId))
+            .as("a GLOBAL row is not a window any more")
+            .isNull();
+        assertThat(windows.effectiveWindow(subsystemId)).isNull();
+        assertThat(windows.checkForUnit(unitId, instant(MONDAY, 10, 0)).configured()).isFalse();
+        assertThat(windows.check(subsystemId, instant(MONDAY, 10, 0)).configured()).isFalse();
+    }
+
+    // ------------------------------------------------------------------ fixtures
+
+    private long givenSubsystem(String name) {
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, 'wu-owner', 'ACTIVE', NOW(3), NOW(3))", name);
+        Long id = jdbc.queryForObject("SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        return id == null ? 0L : id;
+    }
+
+    private long givenUnit(long subsystemId, String name) {
+        jdbc.update("INSERT INTO deploy_unit (subsystem_id, name, type, owner_id, status,"
+                + " created_at, updated_at) VALUES (?, ?, 'UNIT', 'wu-owner', 'ACTIVE', NOW(3),"
+                + " NOW(3))", subsystemId, name);
+        Long id = jdbc.queryForObject("SELECT id FROM deploy_unit WHERE name = ?", Long.class,
+            name);
+        return id == null ? 0L : id;
+    }
+
+    private static Instant instant(LocalDate date, int hour, int minute) {
+        return date.atTime(hour, minute).atZone(SHANGHAI).toInstant();
+    }
+
+    private static void assertParamInvalid(
+            org.assertj.core.api.ThrowableAssert.ThrowingCallable call, String field) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(BizException.class, ex -> {
+            assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID);
+            assertThat((Map<String, Object>) ex.getPayload())
+                .as("the payload names the offending field")
+                .containsKey(field);
+        });
+    }
+}

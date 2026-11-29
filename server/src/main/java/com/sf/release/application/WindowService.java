@@ -12,10 +12,12 @@ import com.sf.release.domain.window.WindowException;
 import com.sf.release.domain.window.WindowRule;
 import com.sf.release.domain.window.WindowScope;
 import com.sf.release.domain.window.WindowSpan;
+import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.ReleaseWindowMapper;
 import com.sf.release.infra.repo.SubsystemMapper;
 import com.sf.release.infra.repo.WindowExceptionMapper;
 import com.sf.release.infra.repo.WindowRuleMapper;
+import com.sf.release.infra.repo.po.DeployUnitPO;
 import com.sf.release.infra.repo.po.ReleaseWindowPO;
 import com.sf.release.infra.repo.po.WindowExceptionPO;
 import com.sf.release.infra.repo.po.WindowRulePO;
@@ -42,16 +44,20 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The 发布窗口 use cases (需求 5.6, tech design 4.1): the effective window of a subsystem, its
- * maintenance, and the one question the admission flow asks — "is this planned time inside?".
+ * The 发布窗口 use cases (需求 5.6, tech design 4.1): the effective window of a deployment unit or a
+ * subsystem, its maintenance, and the one question the admission flow asks — "is this planned time
+ * inside?".
  *
- * <p><strong>Effective window.</strong> A subsystem override wins; otherwise the GLOBAL default
- * applies and the read model says {@code inherited = true}. When neither exists the platform has
- * no window: {@link #effectiveWindow(long)} returns {@code null} and {@link #check(long, Instant)}
- * answers {@code configured = false, inWindow = false}. "Nothing configured" must never become
- * "always exempt" (design 4.1) — it is the opposite: a window-less platform always requires
- * approval. {@code enabled = false} on an existing window is the deliberate "constraint off"
- * switch and answers {@code inWindow = true}.
+ * <p><strong>Effective window.</strong> The window is two-level. A unit override (scope
+ * {@code UNIT}) wins; otherwise the window of the unit's subsystem applies and the read model says
+ * {@code inherited = true}. When neither exists the unit has no window: the resolution returns
+ * {@code null} and the check answers {@code configured = false, inWindow = false}. "Nothing
+ * configured" must never become "always exempt" (design 4.1) — it is the opposite: a window-less
+ * unit always requires approval. {@code enabled = false} on an existing window is the deliberate
+ * "constraint off" switch and answers {@code inWindow = true}.
+ *
+ * <p><strong>No platform default.</strong> The old GLOBAL level is gone (V36). Resolution never
+ * looks for a global row, so a leftover one cannot silently exempt anything.
  *
  * <p><strong>Saving.</strong> A save replaces the rule and exception sets of one scope (they are
  * small, and diffing them would only create chances to drift). Validated:
@@ -94,6 +100,7 @@ public class WindowService {
     private final WindowRuleMapper ruleMapper;
     private final WindowExceptionMapper exceptionMapper;
     private final SubsystemMapper subsystemMapper;
+    private final DeployUnitMapper unitMapper;
     private final AuditService audit;
 
     /**
@@ -105,11 +112,13 @@ public class WindowService {
                          WindowRuleMapper ruleMapper,
                          WindowExceptionMapper exceptionMapper,
                          SubsystemMapper subsystemMapper,
+                         DeployUnitMapper unitMapper,
                          AuditService audit) {
         this.windowMapper = windowMapper;
         this.ruleMapper = ruleMapper;
         this.exceptionMapper = exceptionMapper;
         this.subsystemMapper = subsystemMapper;
+        this.unitMapper = unitMapper;
         this.audit = audit;
     }
 
@@ -117,8 +126,9 @@ public class WindowService {
     public WindowService(ReleaseWindowMapper windowMapper,
                          WindowRuleMapper ruleMapper,
                          WindowExceptionMapper exceptionMapper,
-                         SubsystemMapper subsystemMapper) {
-        this(windowMapper, ruleMapper, exceptionMapper, subsystemMapper, null);
+                         SubsystemMapper subsystemMapper,
+                         DeployUnitMapper unitMapper) {
+        this(windowMapper, ruleMapper, exceptionMapper, subsystemMapper, unitMapper, null);
     }
 
     /** One weekly slot of the save form. */
@@ -130,10 +140,11 @@ public class WindowService {
     }
 
     /**
-     * The save form of one scope. {@code subsystemId} is ignored for GLOBAL; {@code enabled} is
-     * true when omitted (a save is a configuration, not a switch-off, unless it says so).
+     * The save form of one scope. {@code scopeId} is a {@code subsystem.id} for {@code SUBSYSTEM}
+     * or a {@code deploy_unit.id} for {@code UNIT}; {@code enabled} is true when omitted (a save is
+     * a configuration, not a switch-off, unless it says so).
      */
-    public record SaveCommand(String scope, Long subsystemId, Boolean enabled, String timezone,
+    public record SaveCommand(String scope, Long scopeId, Boolean enabled, String timezone,
                               List<RuleInput> rules, List<ExceptionInput> exceptions) {
     }
 
@@ -142,27 +153,52 @@ public class WindowService {
     }
 
     /**
-     * The window that applies to a subsystem, or {@code null} when the platform has none. A
-     * subsystem without its own row falls back to the GLOBAL default, marked {@code inherited}.
+     * The window configured on a subsystem itself, or {@code null} when it has none. There is no
+     * platform fallback any more: a subsystem without a window simply has no window.
      *
-     * @throws BizException 40000 when {@code subsystemId} is negative (0 is the GLOBAL query)
+     * @throws BizException 40000 when {@code subsystemId} is negative
      */
     public WindowView effectiveWindow(long subsystemId) {
-        requireValidSubsystemId(subsystemId);
-        WindowHit hit = effective(subsystemId);
+        requireNonNegative(subsystemId, "subsystemId");
+        WindowHit hit = subsystemWindow(subsystemId, false);
         return hit == null ? null : toView(hit);
     }
 
     /**
-     * Answers "is this instant inside the effective window of the subsystem?".
+     * The window that applies to a deployment unit: its own UNIT override, else the window of the
+     * subsystem it belongs to (marked {@code inherited}), else {@code null} — no window, so every
+     * planned time is outside and needs approval.
+     *
+     * @throws BizException 40000 when the unit does not exist
+     */
+    public WindowView effectiveWindowForUnit(long unitId) {
+        WindowHit hit = unitWindow(requireUnit(unitId));
+        return hit == null ? null : toView(hit);
+    }
+
+    /**
+     * Answers "is this instant inside the window configured on the subsystem?".
      *
      * @param at the planned release time; {@code null} means now (convenience for the page's
      *           "check current time" button — nothing is persisted here)
      */
     public WindowCheckView check(long subsystemId, Instant at) {
-        requireValidSubsystemId(subsystemId);
+        requireNonNegative(subsystemId, "subsystemId");
+        return check(subsystemWindow(subsystemId, false), at);
+    }
+
+    /**
+     * Answers "is this instant inside the effective window of the unit?" — its override, else its
+     * subsystem's window. This is the question the admission flow asks per release item.
+     *
+     * @throws BizException 40000 when the unit does not exist
+     */
+    public WindowCheckView checkForUnit(long unitId, Instant at) {
+        return check(unitWindow(requireUnit(unitId)), at);
+    }
+
+    private WindowCheckView check(WindowHit hit, Instant at) {
         Instant when = at == null ? Instant.now() : at;
-        WindowHit hit = effective(subsystemId);
         if (hit == null) {
             return toView(WindowCheck.notConfigured(), null);
         }
@@ -183,7 +219,7 @@ public class WindowService {
      * Upserts the window of one scope and replaces its rules and exceptions.
      *
      * @return the stored window and the warnings (short/long slots) the page shows
-     * @throws BizException 40000 for a bad scope, a missing subsystem, a bad zone, a rule with
+     * @throws BizException 40000 for a bad scope, a missing subsystem/unit, a bad zone, a rule with
      *                      equal start and end, overlapping rules of one weekday, or two exceptions
      *                      on the same date
      */
@@ -194,17 +230,17 @@ public class WindowService {
                 Map.of("body", "请求体不能为空"));
         }
         WindowScope scope = parseScope(command.scope());
-        long subsystemId = requireSubsystemId(scope, command.subsystemId());
+        long scopeId = requireScopeId(scope, command.scopeId());
         boolean enabled = command.enabled() == null || command.enabled();
         ZoneId zone = parseZone(command.timezone());
         List<WindowRule> rules = parseRules(command.rules());
         List<WindowException> exceptions = parseExceptions(command.exceptions());
         List<String> warnings = warningsOf(rules, exceptions);
-        ReleaseWindow window = new ReleaseWindow(scope, subsystemId, enabled, zone, rules,
+        ReleaseWindow window = new ReleaseWindow(scope, scopeId, enabled, zone, rules,
             exceptions);
         Instant now = Instant.now();
 
-        ReleaseWindowPO stored = windowMapper.selectByScope(scope.name(), subsystemId);
+        ReleaseWindowPO stored = windowMapper.selectByScope(scope.name(), scopeId);
         long windowId;
         if (stored == null) {
             ReleaseWindowPO header = ReleaseWindowPO.of(window, now, now);
@@ -219,7 +255,7 @@ public class WindowService {
                 // The re-read must be a LOCKING read: under MySQL's default REPEATABLE READ a plain
                 // re-read inside this transaction still sees the snapshot taken at its first
                 // consistent read, i.e. it would not see the winner's row at all.
-                ReleaseWindowPO raced = windowMapper.selectByScopeForUpdate(scope.name(), subsystemId);
+                ReleaseWindowPO raced = windowMapper.selectByScopeForUpdate(scope.name(), scopeId);
                 if (raced == null) {
                     throw ex;
                 }
@@ -244,9 +280,9 @@ public class WindowService {
         }
 
         WindowView view = toView(new WindowHit(windowId, window, false));
-        log.info("release window saved: windowId={}, scope={}, subsystemId={}, enabled={},"
+        log.info("release window saved: windowId={}, scope={}, scopeId={}, enabled={},"
                 + " rules={}, exceptions={}, warnings={}",
-            windowId, scope, subsystemId, enabled, rules.size(), exceptions.size(),
+            windowId, scope, scopeId, enabled, rules.size(), exceptions.size(),
             warnings.size());
         if (audit != null) {
             Map<String, Object> before = null;
@@ -260,14 +296,14 @@ public class WindowService {
             after.put("timezone", zone.getId());
             after.put("ruleCount", rules.size());
             after.put("exceptionCount", exceptions.size());
-            String objectId = "WINDOW:" + scope.name()
-                + (scope == WindowScope.SUBSYSTEM ? ":" + subsystemId : "");
-            audit.record(AuditCommand.of(AuditAction.WINDOW_UPDATE, objectId, "发布窗口",
-                    "更新发布窗口：" + (scope == WindowScope.GLOBAL ? "全局"
-                        : "系统 " + subsystemId))
+            String level = scope == WindowScope.UNIT ? "单元 " : "系统 ";
+            audit.record(AuditCommand.of(AuditAction.WINDOW_UPDATE,
+                    "WINDOW:" + scope.name() + ":" + scopeId, "发布窗口",
+                    "更新发布窗口：" + level + scopeId)
                 .before(before)
                 .after(after)
-                .scopeSubsystemId(scope == WindowScope.SUBSYSTEM ? subsystemId : null)
+                .scopeSubsystemId(scope == WindowScope.SUBSYSTEM ? scopeId : null)
+                .scopeUnitId(scope == WindowScope.UNIT ? scopeId : null)
                 .build());
         }
         return new SaveResult(view, warnings);
@@ -284,21 +320,42 @@ public class WindowService {
 
     // ------------------------------------------------------------------ effective window
 
-    private WindowHit effective(long subsystemId) {
-        if (subsystemId > ReleaseWindow.GLOBAL_SUBSYSTEM_ID) {
-            ReleaseWindowPO own = windowMapper.selectByScope(WindowScope.SUBSYSTEM.name(),
-                subsystemId);
-            if (own != null) {
-                return new WindowHit(own.getId(), load(own), false);
-            }
-        }
-        ReleaseWindowPO global = windowMapper.selectByScope(WindowScope.GLOBAL.name(),
-            ReleaseWindow.GLOBAL_SUBSYSTEM_ID);
-        if (global == null) {
+    /**
+     * The window of one subsystem level, or {@code null}. {@code inherited} is true only when a
+     * unit resolution fell back to this window.
+     */
+    private WindowHit subsystemWindow(long subsystemId, boolean inherited) {
+        if (subsystemId <= 0) {
             return null;
         }
-        return new WindowHit(global.getId(), load(global),
-            subsystemId > ReleaseWindow.GLOBAL_SUBSYSTEM_ID);
+        ReleaseWindowPO row = windowMapper.selectByScope(WindowScope.SUBSYSTEM.name(), subsystemId);
+        return row == null ? null : new WindowHit(row.getId(), load(row), inherited);
+    }
+
+    /** A unit's own override, else its subsystem's window (inherited), else {@code null}. */
+    private WindowHit unitWindow(DeployUnitPO unit) {
+        ReleaseWindowPO own = windowMapper.selectByScope(WindowScope.UNIT.name(), unit.getId());
+        if (own != null) {
+            return new WindowHit(own.getId(), load(own), false);
+        }
+        Long subsystemId = unit.getSubsystemId();
+        if (subsystemId == null) {
+            return null;
+        }
+        return subsystemWindow(subsystemId, true);
+    }
+
+    private DeployUnitPO requireUnit(long unitId) {
+        if (unitId <= 0) {
+            throw new BizException(BizError.PARAM_INVALID, "部署单元 ID 不合法",
+                Map.of("unitId", unitId));
+        }
+        DeployUnitPO unit = unitMapper.selectById(unitId);
+        if (unit == null) {
+            throw new BizException(BizError.PARAM_INVALID, "部署单元不存在",
+                Map.of("unitId", unitId));
+        }
+        return unit;
     }
 
     private ReleaseWindow load(ReleaseWindowPO header) {
@@ -323,29 +380,34 @@ public class WindowService {
         }
     }
 
-    private long requireSubsystemId(WindowScope scope, Long subsystemId) {
-        if (scope == WindowScope.GLOBAL) {
-            return ReleaseWindow.GLOBAL_SUBSYSTEM_ID;
+    private long requireScopeId(WindowScope scope, Long scopeId) {
+        if (scopeId == null || scopeId <= 0) {
+            boolean unit = scope == WindowScope.UNIT;
+            throw new BizException(BizError.PARAM_INVALID,
+                unit ? "单元窗口必须指定部署单元" : "系统窗口必须指定系统",
+                Map.of(unit ? "unitId" : "subsystemId", String.valueOf(scopeId)));
         }
-        if (subsystemId == null || subsystemId <= 0) {
-            throw new BizException(BizError.PARAM_INVALID, "系统窗口必须指定系统",
-                Map.of("subsystemId", String.valueOf(subsystemId)));
-        }
-        if (subsystemMapper.selectById(subsystemId) == null) {
+        if (scope == WindowScope.UNIT) {
+            if (unitMapper.selectById(scopeId) == null) {
+                throw new BizException(BizError.PARAM_INVALID, "部署单元不存在",
+                    Map.of("unitId", scopeId));
+            }
+        } else if (subsystemMapper.selectById(scopeId) == null) {
             throw new BizException(BizError.PARAM_INVALID, "所属系统不存在",
-                Map.of("subsystemId", subsystemId));
+                Map.of("subsystemId", scopeId));
         }
-        return subsystemId;
+        return scopeId;
     }
 
     /**
-     * A read for a negative subsystem id is a client bug, not "the global window": silently
-     * answering GLOBAL would let a caller believe a subsystem has no window of its own.
+     * A negative id is a client bug, not a special scope: silently answering "no window" would let
+     * a caller believe the entity is unconfigured. Zero is accepted because an omitted query
+     * parameter arrives as 0 and has no window to resolve.
      */
-    private static void requireValidSubsystemId(long subsystemId) {
-        if (subsystemId < 0) {
-            throw new BizException(BizError.PARAM_INVALID, "系统 ID 不能为负数",
-                Map.of("subsystemId", subsystemId));
+    private static void requireNonNegative(long id, String field) {
+        if (id < 0) {
+            throw new BizException(BizError.PARAM_INVALID, "ID 不能为负数",
+                Map.of(field, id));
         }
     }
 
@@ -559,7 +621,7 @@ public class WindowService {
         return new WindowView(
             hit.id(),
             window.scope().name(),
-            window.subsystemId(),
+            window.scopeId(),
             window.enabled(),
             window.zoneId().getId(),
             window.rules().stream()
