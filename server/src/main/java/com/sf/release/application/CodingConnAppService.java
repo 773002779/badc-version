@@ -95,9 +95,11 @@ public class CodingConnAppService {
         String normalizedBaseUrl = requireBaseUrl(baseUrl);
         String normalizedTeam = requireText(team, TEAM_MAX_LENGTH, "team", "CODING 团队");
         // The connection's project is no longer the authority for unit job queries (the system's
-        // coding_project is). The column stays for the connection probe, which needs a target
-        // project: a blank value keeps the stored one so a base-URL-only edit does not erase it,
-        // and a brand-new row writes the empty string the NOT NULL column accepts.
+        // coding_project is). Read scope differs: the GLOBAL row's project is still the job.list
+        // target of POST /coding/conn/test; a SUBSYSTEM override row's project is retained only
+        // as existing data and has no reader. Save scope: a blank value keeps the stored one (so a
+        // base-URL-only edit does not erase it) and a brand-new row writes the empty string the
+        // NOT NULL column accepts.
         CodingConnPO stored = selectStored(effectiveScope, effectiveSubsystemId);
         String normalizedProject = optionalText(project, PROJECT_MAX_LENGTH, "project", "CODING 项目");
         if (normalizedProject == null) {

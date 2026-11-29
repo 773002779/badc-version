@@ -168,7 +168,8 @@
 - **测试连接**：结果条显示引擎原话 + 构建/部署任务数。成功时 `persisted:true` 才显示
   「已记录为上次校验结果」；改了字段再测显示「草稿测试：结果不写入配置」。
 - **权限**：无 `setting:manage` 时不给表单，只给一句「需要平台管理员权限」，状态 chip 仍可见。
-- 系统详情「CODING 项目」从只读改为行内「编辑」，提示「未填时使用平台连接的默认项目」。
+- 系统详情「CODING 项目」从只读改为行内「编辑」；自切片 ②（PART-10）起它是单元任务查询的唯一权威，
+  提示改为「单元构建/部署任务查询将使用此项目；未绑定时单元侧查询会报错」，不再回落到平台连接的默认项目。
 
 ## 10. 验收
 
@@ -1650,14 +1651,17 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
 
 对应 PART-05；契约 `docs/superpowers/specs/2026-11-27-p05-coding-multi-conn-design.md`。
 
-- **系统详情页（`/subsystems/{id}`）**：右列新增「CODING 连接覆盖」块——四个字段（地址/团队/项目/凭证，
-  原生 input + 既有 field 样式）、「保存覆盖」按钮与「全局 → 系统覆盖」解析说明；`setting:manage` 才可读写，
+- **系统详情页（`/subsystems/{id}`）**：右列新增「CODING 连接覆盖」块——三个字段（地址/团队/凭证，
+  原生 input + 既有 field 样式；自切片 ②（PART-10）起「项目」输入移除，项目由系统绑定接管）、
+  「保存覆盖」按钮与「全局 → 系统覆盖」解析说明；`setting:manage` 才可读写，
   无权限显示提示；未配置块态为「未配置（走全局连接）」`configured:false`。凭证只显 `tokenHint`，留空沿用。
   （块内用原生 input 是 vue-tsc 对同文件多个 reactive 对象的 el-input v-model 泛型推断污染的规避。）
 - **单元详情页 DE 添加表单**：新增「CODING 部署目标」输入（`env_de.coding_deploy_target`，留空用 DE 名称）。
 - **设置页全局连接块**：不变；系统覆盖只在系统详情页维护。
-- 探针：`scripts/verify-p05-ui.mjs`（保存真实覆盖行 → API 读回 → `finally` 删除恢复 + DE 对话框字段断言）
-  双主题绿、0 console error；截图 `coding-override-{light,dark}.png`。
+- 探针：`scripts/verify-p05-ui.mjs`（断言覆盖块恰 3 个输入且无「项目」标签/占位 → 保存真实覆盖行
+  （`PUT` body 不带 `project`）→ API 读回 `configured`/`baseUrl`/`scope=SUBSYSTEM` 且响应无 `project`
+  → `finally` 删除恢复 + DE 对话框字段断言）双主题绿（2026-11-29 复跑）、0 console error；截图
+  `coding-override-{light,dark}.png`。
 
 ## 28. PART-08 · 系统属性：部署环境 / 业务线 / 级别（2026-11-29）
 

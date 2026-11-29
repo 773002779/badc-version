@@ -226,7 +226,9 @@ try {
 
     const apiAfter = await readJobs()
     const afterMessage = String(apiAfter.message ?? '')
-    expect(apiAfter.code !== 40000, `bound query still answers 40000 (${afterMessage})`)
+    // Actual implementation: the unbound check passes, then the missing connection surfaces as
+    // ENGINE_UNAVAILABLE (50001) with the engine's own message 「CODING 连接未配置：job.list」.
+    expect(apiAfter.code === 50001, `bound query code (${apiAfter.code}, ${afterMessage})`)
     expect(
       !afterMessage.includes('绑定 CODING 项目'),
       `bound query still names the binding (${afterMessage})`
@@ -238,15 +240,22 @@ try {
       const flat = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
       return flat(document.querySelector('.jobs-hint')?.textContent)
     })
-    // With no real CODING connection in dev, the engine-unavailable path (50001) replaces the
-    // binding error; assert the authority message is gone wherever a hint renders.
+    // The page renders only the API message (no code), so the engine-unavailable path is checked
+    // by its message shape: the engine's 「CODING 连接未配置」 wording (the 50001 payload), or the
+    // generic 「引擎不可用 / ENGINE_UNAVAILABLE」 label if the backend ever maps it that way.
+    const engineUnavailable = /CODING 连接未配置|引擎不可用|ENGINE_UNAVAILABLE/
+    expect(hintAfterShown === true, 'the bound unit page shows no task-candidate hint')
     expect(
       !hintAfter.includes('绑定 CODING 项目'),
       `the bound page still shows the binding error (${hintAfter})`
     )
     expect(
-      hintAfterShown ? hintAfter.includes('读取 CODING 任务失败') : true,
-      `the bound page hint is not the engine failure shape (${hintAfter})`
+      hintAfter.includes('读取 CODING 任务失败'),
+      `the bound page hint is not the task-read failure shape (${hintAfter})`
+    )
+    expect(
+      engineUnavailable.test(hintAfter),
+      `the bound page hint does not carry the engine-unavailable message (${hintAfter})`
     )
 
     await sleep(250)
@@ -257,6 +266,7 @@ try {
       `coding-authority-${theme}: inputs=${block.inputs} labels=${block.labels.join('/')} ` +
         `unbound=${apiBefore.code} bound=${apiAfter.code} ` +
         `pageBefore=${hintBefore.includes('绑定 CODING 项目')} ` +
+        `engineHint=${engineUnavailable.test(hintAfter)} ` +
         `pageAfter=${hintAfterShown ? hintAfter.slice(0, 40) : 'no-hint'} errors=${errors.length}`
     )
     if (fails.length) lines.push('   FAIL ' + fails.join('; '))

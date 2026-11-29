@@ -43,6 +43,7 @@ class CodingControllerTest {
     private static final String DEV = "t20-dev";
     private static final String BASE_URL = "https://coding.example.com";
     private static final String TOKEN = "tok-123456";
+    private static final String OVERRIDE_SUBSYSTEM = "SCC-CONN-OVR";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -52,6 +53,7 @@ class CodingControllerTest {
     @BeforeEach
     void resetFixtures() {
         jdbc.update("DELETE FROM coding_conn");
+        jdbc.update("DELETE FROM subsystem WHERE name = ?", OVERRIDE_SUBSYSTEM);
         jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?)", ADMIN, DEV);
         jdbc.update("DELETE FROM app_user WHERE id IN (?, ?)", ADMIN, DEV);
         givenUser(ADMIN, "ADMIN");
@@ -87,6 +89,39 @@ class CodingControllerTest {
         assertThat(storedProject())
             .as("the column stays for the probe even though the read model drops it")
             .isEqualTo("project-a");
+    }
+
+    @Test
+    void a_subsystem_override_saves_and_reads_without_a_project_key() throws Exception {
+        Long subsystemId = givenSubsystem(OVERRIDE_SUBSYSTEM);
+
+        mvc.perform(put("/api/v1/coding/conn")
+                .param("subsystemId", String.valueOf(subsystemId))
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"baseUrl\":\"" + BASE_URL + "\",\"team\":\"team-a\","
+                    + "\"token\":\"" + TOKEN + "\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(0))
+            .andExpect(jsonPath("$.data.configured").value(true))
+            .andExpect(jsonPath("$.data.scope").value("SUBSYSTEM"))
+            .andExpect(jsonPath("$.data.subsystemId").value(subsystemId))
+            .andExpect(jsonPath("$.data.baseUrl").value(BASE_URL))
+            .andExpect(jsonPath("$.data.project").doesNotExist());
+
+        mvc.perform(get("/api/v1/coding/conn")
+                .param("subsystemId", String.valueOf(subsystemId))
+                .header(USER_HEADER, ADMIN))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(0))
+            .andExpect(jsonPath("$.data.configured").value(true))
+            .andExpect(jsonPath("$.data.scope").value("SUBSYSTEM"))
+            .andExpect(jsonPath("$.data.baseUrl").value(BASE_URL))
+            .andExpect(jsonPath("$.data.project").doesNotExist());
+
+        assertThat(storedProject())
+            .as("a blank project on a brand-new override row is written as the empty string")
+            .isEmpty();
     }
 
     @Test
@@ -225,6 +260,12 @@ class CodingControllerTest {
 
     private String storedProject() {
         return jdbc.queryForObject("SELECT project FROM coding_conn LIMIT 1", String.class);
+    }
+
+    private Long givenSubsystem(String name) {
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, ADMIN);
+        return jdbc.queryForObject("SELECT id FROM subsystem WHERE name = ?", Long.class, name);
     }
 
     private void givenUser(String userId, String... roles) {

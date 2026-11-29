@@ -3,9 +3,11 @@
 // so it is safe to re-run):
 //
 //   * the system detail page renders the 「CODING 连接覆盖」 block (未配置 while no override row
-//     exists) with the four fields and the GLOBAL→系统 resolution copy;
-//   * a real save writes the SUBSYSTEM override through `PUT /api/v1/coding/conn?subsystemId=2`
-//     and both the API read-back and the page answer it (已配置, the saved base URL);
+//     exists) with three fields (地址 / 团队 / 凭证 — 项目已由系统绑定接管) and the
+//     GLOBAL→系统 resolution copy; neither a 「项目」 label nor a project placeholder is rendered;
+//   * a real save (PUT body without `project`) writes the SUBSYSTEM override through
+//     `PUT /api/v1/coding/conn?subsystemId=2` and both the API read-back and the page answer it
+//     (已配置, the saved base URL); the response carries no `project`;
 //   * the unit detail's DE dialog carries the new 「CODING 部署目标」 input (the DE→CODING target
 //     mapping entry);
 //   * 0 console errors.
@@ -129,7 +131,7 @@ try {
     const putRequests = []
     page.on('request', (req) => {
       if (req.method() === 'PUT' && req.url().includes('/api/v1/coding/conn')) {
-        putRequests.push(req.url())
+        putRequests.push({ url: req.url(), body: req.postData() ?? '' })
       }
     })
     const fails = []
@@ -150,10 +152,24 @@ try {
       return {
         text: flat(block?.textContent).slice(0, 200),
         subtitle: flat(block?.querySelector('.panel-head .weak')?.textContent),
-        inputs: block?.querySelectorAll('input').length ?? 0
+        inputs: block?.querySelectorAll('input').length ?? 0,
+        labels: Array.from(block?.querySelectorAll('.field-label') ?? []).map((n) =>
+          flat(n.textContent)
+        ),
+        placeholders: Array.from(block?.querySelectorAll('input') ?? []).map(
+          (n) => n.getAttribute('placeholder') ?? ''
+        )
       }
     })
-    expect(before.inputs >= 4, `the block has ${before.inputs} inputs (expected 4 fields)`)
+    expect(before.inputs === 3, `the block has ${before.inputs} inputs (expected 3 fields)`)
+    expect(
+      !before.labels.some((label) => label.startsWith('项目')),
+      `the block still labels a project field (${before.labels.join('、')})`
+    )
+    expect(
+      !before.placeholders.some((p) => p.includes('项目')),
+      `the block still renders a project input (${before.placeholders.join('、')})`
+    )
     expect(before.text.includes('全局 → 系统覆盖'), `resolution copy missing (${before.text})`)
     expect(before.subtitle.includes('未配置'), `unconfigured subtitle (${before.subtitle})`)
 
@@ -169,8 +185,7 @@ try {
       }
       set(inputs[0], url)
       set(inputs[1], 'team-2')
-      set(inputs[2], 'project-2')
-      set(inputs[3], 'tok-subsystem-2')
+      set(inputs[2], 'tok-subsystem-2')
     }, OVERRIDE_URL)
     await sleep(200)
     await page.evaluate(() => {
@@ -181,14 +196,20 @@ try {
     })
     expect(await waitMessage(page, 'CODING 连接覆盖已保存'), 'the override save toast is missing')
     await sleep(500)
+    const overridePut = putRequests.find((req) => req.url.includes('subsystemId=2'))
     expect(
-      putRequests.some((url) => url.includes('subsystemId=2')),
-      `the save did not target the subsystem (${putRequests.join(', ')})`
+      Boolean(overridePut),
+      `the save did not target the subsystem (${putRequests.map((r) => r.url).join(', ')})`
+    )
+    expect(
+      !overridePut?.body.includes('"project"'),
+      `the override PUT still carries a project key (${overridePut?.body})`
     )
     const apiView = await readOverride()
     expect(apiView.configured === true, 'the API read-back is not configured')
     expect(apiView.baseUrl === OVERRIDE_URL, `the saved base URL (${apiView.baseUrl})`)
     expect(apiView.scope === 'SUBSYSTEM', `the row scope (${apiView.scope})`)
+    expect(!('project' in apiView), `the read-back still carries a project (${apiView.project})`)
     await sleep(300)
     const after = await page.evaluate(() => {
       const flat = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
@@ -244,8 +265,11 @@ try {
     if (fails.length) failures++
 
     lines.push(
-      `p05-${theme}: block=${before.subtitle.includes('未配置') ? 'unconfigured' : '?'} ` +
+      `p05-${theme}: inputs=${before.inputs} labels=${before.labels.join('/')} ` +
+        `block=${before.subtitle.includes('未配置') ? 'unconfigured' : '?'} ` +
         `save=${apiView.baseUrl === OVERRIDE_URL} scope=${apiView.scope} ` +
+        `putProject=${overridePut?.body.includes('"project"') ? 'PRESENT' : 'absent'} ` +
+        `project=${'project' in apiView ? 'LEAKED' : 'absent'} ` +
         `deDialog=${dialog.labels.includes('CODING 部署目标')} errors=${errors.length}`
     )
     if (fails.length) lines.push('   FAIL ' + fails.join('; '))

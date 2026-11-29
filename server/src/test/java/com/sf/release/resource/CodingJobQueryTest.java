@@ -25,6 +25,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -110,8 +111,14 @@ class CodingJobQueryTest {
         assertThatThrownBy(() -> jobQueryService.list(unitId, "BUILD"))
             .isInstanceOf(BizException.class)
             .hasMessageContaining("先在系统上绑定 CODING 项目")
-            .extracting("error").isEqualTo(BizError.PARAM_INVALID)
-            .satisfies(error -> assertThat(((BizError) error).getCode()).isEqualTo(40000));
+            .satisfies(error -> {
+                BizException biz = (BizException) error;
+                assertThat(biz.getError()).isEqualTo(BizError.PARAM_INVALID);
+                assertThat(biz.getError().getCode()).isEqualTo(40000);
+                assertThat(biz.getPayload())
+                    .as("the failure names the system whose binding is missing")
+                    .isEqualTo(Map.of("subsystemId", bareSubsystem));
+            });
         assertThat(engine.buildCalls).isZero();
     }
 

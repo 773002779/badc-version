@@ -352,11 +352,10 @@ export interface MeView {
 
 // ------------------------------------------------------- CODING connection config
 
-/** The tenant-wide CODING connection; `configured:false` means "nothing saved yet". */
 /**
  * The CODING connection as the web sees it. It has no `project`: the system's `codingProject`
  * is the sole authority for unit job queries. The connection row may still carry a project for
- * the probe, but it is not exposed.
+ * the probe, but it is not exposed. `configured:false` means "nothing saved yet".
  */
 export interface CodingConnView {
   configured: boolean

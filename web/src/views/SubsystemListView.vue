@@ -201,6 +201,9 @@ async function submit() {
           </el-form-item>
           <el-form-item label="CODING 项目">
             <el-input v-model="draft.codingProject" maxlength="128" />
+            <div class="weak small" style="margin-top: 4px; line-height: 1.5">
+              单元构建/部署任务查询将使用此项目；未绑定时单元侧查询会报错。
+            </div>
           </el-form-item>
           <!-- Slice 4: the dictionary-driven attributes. el-select keeps the multi-reactive
                TS2339 pitfall away (PART-05), so no override-input fallback is needed. -->
