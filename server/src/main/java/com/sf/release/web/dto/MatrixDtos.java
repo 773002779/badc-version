@@ -1,0 +1,22 @@
+package com.sf.release.web.dto;
+
+import java.util.List;
+
+/**
+ * Request body of {@code PUT /api/v1/matrix?subsystemId=}: the complete replacement set of the
+ * duty matrix. Each row is a persisted role name ({@code PM} … {@code BACKUP_OPS}) and a member
+ * 工号; the response is the saved matrix in the same shape as the GET endpoint.
+ */
+public final class MatrixDtos {
+
+    private MatrixDtos() {
+    }
+
+    /** One assignment of the save form. */
+    public record RowRequest(String role, String userId) {
+    }
+
+    /** The whole replacement set; an omitted/empty list clears the matrix. */
+    public record SaveMatrixRequest(List<RowRequest> rows) {
+    }
+}
