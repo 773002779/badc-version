@@ -1682,9 +1682,10 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   `el-select multiple collapse-tags`、业务线 clearable 单选、级别单选默认 L3；提交全量携带。筛选值先
   trim（level 另做大小写归一）；level 仅 L1/L2/L3（否则 40000），env/businessLine 不做字符集校验，
   环境 LIKE 通配符已转义（`%`/`_` 按字面匹配），业务线按 code 精确匹配）。
-- **系统详情/编辑**：编辑对话框只有环境/业务线（全替换语义：清空即清空）以及 CODING 项目、Git、描述等
-  基础字段，**不含级别**——切片 ⑥ 起 `PUT /subsystems/{id}` 不再接受 `level`，级别改在工作台的职责矩阵
-  分区由运维组长维护；新建系统表单仍可设级别（默认 L3）。（历史：PART-08 交付时编辑表单含级别。）
+- **系统详情/编辑**：编辑对话框只有部署环境、业务线与 CODING 项目三个字段（全替换语义：清空即清空），
+  **不含级别**——切片 ⑥ 起 `PUT /subsystems/{id}` 不再接受 `level`，级别改在工作台的职责矩阵分区由
+  运维组长维护；新建系统表单仍可设级别（默认 L3）。Git 仓库与描述在详情页只读展示。
+  （历史：PART-08 交付时编辑表单含级别。）
 - **单元详情（`/units/{id}`）**：编辑对话框新增「级别（留空继承系统）」clearable 单选；详情头部展示
   「生效级别」——有自身级别显示级别，空显示系统级别 + 「单元未单独设置，继承所属系统的级别」说明；
   所属系统不存在（无法继承）时显示「—」与「所属系统不存在，无法继承级别」。
@@ -1770,7 +1771,8 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   - **按人 tab**：关键词（工号/姓名）+ 可选角色下拉 → `GET /api/v1/matrix/by-user`；表格列
     系统（名称链接 `/subsystems/{id}`，副行 `#id`）/ 角色（中文 + code）/ 工号 / 姓名；空结果显示空态。
   - **预选**：`/matrix?subsystemId=` 时直接加载该系统的矩阵；仅当该系统不在系统检索返回的前 50 条里时，
-    才调 `getSubsystem` 补进下拉，供工作台「去维护职责矩阵」链接与 `SUBSYSTEM` 通知点击使用。
+    才调 `getSubsystem` 补进下拉。`/matrix?subsystemId=` 预选供工作台「去维护职责矩阵」链接使用；
+    `SUBSYSTEM` 通知点击落到工作台 `?section=matrix`（见 §32.5）。
 - **系统详情（`/subsystems/{id}`）**：自切片 ⑥ 起系统详情为工作台，不再有独立只读矩阵块；「职责矩阵」分区挂
   `MatrixPanel`（数据源 `GET /api/v1/matrix?subsystemId=`，读取失败显示服务端 message），按 capabilities 渲染
   FULL/SELF/READ 三态、逐角色保存、运维主/备合并；不再有「维护矩阵」链接与 `setting:manage` 门槛。
@@ -1858,7 +1860,7 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
 - 「按系统」Tab：系统远程检索 + 选中后加载 capabilities，渲染同一个 `MatrixPanel`（非 compact）；保存后重读
   capabilities（本人移交可能移除自己的角色），不再有整体「保存矩阵」。
 - 「按人」Tab 不变：关键词 + 可选角色 → `GET /matrix/by-user`，系统名链接 `/subsystems/{id}`。
-- `?subsystemId=` 预选仍保留，工作台「去维护职责矩阵」与通知点击都走该入口。
+- `/matrix?subsystemId=` 预选供工作台「去维护职责矩阵」链接使用；`SUBSYSTEM` 通知点击落到工作台 `?section=matrix`（见 §32.5）。
 
 ### 32.5 通知跳转
 
