@@ -8,14 +8,16 @@ import com.sf.release.common.BizException;
 import com.sf.release.domain.audit.AuditAction;
 import com.sf.release.domain.matrix.SubsystemRole;
 import com.sf.release.infra.repo.AppUserRepository;
-import com.sf.release.infra.repo.AppUserRepository.UserBrief;
 import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.SubsystemMapper;
 import com.sf.release.infra.repo.SubsystemRoleMapper;
 import com.sf.release.infra.repo.po.DeployUnitPO;
+import com.sf.release.infra.repo.po.MatrixUserRow;
 import com.sf.release.infra.repo.po.SubsystemPO;
 import com.sf.release.infra.repo.po.SubsystemRolePO;
 import com.sf.release.infra.security.ScopeGuard;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +26,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -48,12 +51,15 @@ import java.util.Set;
  * requirement is "按人查相关系统", a directory lookup, not a write on a particular system; it is open
  * to every logged-in caller (the HTTP interceptor authenticates).
  *
- * <p><strong>Audit.</strong> A save writes one {@code RESOURCE_UPDATE} row with object id
- * {@code subsystem:<id>} and the row count + role distribution before/after, scoped to the
- * subsystem so the audit page shows the change next to the resource.
+ * <p><strong>Audit.</strong> A save writes one {@code RESOURCE_UPDATE} row with the bare subsystem
+ * id as object id (the same convention as {@code SubsystemAppService}/{@code UnitAppService}, so the
+ * audit page's object filter merges them) and the row count + role distribution before/after,
+ * scoped to the subsystem so the audit page shows the change next to the resource.
  */
 @Service
 public class SubsystemMatrixService {
+
+    private static final Logger log = LoggerFactory.getLogger(SubsystemMatrixService.class);
 
     private final SubsystemMapper subsystemMapper;
     private final DeployUnitMapper unitMapper;
@@ -103,16 +109,21 @@ public class SubsystemMatrixService {
     /**
      * Replaces the whole matrix of one subsystem.
      *
-     * @param rows the complete new assignment set; {@code null}/empty clears the matrix
+     * @param rows the complete new assignment set; an <em>explicit</em> empty list clears the
+     *             matrix, {@code null} is a 40000 (an omitted body must never wipe data)
      * @return the saved matrix (same shape as {@link #view})
-     * @throws BizException 40000 unknown subsystem/role/user, a duplicate pair or a blank member;
-     *                      40002 more than one {@code PRIMARY_OPS}; 40009 no data scope
+     * @throws BizException 40000 a null row set, unknown subsystem/role/user, a duplicate pair or a
+     *                      blank member; 40002 more than one {@code PRIMARY_OPS}; 40009 no data scope
      */
     @Transactional
     public List<MatrixRow> save(long subsystemId, List<Row> rows) {
+        if (rows == null) {
+            throw new BizException(BizError.PARAM_INVALID, "职责行不能为空；如需清空请传空列表",
+                Map.of("subsystemId", subsystemId));
+        }
         SubsystemPO subsystem = requireSubsystem(subsystemId);
         assertInScope(subsystemId);
-        List<SubsystemRolePO> replacements = validate(subsystemId, rows == null ? List.of() : rows);
+        List<SubsystemRolePO> replacements = validate(subsystemId, rows);
         Map<String, Object> before = distribution(roleMapper.selectBySubsystem(subsystemId));
 
         roleMapper.delete(Wrappers.<SubsystemRolePO>lambdaQuery()
@@ -121,7 +132,7 @@ public class SubsystemMatrixService {
             roleMapper.insert(po);
         }
 
-        audit.record(AuditCommand.of(AuditAction.RESOURCE_UPDATE, "subsystem:" + subsystemId,
+        audit.record(AuditCommand.of(AuditAction.RESOURCE_UPDATE, String.valueOf(subsystemId),
                 subsystem.getName(), "更新职责矩阵：" + subsystem.getName())
             .before(before)
             .after(distribution(replacements))
@@ -132,37 +143,46 @@ public class SubsystemMatrixService {
 
     /**
      * The systems one person serves on, selected by 工号前缀 or 姓名模糊 and optionally narrowed to
-     * one role. The keyword is matched against active users only (the same directory the picker
-     * uses); a blank keyword answers an empty list rather than the whole matrix.
+     * one role.
+     *
+     * <p><strong>The matrix is the candidate set.</strong> The keyword is matched directly on
+     * {@code subsystem_role JOIN app_user}, not on the 20-row active-user type-ahead: a name shared
+     * by more than 20 colleagues and a deactivated historical member must both still answer their
+     * systems. A blank keyword answers an empty list rather than the whole matrix.
      *
      * @param role optional; blank means every role, otherwise it must parse (40000)
      * @throws BizException 40000 an unknown role
      */
     public List<UserMatrixRow> byUser(String keyword, String role) {
         SubsystemRole filter = role == null || role.isBlank() ? null : SubsystemRole.parse(role);
-        List<UserBrief> matched = users.search(keyword);
+        String term = trimToNull(keyword);
+        if (term == null) {
+            return List.of();
+        }
+        String escaped = escapeLike(term);
+        List<MatrixUserRow> matched = roleMapper.selectByKeyword(escaped + "%",
+            "%" + escaped + "%", filter == null ? null : filter.name());
         if (matched.isEmpty()) {
             return List.of();
         }
-        List<UserMatrixRow> answer = new ArrayList<>();
+        List<UserMatrixRow> answer = new ArrayList<>(matched.size());
         Set<Long> subsystemIds = new HashSet<>();
-        for (UserBrief user : matched) {
-            for (SubsystemRolePO po : roleMapper.selectByUser(user.id())) {
-                if (filter != null && !filter.name().equals(po.getRole())) {
-                    continue;
-                }
-                SubsystemRole duty;
-                try {
-                    duty = SubsystemRole.parse(po.getRole());
-                } catch (BizException ex) {
-                    // Fail closed per row exactly like authentication: one corrupt row is skipped,
-                    // it does not hide the legitimate rows of the same person.
-                    continue;
-                }
-                subsystemIds.add(po.getSubsystemId());
-                answer.add(new UserMatrixRow(po.getSubsystemId(), "", duty.name(), duty.label(),
-                    user.id(), user.name()));
+        for (MatrixUserRow row : matched) {
+            SubsystemRole duty;
+            try {
+                duty = SubsystemRole.parse(row.getRole());
+            } catch (BizException ex) {
+                // Fail closed per row exactly like authentication: one corrupt row is skipped,
+                // it does not hide the legitimate rows of the same person.
+                log.warn("skipping matrix row with unknown role: subsystemId={}, userId={}, role={}",
+                    row.getSubsystemId(), row.getUserId(), row.getRole());
+                continue;
             }
+            long subsystemId = row.getSubsystemId();
+            subsystemIds.add(subsystemId);
+            String userName = row.getUserName() == null ? row.getUserId() : row.getUserName();
+            answer.add(new UserMatrixRow(subsystemId, "", duty.name(), duty.label(),
+                row.getUserId(), userName));
         }
         Map<Long, String> names = subsystemNames(subsystemIds);
         answer.replaceAll(row -> new UserMatrixRow(row.subsystemId(),
@@ -202,15 +222,18 @@ public class SubsystemMatrixService {
                 throw new BizException(BizError.PARAM_INVALID, "成员工号不能为空",
                     Map.of("role", role.name()));
             }
+            // The unique key uk_matrix collates case-insensitively; dedupe on the same normalized
+            // key so "u-dev" and "U-DEV" are a 40000 instead of a DuplicateKey 50000.
+            String userKey = userId.toLowerCase(Locale.ROOT);
             if (role == SubsystemRole.PRIMARY_OPS) {
                 primaryOps++;
             }
-            if (!seen.add(role.name() + "\u0000" + userId)) {
+            if (!seen.add(role.name() + "\u0000" + userKey)) {
                 throw new BizException(BizError.PARAM_INVALID,
                     "成员重复分配同一角色：" + userId + "/" + role.name(),
                     Map.of("role", role.name(), "userId", userId));
             }
-            if (checkedUsers.add(userId) && !users.existsActive(userId)) {
+            if (checkedUsers.add(userKey) && !users.existsActive(userId)) {
                 throw new BizException(BizError.PARAM_INVALID, "成员不存在或已停用：" + userId,
                     Map.of("userId", userId));
             }
@@ -229,11 +252,22 @@ public class SubsystemMatrixService {
         List<SubsystemRolePO> rows = roleMapper.selectBySubsystem(subsystemId);
         Map<String, String> names = users.namesByIds(
             rows.stream().map(SubsystemRolePO::getUserId).distinct().toList());
-        return rows.stream()
-            .map(po -> new MatrixRow(po.getRole(), po.getUserId(),
-                names.getOrDefault(po.getUserId(), po.getUserId()),
-                SubsystemRole.labelOf(po.getRole())))
-            .toList();
+        List<MatrixRow> answer = new ArrayList<>(rows.size());
+        for (SubsystemRolePO po : rows) {
+            SubsystemRole role;
+            try {
+                role = SubsystemRole.parse(po.getRole());
+            } catch (BizException ex) {
+                // One corrupt row is skipped (logged), like authentication: it must not turn the
+                // whole page into a 40000, and an all-dirty matrix simply reads as empty.
+                log.warn("skipping matrix row with unknown role: subsystemId={}, userId={},"
+                    + " role={}", po.getSubsystemId(), po.getUserId(), po.getRole());
+                continue;
+            }
+            answer.add(new MatrixRow(role.name(), po.getUserId(),
+                names.getOrDefault(po.getUserId(), po.getUserId()), role.label()));
+        }
+        return answer;
     }
 
     private Map<Long, String> subsystemNames(Set<Long> subsystemIds) {
@@ -304,5 +338,10 @@ public class SubsystemMatrixService {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /** Escapes LIKE metacharacters so the keyword matches literally ({@code ESCAPE '\\'}). */
+    private static String escapeLike(String value) {
+        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 }

@@ -99,6 +99,46 @@ class MatrixControllerTest {
     }
 
     @Test
+    void save_without_a_body_is_a_40000_and_keeps_the_matrix() throws Exception {
+        seedPmRow();
+
+        mvc.perform(put("/api/v1/matrix")
+                .param("subsystemId", String.valueOf(subsystemId))
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40000));
+
+        assertThat(matrixCount()).as("an omitted body must never clear the matrix").isEqualTo(1);
+    }
+
+    @Test
+    void save_with_null_rows_is_a_40000_and_only_an_empty_array_clears() throws Exception {
+        seedPmRow();
+
+        mvc.perform(put("/api/v1/matrix")
+                .param("subsystemId", String.valueOf(subsystemId))
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rows\":null}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40000));
+
+        assertThat(matrixCount()).as("rows: null must not clear").isEqualTo(1);
+
+        mvc.perform(put("/api/v1/matrix")
+                .param("subsystemId", String.valueOf(subsystemId))
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rows\":[]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(0))
+            .andExpect(jsonPath("$.data.length()").value(0));
+
+        assertThat(matrixCount()).as("an explicit empty array clears").isZero();
+    }
+
+    @Test
     void read_of_a_subsystem_outside_the_data_scope_is_40009() throws Exception {
         mvc.perform(get("/api/v1/matrix")
                 .param("subsystemId", String.valueOf(subsystemId))
@@ -152,6 +192,18 @@ class MatrixControllerTest {
             .andExpect(jsonPath("$.data[0].id").value("01388007"))
             .andExpect(jsonPath("$.data[0].name").value("张三"))
             .andExpect(jsonPath("$.data[0].status").value("ACTIVE"));
+    }
+
+    private void seedPmRow() {
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, 'PM')",
+            subsystemId, DEV);
+    }
+
+    private int matrixCount() {
+        Integer count = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM subsystem_role WHERE subsystem_id = ?", Integer.class,
+            subsystemId);
+        return count == null ? 0 : count;
     }
 
     private void givenUser(String id, String name, String... roles) {

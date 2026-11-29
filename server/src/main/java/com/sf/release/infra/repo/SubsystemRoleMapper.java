@@ -1,6 +1,7 @@
 package com.sf.release.infra.repo;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.sf.release.infra.repo.po.MatrixUserRow;
 import com.sf.release.infra.repo.po.SubsystemRolePO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -30,6 +31,30 @@ public interface SubsystemRoleMapper extends BaseMapper<SubsystemRolePO> {
     @Select("SELECT * FROM subsystem_role WHERE user_id = #{userId}"
         + " ORDER BY subsystem_id, role, id")
     List<SubsystemRolePO> selectByUser(@Param("userId") String userId);
+
+    /**
+     * Every assignment whose member matches a type-ahead keyword, joined to {@code app_user} for
+     * the display name. {@code idPattern} is an 工号 prefix, {@code namePattern} a 姓名 substring;
+     * both are pre-escaped by the caller ({@code ESCAPE '\\'}).
+     *
+     * <p><strong>The matrix own history is the candidate set.</strong> This query reads
+     * {@code subsystem_role} directly instead of the 20-row {@code app_user} type-ahead: a person
+     * whose name matches more than 20 colleagues, or who has since been deactivated, must still be
+     * found here. There is deliberately no status filter and no row limit.
+     *
+     * @param role optional role name; {@code null} means every role
+     */
+    @Select("SELECT sr.subsystem_id AS subsystemId, sr.user_id AS userId, sr.role AS role,"
+        + " u.name AS userName"
+        + " FROM subsystem_role sr JOIN app_user u ON u.id = sr.user_id"
+        + " WHERE (u.id LIKE #{idPattern} ESCAPE '\\\\'"
+        + " OR u.name LIKE #{namePattern} ESCAPE '\\\\')"
+        + " AND (#{role} IS NULL OR sr.role = #{role})"
+        + " ORDER BY FIELD(sr.role, 'PM', 'PRODUCT', 'DEV_LEAD', 'DEV', 'TEST', 'OPS_LEAD',"
+        + " 'OPS_MASTER', 'PRIMARY_OPS', 'BACKUP_OPS'), sr.subsystem_id, sr.user_id, sr.id")
+    List<MatrixUserRow> selectByKeyword(@Param("idPattern") String idPattern,
+                                        @Param("namePattern") String namePattern,
+                                        @Param("role") String role);
 
     /**
      * Whether {@code role} is staffed on {@code subsystemId} at all. The nine-role completeness gate

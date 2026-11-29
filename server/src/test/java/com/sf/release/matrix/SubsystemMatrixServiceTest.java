@@ -92,6 +92,24 @@ class SubsystemMatrixServiceTest {
                 ex -> assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID));
     }
 
+    @Test
+    void view_skips_an_unparseable_role_row_instead_of_failing_the_page() {
+        givenUser("u-dev", "研发乙", "ACTIVE");
+        givenUser("u-dirty", "脏数据", "ACTIVE");
+        givenRow(alpha, "u-dev", SubsystemRole.DEV);
+        givenRawRow(alpha, "u-dirty", "NOT_A_ROLE");
+
+        assertThat(matrix.view(alpha)).extracting(MatrixRow::role).containsExactly("DEV");
+    }
+
+    @Test
+    void view_of_an_all_dirty_matrix_reads_as_empty() {
+        givenUser("u-dirty", "脏数据", "ACTIVE");
+        givenRawRow(alpha, "u-dirty", "NOT_A_ROLE");
+
+        assertThat(matrix.view(alpha)).isEmpty();
+    }
+
     // ------------------------------------------------------------------ save
 
     @Test
@@ -182,6 +200,30 @@ class SubsystemMatrixServiceTest {
     }
 
     @Test
+    void the_same_work_id_in_another_case_is_a_duplicate_40000() {
+        givenUser("u-dev", "研发乙", "ACTIVE");
+
+        assertThatThrownBy(() -> matrix.save(alpha, List.of(
+                new Row("DEV", "u-dev"), new Row("DEV", "U-DEV"))))
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID);
+                assertThat(ex.getMessage()).contains("重复");
+            });
+        assertThat(matrix.view(alpha)).as("a rejected save writes nothing").isEmpty();
+    }
+
+    @Test
+    void a_null_row_set_is_a_40000_and_does_not_clear_the_matrix() {
+        givenUser("u-old", "旧项管", "ACTIVE");
+        givenRow(alpha, "u-old", SubsystemRole.PM);
+
+        assertThatThrownBy(() -> matrix.save(alpha, null))
+            .isInstanceOfSatisfying(BizException.class,
+                ex -> assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID));
+        assertThat(matrix.view(alpha)).extracting(MatrixRow::userId).containsExactly("u-old");
+    }
+
+    @Test
     void view_and_save_of_a_subsystem_outside_the_data_scope_are_40009() {
         long unit = givenUnit(alpha, "mx-alpha-unit");
         long other = givenSubsystem("MX-OTHER");
@@ -219,14 +261,16 @@ class SubsystemMatrixServiceTest {
         matrix.save(alpha, List.of(new Row("DEV", "u-dev"), new Row("TEST", "u-test")));
 
         List<Map<String, Object>> rows = jdbc.queryForList(
-            "SELECT actor, action, object_type, object_id, object_label, before_json, after_json"
-                + " FROM audit_log WHERE action = 'RESOURCE_UPDATE'");
+            "SELECT actor, action, object_type, object_id, object_label, before_json, after_json,"
+                + " scope_subsystem_id FROM audit_log WHERE action = 'RESOURCE_UPDATE'");
         assertThat(rows).as("one save, one audit row").hasSize(1);
         Map<String, Object> row = rows.get(0);
         assertThat(row.get("actor")).isEqualTo(CALLER);
         assertThat(row.get("object_type")).isEqualTo("SUBSYSTEM");
-        assertThat(row.get("object_id")).isEqualTo("subsystem:" + alpha);
+        assertThat(row.get("object_id")).as("bare id, the same convention as subsystem updates")
+            .isEqualTo(String.valueOf(alpha));
         assertThat(row.get("object_label")).isEqualTo("MX-ALPHA");
+        assertThat(((Number) row.get("scope_subsystem_id")).longValue()).isEqualTo(alpha);
         assertThat((String) row.get("before_json")).contains("\"rows\"").contains("PM");
         assertThat((String) row.get("after_json"))
             .contains("\"rows\"").contains("DEV").contains("TEST");
@@ -292,6 +336,48 @@ class SubsystemMatrixServiceTest {
     }
 
     @Test
+    void by_user_finds_every_match_beyond_the_twenty_row_type_ahead() {
+        for (int i = 1; i <= 21; i++) {
+            String id = String.format("batch-%02d", i);
+            givenUser(id, "批量同名", "ACTIVE");
+            givenRow(alpha, id, SubsystemRole.DEV);
+        }
+
+        List<UserMatrixRow> rows = matrix.byUser("批量同名", null);
+
+        assertThat(rows).as("the matrix is the candidate set, not the 20-row picker")
+            .hasSize(21);
+        assertThat(rows).extracting(UserMatrixRow::userId)
+            .as("the 21st match is no longer silently dropped")
+            .contains("batch-21");
+    }
+
+    @Test
+    void by_user_still_finds_a_deactivated_historical_member() {
+        givenUser("u-off", "离职者", "INACTIVE");
+        givenRow(alpha, "u-off", SubsystemRole.DEV);
+
+        assertThat(matrix.byUser("离职", null)).singleElement().satisfies(row -> {
+            assertThat(row.subsystemId()).isEqualTo(alpha);
+            assertThat(row.userId()).isEqualTo("u-off");
+            assertThat(row.userName()).isEqualTo("离职者");
+        });
+    }
+
+    @Test
+    void by_user_treats_like_metacharacters_literally() {
+        givenUser("u-pct", "研发%甲", "ACTIVE");
+        givenUser("u-plain", "研发乙", "ACTIVE");
+        givenRow(alpha, "u-pct", SubsystemRole.DEV);
+        givenRow(alpha, "u-plain", SubsystemRole.DEV);
+
+        assertThat(matrix.byUser("%", null))
+            .extracting(UserMatrixRow::userId)
+            .as("a literal % must not match every name")
+            .containsExactly("u-pct");
+    }
+
+    @Test
     void user_search_returns_the_active_matches_for_the_picker() {
         givenUser("01388007", "张三", "ACTIVE");
         givenUser("01234567", "张伟", "ACTIVE");
@@ -327,6 +413,12 @@ class SubsystemMatrixServiceTest {
     private void givenRow(long subsystemId, String userId, SubsystemRole role) {
         jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
             subsystemId, userId, role.name());
+    }
+
+    /** A deliberately corrupt persisted role, to prove the read side tolerates broken data. */
+    private void givenRawRow(long subsystemId, String userId, String role) {
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            subsystemId, userId, role);
     }
 
     @SuppressWarnings("unchecked")

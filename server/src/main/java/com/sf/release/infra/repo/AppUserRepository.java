@@ -7,6 +7,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -37,13 +38,19 @@ public class AppUserRepository {
     public record UserBrief(String id, String name, String status) {
     }
 
+    /**
+     * Whether the user exists and is {@code ACTIVE}. The 工号 is normalized to lower case and
+     * compared with {@code LOWER(id)}, matching the case-insensitive collation of the unique key
+     * ({@code uk_matrix}) so validation and the database agree on identity.
+     */
     public boolean existsActive(String userId) {
         if (userId == null || userId.isBlank()) {
             return false;
         }
+        String normalized = userId.trim().toLowerCase(Locale.ROOT);
         Integer count = jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM app_user WHERE id = ? AND status = ?",
-            Integer.class, userId, ACTIVE);
+            "SELECT COUNT(*) FROM app_user WHERE LOWER(id) = ? AND status = ?",
+            Integer.class, normalized, ACTIVE);
         return count != null && count > 0;
     }
 

@@ -5,6 +5,8 @@ import com.sf.release.application.SubsystemMatrixService.MatrixRow;
 import com.sf.release.application.SubsystemMatrixService.Row;
 import com.sf.release.application.SubsystemMatrixService.UserMatrixRow;
 import com.sf.release.common.ApiResponse;
+import com.sf.release.common.BizError;
+import com.sf.release.common.BizException;
 import com.sf.release.common.security.Permissions;
 import com.sf.release.common.security.RequirePerm;
 import com.sf.release.web.dto.MatrixDtos.RowRequest;
@@ -25,7 +27,8 @@ import java.util.List;
  *   <li>{@code GET  /api/v1/matrix?subsystemId=} — the subsystem's matrix in the nine-role spec
  *       order; any logged-in caller inside the subsystem's data scope (40009 otherwise);</li>
  *   <li>{@code PUT  /api/v1/matrix?subsystemId=} — whole replacement of the matrix
- *       ({@code setting:manage}); {@code PRIMARY_OPS} at most one (40002), unknown role/user or a
+ *       ({@code setting:manage}); an omitted body or {@code rows: null} is 40000, only an explicit
+ *       {@code rows: []} clears; {@code PRIMARY_OPS} at most one (40002), unknown role/user or a
  *       duplicate pair 40000; writes one {@code RESOURCE_UPDATE} audit row;</li>
  *   <li>{@code GET  /api/v1/matrix/by-user?keyword=&role=} — the systems one person serves on,
  *       工号前缀/姓名模糊 plus an optional role filter; open to every logged-in caller.</li>
@@ -65,8 +68,12 @@ public class MatrixController {
     }
 
     private static List<Row> toRows(SaveMatrixRequest request) {
-        if (request == null || request.rows() == null) {
-            return List.of();
+        if (request == null) {
+            throw new BizException(BizError.PARAM_INVALID, "请求体不能为空");
+        }
+        if (request.rows() == null) {
+            // Only an explicit empty array clears the matrix; an omitted field must not wipe data.
+            throw new BizException(BizError.PARAM_INVALID, "rows 不能为空；如需清空请传空数组");
         }
         return request.rows().stream()
             .map(row -> row == null ? null : new Row(row.role(), row.userId()))
