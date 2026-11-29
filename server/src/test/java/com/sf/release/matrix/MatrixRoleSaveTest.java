@@ -2,6 +2,7 @@ package com.sf.release.matrix;
 
 import com.sf.release.application.SubsystemMatrixService;
 import com.sf.release.application.SubsystemMatrixService.MatrixRow;
+import com.sf.release.application.SubsystemMatrixService.Row;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
 import com.sf.release.common.security.Roles;
@@ -18,6 +19,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -170,6 +172,26 @@ class MatrixRoleSaveTest {
     }
 
     @Test
+    void a_single_holder_hands_the_role_over_to_a_newcomer() {
+        givenUser("mrs-self", "本人");
+        givenUser("mrs-newcomer", "接班人");
+        givenRow(alpha, "mrs-self", SubsystemRole.PM);
+        login("mrs-self");
+
+        List<MatrixRow> saved = matrix.saveRole(alpha, SubsystemRole.PM,
+            List.of("mrs-newcomer"));
+
+        assertThat(saved).extracting(MatrixRow::userId).containsExactly("mrs-newcomer");
+        assertThat(roleUserIds(alpha, SubsystemRole.PM))
+            .as("the only holder leaves and the newcomer takes the seat")
+            .containsExactly("mrs-newcomer");
+        assertThat(jdbc.queryForList("SELECT recipient FROM notification"
+                + " WHERE event_key = 'MATRIX_CHANGED' AND channel = 'INAPP'", String.class))
+            .as("the newcomer is notified; the actor is not")
+            .containsExactly("mrs-newcomer");
+    }
+
+    @Test
     void a_holder_may_not_keep_themselves_in_the_handover() {
         givenUser("mrs-self", "本人");
         givenUser("mrs-other", "同角色");
@@ -268,6 +290,59 @@ class MatrixRoleSaveTest {
                 ex -> assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID));
     }
 
+    @Test
+    void a_null_role_is_a_40000_instead_of_an_npe() {
+        givenUser("mrs-admin", "管理员");
+        loginAdmin("mrs-admin");
+
+        assertThatThrownBy(() -> matrix.saveRole(alpha, (SubsystemRole) null, List.of()))
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID);
+                assertThat(ex.getMessage()).contains("角色不能为空");
+            });
+    }
+
+    @Test
+    void a_blank_member_id_is_a_40000_and_does_not_clear_the_populated_role() {
+        givenUser("mrs-admin", "管理员");
+        givenUser("mrs-holder", "现任");
+        givenRow(alpha, "mrs-holder", SubsystemRole.PM);
+        loginAdmin("mrs-admin");
+
+        for (List<String> blanks : List.of(List.of(""), List.of("   "),
+                Arrays.asList((String) null))) {
+            assertThatThrownBy(() -> matrix.saveRole(alpha, SubsystemRole.PM, blanks))
+                .as("a blank entry is a malformed payload, never an implicit clear: %s", blanks)
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID);
+                    assertThat(ex.getMessage()).contains("成员工号不能为空");
+                });
+            assertThat(roleUserIds(alpha, SubsystemRole.PM))
+                .as("the populated role survives every rejected payload")
+                .containsExactly("mrs-holder");
+        }
+        assertThat(auditCount()).as("a rejected save writes no audit").isZero();
+        assertThat(notificationCount()).as("a rejected save writes no notification").isZero();
+    }
+
+    @Test
+    void an_explicit_empty_list_clears_the_populated_role_with_audit_and_notification() {
+        givenUser("mrs-admin", "管理员");
+        givenUser("mrs-old", "旧成员");
+        givenRow(alpha, "mrs-old", SubsystemRole.PM);
+        loginAdmin("mrs-admin");
+
+        List<MatrixRow> saved = matrix.saveRole(alpha, SubsystemRole.PM, List.of());
+
+        assertThat(saved).isEmpty();
+        assertThat(roleUserIds(alpha, SubsystemRole.PM)).isEmpty();
+        assertThat(auditCount()).as("one role change, one audit row").isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT recipient FROM notification"
+                + " WHERE event_key = 'MATRIX_CHANGED' AND channel = 'INAPP'", String.class))
+            .as("the removed holder loses the role and is told")
+            .containsExactly("mrs-old");
+    }
+
     // ------------------------------------------------------------------ no-op
 
     @Test
@@ -348,6 +423,32 @@ class MatrixRoleSaveTest {
     }
 
     @Test
+    void a_bulk_save_writes_one_notification_per_changed_role_to_that_roles_audience() {
+        givenUser("mrs-admin", "管理员");
+        givenUser("mrs-old", "旧项管");
+        givenUser("mrs-dev", "研发乙");
+        givenUser("mrs-test", "测试丁");
+        givenRow(alpha, "mrs-old", SubsystemRole.PM);
+        loginAdmin("mrs-admin");
+
+        matrix.save(alpha, List.of(new Row("DEV", "mrs-dev"), new Row("TEST", "mrs-test")));
+
+        List<Map<String, Object>> rows = jdbc.queryForList(
+            "SELECT recipient, dedupe_key FROM notification WHERE event_key = 'MATRIX_CHANGED'"
+                + " AND channel = 'INAPP' ORDER BY recipient");
+        assertThat(rows).as("PM removed, DEV added, TEST added: one notification per changed role")
+            .hasSize(3);
+        assertThat(rows).extracting(row -> row.get("recipient"))
+            .containsExactly("mrs-dev", "mrs-old", "mrs-test");
+        for (String role : List.of("PM", "DEV", "TEST")) {
+            String suffix = "|INAPP|" + role + ":";
+            assertThat(rows).as("the %s change notifies only its own audience", role)
+                .anySatisfy(row -> assertThat((String) row.get("dedupe_key"))
+                    .contains(suffix));
+        }
+    }
+
+    @Test
     void a_handover_notifies_everyone_but_the_actor() {
         givenUser("mrs-self", "本人");
         givenUser("mrs-other", "同角色");
@@ -382,12 +483,18 @@ class MatrixRoleSaveTest {
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data[0].role").value("PM"))
             .andExpect(jsonPath("$.data[0].userId").value("mrs-http-new"));
+        assertThat(roleUserIds(alpha, SubsystemRole.PM))
+            .as("the endpoint's write is persisted, not only echoed in the response")
+            .containsExactly("mrs-http-new");
 
         mvc.perform(put("/api/v1/matrix/{subsystemId}/roles/{role}", alpha, "PM")
                 .header(USER_HEADER, "mrs-http-admin")
                 .contentType(MediaType.APPLICATION_JSON))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(40000));
+        assertThat(roleUserIds(alpha, SubsystemRole.PM))
+            .as("a rejected request does not clear the role")
+            .containsExactly("mrs-http-new");
     }
 
     // ------------------------------------------------------------------ fixtures

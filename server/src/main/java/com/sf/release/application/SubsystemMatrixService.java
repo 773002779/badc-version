@@ -137,10 +137,14 @@ public class SubsystemMatrixService {
     }
 
     /**
-     * Replaces the whole matrix of one subsystem (the ADMIN fallback entry point).
+     * Replaces the whole matrix of one subsystem (the {@code setting:manage} entry point).
      *
      * <p>Each role whose members change writes one audit row and one {@code MATRIX_CHANGED}
      * notification; unchanged roles write neither.
+     *
+     * <p>The subsystem row is locked {@code FOR UPDATE} before the matrix is read, so a bulk save
+     * and a concurrent per-role save on the same subsystem serialize instead of validating two
+     * stale snapshots ({@link #saveRole} takes the same lock).
      *
      * @param rows the complete new assignment set; an <em>explicit</em> empty list clears the
      *             matrix, {@code null} is a 40000 (an omitted body must never wipe data)
@@ -154,7 +158,7 @@ public class SubsystemMatrixService {
             throw new BizException(BizError.PARAM_INVALID, "职责行不能为空；如需清空请传空列表",
                 Map.of("subsystemId", subsystemId));
         }
-        SubsystemPO subsystem = requireSubsystem(subsystemId);
+        SubsystemPO subsystem = requireSubsystemForUpdate(subsystemId);
         assertInScope(subsystemId);
         List<SubsystemRolePO> current = roleMapper.selectBySubsystem(subsystemId);
         List<SubsystemRolePO> replacements = validate(subsystemId, rows);
@@ -184,12 +188,21 @@ public class SubsystemMatrixService {
      * the caller's original casing is persisted. An unchanged set is a no-op: no audit, no
      * notification, and the current matrix is returned.
      *
+     * <p>The subsystem row is locked {@code FOR UPDATE} before the matrix is read, so two
+     * concurrent per-role saves on one subsystem serialize: the second writer validates against the
+     * first writer's committed matrix and the C20/PRIMARY_OPS rules cannot both pass on stale
+     * snapshots.
+     *
+     * <p>A blank or null entry in {@code userIds} is a 40000 ({@code 成员工号不能为空}): only an
+     * explicit empty list clears the role, so a malformed payload can never silently wipe a
+     * populated role.
+     *
      * @param userIds the complete member set of the role; explicit empty clears it, {@code null} is
      *                a 40000
      * @return the complete saved matrix (same shape as {@link #view})
-     * @throws BizException 40000 a null set, a self-handover violation, an invalid/inactive/duplicate
-     *                      member; 40002 more than one {@code PRIMARY_OPS}; 40009 no authority for the
-     *                      role
+     * @throws BizException 40000 a null role, a null set, a blank member, a self-handover violation,
+     *                      an invalid/inactive/duplicate member; 40002 more than one
+     *                      {@code PRIMARY_OPS}; 40009 no authority for the role
      */
     @Transactional
     public List<MatrixRow> saveRole(long subsystemId, SubsystemRole role, List<String> userIds) {
@@ -209,11 +222,16 @@ public class SubsystemMatrixService {
 
     private List<MatrixRow> doSaveRole(long subsystemId, SubsystemRole role,
                                        List<String> userIds) {
-        SubsystemPO subsystem = requireSubsystem(subsystemId);
+        SubsystemPO subsystem = requireSubsystemForUpdate(subsystemId);
+        if (role == null) {
+            throw new BizException(BizError.PARAM_INVALID, "角色不能为空",
+                Map.of("subsystemId", subsystemId));
+        }
         if (userIds == null) {
             throw new BizException(BizError.PARAM_INVALID, "userIds 不能为空；如需清空请传空数组",
                 Map.of("subsystemId", subsystemId));
         }
+        requireMemberIds(subsystemId, role, userIds);
         SubsystemAuthority.RoleMode mode = authority.mode(subsystemId, role);
         if (mode == SubsystemAuthority.RoleMode.READ) {
             throw forbiddenRole(subsystemId, role);
@@ -454,16 +472,14 @@ public class SubsystemMatrixService {
     }
 
     /**
-     * The requested member set: blanks are dropped, and the case-insensitive {@link TreeSet}
-     * dedupes {@code u-dev}/{@code U-DEV} while keeping the first caller-supplied casing.
+     * The requested member set, trimmed; blanks were rejected by {@link #requireMemberIds}, so the
+     * case-insensitive {@link TreeSet} only dedupes {@code u-dev}/{@code U-DEV} while keeping the
+     * first caller-supplied casing.
      */
     private static Set<String> normalize(List<String> userIds) {
         Set<String> ids = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (String userId : userIds) {
-            String id = trimToNull(userId);
-            if (id != null) {
-                ids.add(id);
-            }
+            ids.add(userId.trim());
         }
         return ids;
     }
@@ -512,8 +528,39 @@ public class SubsystemMatrixService {
 
     // ------------------------------------------------------------------ guards
 
+    /**
+     * Rejects blank/null entries of a per-role payload. Only an explicit {@code []} may clear a
+     * role; silently dropping blanks would let {@code [""]} wipe a populated role.
+     */
+    private static void requireMemberIds(long subsystemId, SubsystemRole role,
+                                         List<String> userIds) {
+        for (String userId : userIds) {
+            if (trimToNull(userId) == null) {
+                throw new BizException(BizError.PARAM_INVALID, "成员工号不能为空",
+                    Map.of("subsystemId", subsystemId, "role", role.name()));
+            }
+        }
+    }
+
+    /** A plain read of the subsystem; used by read paths that need no write serialization. */
     private SubsystemPO requireSubsystem(long subsystemId) {
         SubsystemPO po = subsystemMapper.selectById(subsystemId);
+        if (po == null) {
+            throw new BizException(BizError.PARAM_INVALID, "系统不存在",
+                Map.of("subsystemId", subsystemId));
+        }
+        return po;
+    }
+
+    /**
+     * Reads the subsystem row with {@code SELECT ... FOR UPDATE}. Both matrix writes call this
+     * before reading matrix rows, so two saves on one subsystem serialize and each validates the
+     * other's committed matrix. Must run inside a {@code @Transactional} method.
+     */
+    private SubsystemPO requireSubsystemForUpdate(long subsystemId) {
+        SubsystemPO po = subsystemMapper.selectOne(Wrappers.<SubsystemPO>lambdaQuery()
+            .eq(SubsystemPO::getId, subsystemId)
+            .last("FOR UPDATE"));
         if (po == null) {
             throw new BizException(BizError.PARAM_INVALID, "系统不存在",
                 Map.of("subsystemId", subsystemId));

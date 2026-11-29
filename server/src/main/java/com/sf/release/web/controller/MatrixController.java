@@ -30,12 +30,13 @@ import java.util.List;
  *       order; readable by any matrix member, by an unrestricted caller, or by a caller with one of
  *       the subsystem's units in scope (40009 otherwise);</li>
  *   <li>{@code PUT  /api/v1/matrix?subsystemId=} — whole replacement of the matrix
- *       ({@code setting:manage}, the ADMIN fallback); an omitted body or {@code rows: null} is
- *       40000, only an explicit {@code rows: []} clears; per changed role it writes one audit row
- *       and one {@code MATRIX_CHANGED} notification;</li>
+ *       ({@code setting:manage}); an omitted body or {@code rows: null} is 40000, only an explicit
+ *       {@code rows: []} clears; per changed role it writes one audit row and one
+ *       {@code MATRIX_CHANGED} notification;</li>
  *   <li>{@code PUT  /api/v1/matrix/{subsystemId}/roles/{role}} — replacement of one role's members;
  *       no {@code @RequirePerm}: {@link com.sf.release.application.SubsystemAuthority} decides
- *       between whole-role management and self handover, {@code userIds: null} is 40000;</li>
+ *       between whole-role management and self handover, {@code userIds: null} is 40000, and a
+ *       blank member id is 40000 (only an explicit {@code userIds: []} clears the role);</li>
  *   <li>{@code GET  /api/v1/matrix/by-user?keyword=&role=} — the systems one person serves on,
  *       工号前缀/姓名模糊 plus an optional role filter; open to every logged-in caller.</li>
  * </ul>
