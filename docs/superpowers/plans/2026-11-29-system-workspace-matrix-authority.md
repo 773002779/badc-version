@@ -67,6 +67,8 @@ public static final String SYSTEM_CREATE = "system:create";
 - 初始角色含 `PRIMARY_OPS`/`BACKUP_OPS`/`DEV` 等非允许项 → 40000；
 - 初始角色含停用/不存在用户 → 40000；
 - 创建人同时被设为 `DEV_LEAD` → 40000（C20）；
+- 创建人把自己设为 `OPS_LEAD`/`OPS_MASTER` → 40000（矩阵权限全局合并，禁止自我提权）；创建人设为 `PM` 允许；
+- `initialRoles:[null]` → 40000「职责行不能为空」，不是 50000；
 - 不传初始角色时矩阵只有创建人一行 `PRIMARY_OPS`。
 
 测试造数参照 `SubsystemAttrsTest`（`JdbcTemplate` 清表、`app_user`/`role_permission` 造数），并给测试用户插入 `user_role('OPS_LEAD')` + `user_scope('ALL',0)`。
@@ -101,10 +103,16 @@ List<MatrixRules.Assignment> assignments = new ArrayList<>();
 String creatorId = UserContext.current().userId();
 assignments.add(new MatrixRules.Assignment(SubsystemRole.PRIMARY_OPS, creatorId));
 for (InitialRole r : cmd.initialRoles() == null ? List.<InitialRole>of() : cmd.initialRoles()) {
+    if (r == null) throw new BizException(BizError.PARAM_INVALID, "职责行不能为空");
     SubsystemRole role = SubsystemRole.parse(r.role());
     if (!Set.of(SubsystemRole.PM, SubsystemRole.DEV_LEAD,
                 SubsystemRole.OPS_LEAD, SubsystemRole.OPS_MASTER).contains(role)) {
         throw new BizException(BizError.PARAM_INVALID, "创建时不能设置该角色：" + role.label());
+    }
+    // 创建人已是 PRIMARY_OPS；矩阵权限全局合并，OPS_LEAD/OPS_MASTER 不得由创建人自任。
+    if (Set.of(SubsystemRole.OPS_LEAD, SubsystemRole.OPS_MASTER).contains(role)
+            && r.userId() != null && creatorId.equalsIgnoreCase(r.userId().trim())) {
+        throw new BizException(BizError.PARAM_INVALID, "创建人不能把自己设为" + role.label());
     }
     assignments.add(new MatrixRules.Assignment(role, r.userId()));
 }
@@ -282,6 +290,7 @@ git commit -m "feat: per-subsystem matrix authority and capabilities"
 - 无关用户保存 → 40009；
 - 本人移交：`[self, other]` 目标角色，提交 `[other, newcomer]` 成功（self 移除、other 保留、newcomer 新增）；
 - 本人提交 `[self]`（保留自己）→ 40000；提交 `[newcomer]`（移除了 other）→ 40000；
+- FULL 的上级/ADMIN 把自己新增到未持有的角色 → 40000；新增他人仍成功；本人已在角色中时保留自己允许；
 - 变更后主运维 >1 → 40002；C20 冲突 → 40000；停用/不存在用户 → 40000；
 - 集合未变化：无审计、无通知；
 - 变更后 `notification` 表收件人 = `(before ∪ after) - actor`，`event_key=MATRIX_CHANGED`、`object_type=SUBSYSTEM`；
@@ -305,14 +314,19 @@ public List<MatrixRow> saveRole(long subsystemId, SubsystemRole role, List<Strin
     List<SubsystemRolePO> current = roleMapper.selectBySubsystem(subsystemId);
     Set<String> before = userIdsOf(current, role);
     Set<String> requested = normalize(userIds);
+    String me = UserContext.current().userId();
     if (mode == SubsystemAuthority.RoleMode.SELF) {
-        String me = UserContext.current().userId();
         if (!before.contains(me)) throw forbiddenRole(subsystemId, role);
         Set<String> others = new HashSet<>(before); others.remove(me);
         if (!requested.containsAll(others)) throw new BizException(BizError.PARAM_INVALID,
             "本人移交只能移除自己，不能移除其他现任成员");
         if (requested.contains(me)) throw new BizException(BizError.PARAM_INVALID,
             "本人移交需将自己移出该角色");
+    }
+    // 矩阵权限在认证层全局合并：FULL 也不能把自己新增到未持有的角色，否则自我提权。
+    if (mode == SubsystemAuthority.RoleMode.FULL
+            && !before.contains(me) && requested.contains(me)) {
+        throw new BizException(BizError.PARAM_INVALID, "不能把自己新增到该角色；本人只能走移交");
     }
 
     List<MatrixRules.Assignment> next = new ArrayList<>();

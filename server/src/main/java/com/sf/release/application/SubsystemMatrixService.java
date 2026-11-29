@@ -45,9 +45,11 @@ import java.util.TreeSet;
  * with another {@code PRIMARY_OPS} is therefore "换人", not an append. {@link #saveRole} replaces
  * only one role's rows, but validates the resulting <em>complete</em> matrix through
  * {@link MatrixRules}, so the {@code PRIMARY_OPS} and C20 rules still see the other roles. A
- * per-role caller is admitted by {@link SubsystemAuthority}: a manager/ADMIN may replace the role
- * freely, while the holder may only hand it over (remove themselves, keep every other current
- * holder, add newcomers). The primary-ops rule ("至多 1 人") is the one uniqueness business rule of
+ * per-role caller is admitted by {@link SubsystemAuthority}: a manager/ADMIN may add/remove any
+ * member but may not add themselves to a role they did not already hold (a self-appointment would
+ * escalate global matrix permissions), while the holder may only hand it over (remove themselves,
+ * keep every other current holder, add newcomers). The primary-ops rule ("至多 1 人") is the one
+ * uniqueness business rule of
  * the matrix and answers {@link BizError#CONFLICT} (40002), the same code the dictionary duplicate
  * uses.
  *
@@ -179,10 +181,12 @@ public class SubsystemMatrixService {
      * Replaces the members of <strong>one</strong> role.
      *
      * <p>The caller's {@link SubsystemAuthority.RoleMode} decides the rule: {@code FULL} (a
-     * manager or ADMIN) may add/remove anybody, including the caller; {@code SELF} (the current
-     * holder) may only hand the role over — every other current holder must stay and the caller
-     * must leave the set; {@code READ} is a 40009. In every mode the resulting complete matrix is
-     * validated through {@link MatrixRules}, so {@code PRIMARY_OPS} and C20 see the other roles.
+     * manager or ADMIN) may add/remove anybody <em>except</em> adding themselves to a role they do
+     * not already hold (40000; keeping their own existing seat is allowed); {@code SELF} (the
+     * current holder) may only hand the role over — every other current holder must stay and the
+     * caller must leave the set; {@code READ} is a 40009. In every mode the resulting complete
+     * matrix is validated through {@link MatrixRules}, so {@code PRIMARY_OPS} and C20 see the other
+     * roles.
      *
      * <p>The before/after comparison is case-insensitive (the {@code uk_matrix} collation), while
      * the caller's original casing is persisted. An unchanged set is a no-op: no audit, no
@@ -197,12 +201,19 @@ public class SubsystemMatrixService {
      * explicit empty list clears the role, so a malformed payload can never silently wipe a
      * populated role.
      *
+     * <p>In {@code FULL} mode an actor may add or remove other people, but may not add
+     * <em>themselves</em> to a role they did not already hold: matrix permissions merge globally
+     * in authentication, so a system {@code PRIMARY_OPS} adding themselves to {@code OPS_LEAD} or
+     * {@code OPS_MASTER} would gain platform-wide freeze/waive/dictionary authority. An actor who
+     * already held the role may keep their own seat; a non-holder must use a handover (a current
+     * holder removes themselves and adds another person).
+     *
      * @param userIds the complete member set of the role; explicit empty clears it, {@code null} is
      *                a 40000
      * @return the complete saved matrix (same shape as {@link #view})
-     * @throws BizException 40000 a null role, a null set, a blank member, a self-handover violation,
-     *                      an invalid/inactive/duplicate member; 40002 more than one
-     *                      {@code PRIMARY_OPS}; 40009 no authority for the role
+     * @throws BizException 40000 a null role, a null set, a blank member, a self-appointment, a
+     *                      self-handover violation, an invalid/inactive/duplicate member; 40002
+     *                      more than one {@code PRIMARY_OPS}; 40009 no authority for the role
      */
     @Transactional
     public List<MatrixRow> saveRole(long subsystemId, SubsystemRole role, List<String> userIds) {
@@ -240,8 +251,8 @@ public class SubsystemMatrixService {
         List<SubsystemRolePO> current = roleMapper.selectBySubsystem(subsystemId);
         Set<String> before = userIdsOf(current, role);
         Set<String> requested = normalize(userIds);
+        String me = UserContext.current().userId();
         if (mode == SubsystemAuthority.RoleMode.SELF) {
-            String me = UserContext.current().userId();
             if (!before.contains(me)) {
                 throw forbiddenRole(subsystemId, role);
             }
@@ -258,6 +269,14 @@ public class SubsystemMatrixService {
                     "本人移交需将自己移出该角色",
                     Map.of("subsystemId", subsystemId, "role", role.name()));
             }
+        }
+        if (mode == SubsystemAuthority.RoleMode.FULL
+                && !before.contains(me) && requested.contains(me)) {
+            // Matrix permissions merge globally in JdbcAuthProvider: adding oneself to a role one
+            // did not hold would grant platform-wide authority (e.g. PRIMARY_OPS -> OPS_LEAD).
+            throw new BizException(BizError.PARAM_INVALID,
+                "不能把自己新增到该角色；本人只能走移交",
+                Map.of("subsystemId", subsystemId, "role", role.name()));
         }
 
         List<MatrixRules.Assignment> next = new ArrayList<>(current.size() + requested.size());

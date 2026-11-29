@@ -34,7 +34,7 @@ import java.util.Set;
  * callers who reach the system through {@code user_scope}.
  *
  * <p><strong>Layered management.</strong> {@link #MANAGERS} is the one authoritative map of
- * "which matrix role may fully replace which role": 主运维 → 项管/研发负责人/运维经理, 运维经理 →
+ * "which matrix role may fully replace which role": 主运维 → 项管/研发负责人/运维部门经理, 运维部门经理 →
  * 运维组长, 运维组长 → 主运维/备运维, 研发负责人 → 产品/研发/测试. A caller who manages a role gets
  * {@link RoleMode#FULL} on it; a caller who merely holds it gets {@link RoleMode#SELF} (handover
  * only); everyone else {@link RoleMode#READ}. {@code ADMIN} is the documented fallback: it gets

@@ -67,6 +67,16 @@ public class SubsystemAppService {
         SubsystemRole.PM, SubsystemRole.DEV_LEAD,
         SubsystemRole.OPS_LEAD, SubsystemRole.OPS_MASTER);
 
+    /**
+     * Roles the creator may not take at creation time. Matrix permissions merge globally in
+     * {@code JdbcAuthProvider}, so a creator who is already {@code PRIMARY_OPS} must not also be
+     * given {@code OPS_LEAD} (global freeze/waive/lock-force) or {@code OPS_MASTER} (global
+     * dictionary/window management) on the same creation request. An existing holder would need a
+     * handover instead, which creation cannot express; the guard applies to the creator only.
+     */
+    private static final Set<SubsystemRole> CREATOR_NOT_SELF_APPOINTABLE = Set.of(
+        SubsystemRole.OPS_LEAD, SubsystemRole.OPS_MASTER);
+
     private final SubsystemMapper subsystemMapper;
     private final SubsystemRoleMapper roleMapper;
     private final AppUserRepository appUserRepository;
@@ -123,9 +133,20 @@ public class SubsystemAppService {
         List<MatrixRules.Assignment> assignments = new ArrayList<>();
         assignments.add(new MatrixRules.Assignment(SubsystemRole.PRIMARY_OPS, creatorId));
         for (InitialRole initialRole : initialRoles) {
+            if (initialRole == null) {
+                throw new BizException(BizError.PARAM_INVALID, "职责行不能为空",
+                    Map.of("subsystemId", po.getId()));
+            }
             SubsystemRole role = SubsystemRole.parse(initialRole.role());
             if (!INITIAL_ROLES.contains(role)) {
                 throw new BizException(BizError.PARAM_INVALID, "创建时不能设置该角色：" + role.label());
+            }
+            if (CREATOR_NOT_SELF_APPOINTABLE.contains(role)
+                    && initialRole.userId() != null
+                    && creatorId.equalsIgnoreCase(initialRole.userId().trim())) {
+                throw new BizException(BizError.PARAM_INVALID,
+                    "创建人不能把自己设为" + role.label() + "；本人只能走移交",
+                    Map.of("role", role.name(), "userId", initialRole.userId()));
             }
             assignments.add(new MatrixRules.Assignment(role, initialRole.userId()));
         }

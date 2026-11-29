@@ -168,6 +168,47 @@ class SystemCreateTest {
     }
 
     @Test
+    void the_creator_cannot_appoint_themselves_as_ops_lead_or_ops_master() throws Exception {
+        for (String role : List.of("OPS_LEAD", "OPS_MASTER")) {
+            String name = "SC-SELF-" + role;
+            mvc.perform(post("/subsystems")
+                    .header(USER_HEADER, OPS_LEAD)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(body(name, List.of(role(role, OPS_LEAD)))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(40000))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers
+                    .containsString("创建人不能把自己")));
+            assertThat(subsystemCount(name)).as("a rejected self-appointment leaves no system")
+                .isZero();
+        }
+    }
+
+    @Test
+    void the_creator_may_staff_themselves_as_pm() throws Exception {
+        long id = createAs(OPS_LEAD, "SC-SELF-PM", List.of(role("PM", OPS_LEAD)));
+
+        assertThat(matrix(id)).containsExactlyInAnyOrder(
+            Map.entry("PRIMARY_OPS", OPS_LEAD),
+            Map.entry("PM", OPS_LEAD));
+    }
+
+    @Test
+    void a_null_initial_role_entry_is_a_40000_instead_of_a_50000() throws Exception {
+        mvc.perform(post("/subsystems")
+                .header(USER_HEADER, OPS)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"SC-NULL-ROLE\",\"ownerId\":\"" + OWNER
+                    + "\",\"initialRoles\":[null]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40000))
+            .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers
+                .containsString("职责行不能为空")));
+
+        assertThat(subsystemCount("SC-NULL-ROLE")).as("the failed create rolls back").isZero();
+    }
+
+    @Test
     void without_initial_roles_the_matrix_is_only_the_creator_as_primary_ops() throws Exception {
         long id = createAs(OPS, "SC-SOLO", null);
 

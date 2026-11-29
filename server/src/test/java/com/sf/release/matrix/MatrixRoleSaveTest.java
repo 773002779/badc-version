@@ -150,6 +150,68 @@ class MatrixRoleSaveTest {
         assertThat(roleUserIds(alpha, SubsystemRole.PM)).containsExactly("mrs-someone");
     }
 
+    // ------------------------------------------------------------------ self-appointment
+
+    @Test
+    void a_manager_cannot_add_themselves_to_a_role_they_do_not_hold() {
+        givenUser("mrs-primary", "主运维");
+        givenRow(alpha, "mrs-primary", SubsystemRole.PRIMARY_OPS);
+        login("mrs-primary");
+
+        assertThatThrownBy(() -> matrix.saveRole(alpha, SubsystemRole.OPS_LEAD,
+                List.of("mrs-primary")))
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID);
+                assertThat(ex.getMessage()).contains("不能把自己新增");
+            });
+        assertThat(roleUserIds(alpha, SubsystemRole.OPS_LEAD))
+            .as("the rejected self-appointment writes nothing")
+            .isEmpty();
+        assertThat(auditCount()).as("a rejected save writes no audit").isZero();
+        assertThat(notificationCount()).as("a rejected save writes no notification").isZero();
+    }
+
+    @Test
+    void admin_cannot_add_themselves_to_a_role_they_do_not_hold() {
+        loginAdmin("mrs-admin-self");
+
+        assertThatThrownBy(() -> matrix.saveRole(alpha, SubsystemRole.PM,
+                List.of("mrs-admin-self")))
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID);
+                assertThat(ex.getMessage()).contains("不能把自己新增");
+            });
+        assertThat(roleUserIds(alpha, SubsystemRole.PM)).isEmpty();
+    }
+
+    @Test
+    void a_manager_may_still_add_another_user_to_a_role() {
+        givenUser("mrs-primary", "主运维");
+        givenUser("mrs-new-lead", "新运维经理");
+        givenRow(alpha, "mrs-primary", SubsystemRole.PRIMARY_OPS);
+        login("mrs-primary");
+
+        matrix.saveRole(alpha, SubsystemRole.OPS_LEAD, List.of("mrs-new-lead"));
+
+        assertThat(roleUserIds(alpha, SubsystemRole.OPS_LEAD)).containsExactly("mrs-new-lead");
+        assertThat(roleUserIds(alpha, SubsystemRole.PRIMARY_OPS)).containsExactly("mrs-primary");
+    }
+
+    @Test
+    void a_manager_who_already_holds_the_role_may_keep_themselves() {
+        givenUser("mrs-both", "主运维兼经理");
+        givenUser("mrs-new-lead", "另一位经理");
+        givenRow(alpha, "mrs-both", SubsystemRole.PRIMARY_OPS);
+        givenRow(alpha, "mrs-both", SubsystemRole.OPS_LEAD);
+        login("mrs-both");
+
+        matrix.saveRole(alpha, SubsystemRole.OPS_LEAD, List.of("mrs-both", "mrs-new-lead"));
+
+        assertThat(roleUserIds(alpha, SubsystemRole.OPS_LEAD))
+            .as("keeping an already-held seat is allowed; only a new self-appointment is not")
+            .containsExactlyInAnyOrder("mrs-both", "mrs-new-lead");
+    }
+
     // ------------------------------------------------------------------ self handover
 
     @Test

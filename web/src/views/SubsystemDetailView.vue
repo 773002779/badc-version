@@ -87,11 +87,13 @@ const units = ref<UnitView[]>([])
 const unitsLoading = ref(false)
 const unitsError = ref<string | null>(null)
 
-// PART-01: the unit list's summary columns (latest production deploy + lock row), fetched per unit
-// with a bounded concurrency of 4.
+// PART-01: the unit list's summary columns (latest production deploy + lock row). The 部署状态
+// section is the only consumer, so the per-unit reads are lazy: one pass on the first visit (or
+// when switching to status), never from the other four sections. Bounded concurrency of 4.
 const summaries = ref(new Map<number, UnitReleaseSummaryView>())
 const summariesLoading = ref(false)
 const summariesError = ref<string | null>(null)
+let summariesFor: number | null = null
 
 // PART-01: the system's newest release records (best-effort; an unreadable list renders the empty
 // state). `releaseTotal` is the server's full count for the subtitle.
@@ -183,6 +185,7 @@ function resetSectionData() {
   summaries.value = new Map()
   summariesLoading.value = false
   summariesError.value = null
+  summariesFor = null
   releases.value = []
   releaseTotal.value = 0
   releasesLoading.value = false
@@ -273,6 +276,11 @@ async function loadWorkspace() {
   // `setting:manage` (a caller without it would get 403 and the block stays read-only).
   if (canManage.value) tasks.push(loadOverride(systemId, token))
   await Promise.all(tasks)
+  // The status section is the only one whose table needs per-unit summaries; load them after the
+  // unit list when the workspace opens directly on it.
+  if (token === loadToken && section.value === 'status') {
+    await ensureSummaries(token)
+  }
 }
 
 async function loadMatrix(systemId: number, token: number) {
@@ -320,13 +328,31 @@ async function loadUnits(systemId: number, token: number) {
     const page = await listUnits({ pageNo: 1, pageSize: 100, subsystemId: systemId })
     if (token !== loadToken) return
     units.value = page.records
-    await loadSummaries(page.records, token)
   } catch (e) {
     if (token !== loadToken) return
     unitsError.value = e instanceof ApiError ? e.message : '读取部署单元失败'
   } finally {
     if (token === loadToken) unitsLoading.value = false
   }
+}
+
+/**
+ * Loads the per-unit summaries once per system. Called only from the 部署状态 section (first
+ * visit and switches to it); the other four sections never issue the N summary requests.
+ */
+async function ensureSummaries(token: number) {
+  // A section switch during the initial load waits for loadWorkspace's post-load call; the unit
+  // list must be settled before the N summary reads start.
+  if (unitsLoading.value) return
+  const systemId = id.value
+  if (summariesFor === systemId) return
+  summariesFor = systemId
+  if (!units.value.length) {
+    summaries.value = new Map()
+    summariesLoading.value = false
+    return
+  }
+  await loadSummaries(units.value, token)
 }
 
 /**
@@ -457,6 +483,12 @@ onMounted(() => {
 // Switching systems rewrites only the path; the section query is preserved. The watcher reloads
 // the workspace without remounting the page.
 watch(id, () => loadWorkspace(), { immediate: true })
+
+// 部署状态 is the only section that needs the N per-unit summary reads, so they are loaded lazily
+// on the first visit (or when switching to it) and never from the other four sections.
+watch(section, (key) => {
+  if (key === 'status' && !loading.value) void ensureSummaries(loadToken)
+})
 
 function onSystemChange(value: number | null) {
   if (value == null || value === id.value) return

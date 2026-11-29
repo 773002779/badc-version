@@ -63,6 +63,9 @@ class SubsystemAttrsTest {
 
     @AfterEach
     void restoreV35Seed() {
+        // The caller installed in @BeforeEach is thread-local; clear it so no later test inherits
+        // this class's identity.
+        TestUserContext.clear();
         // Leave the shared schema with the V35 seed rows, exactly like DictControllerTest: other
         // classes and repeated runs must not depend on this class's private dictionary fixture.
         DictAppServiceTest.resetDicts(jdbc);

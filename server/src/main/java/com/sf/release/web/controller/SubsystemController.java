@@ -90,7 +90,11 @@ public class SubsystemController {
 
     private static List<InitialRole> initialRoles(List<InitialRoleRequest> requests) {
         return requests == null ? null
-            : requests.stream().map(r -> new InitialRole(r.role(), r.userId())).toList();
+            : requests.stream()
+                // A null element is mapped through so the application layer rejects it with the
+                // shared 40000 职责行不能为空 instead of an NPE turning into a 50000.
+                .map(r -> r == null ? null : new InitialRole(r.role(), r.userId()))
+                .toList();
     }
 
     @PutMapping("/{id}")
