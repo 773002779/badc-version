@@ -151,6 +151,30 @@ class SubsystemAttrsTest {
         assertThat(service.page(new PageQuery(1, 10, null)).total()).isEqualTo(2);
     }
 
+    @Test
+    void the_list_filters_are_codes_only_and_reject_wildcards() {
+        service.create(new CreateCmd("SCC-ALI", OWNER, null, null, null, null,
+            List.of("ALI"), "ALI", "L1"));
+
+        // Upper-case normalisation: a lower-case code still matches.
+        assertThat(service.page(new PageQuery(1, 10, null, "ali", null, null)).total()).isEqualTo(1);
+        assertThat(service.page(new PageQuery(1, 10, null, null, "ali", "l1")).total()).isEqualTo(1);
+
+        for (PageQuery query : List.of(
+            new PageQuery(1, 10, null, "%", null, null),
+            new PageQuery(1, 10, null, "ALI,TENCENT", null, null),
+            new PageQuery(1, 10, null, null, "SHOPP%", null),
+            new PageQuery(1, 10, null, null, "SHOPPING-LINE", null),
+            new PageQuery(1, 10, null, null, null, "L4"),
+            new PageQuery(1, 10, null, null, null, "L1%"))) {
+            assertThatThrownBy(() -> service.page(query))
+                .isInstanceOf(BizException.class)
+                .extracting("error").isEqualTo(BizError.PARAM_INVALID)
+                .satisfies(error -> assertThat(((BizError) error).getCode())
+                    .isEqualTo(PARAM_INVALID_CODE));
+        }
+    }
+
     private void givenUser(String userId) {
         jdbc.update("INSERT INTO app_user (id, name, status, created_at) VALUES (?, ?, 'ACTIVE', NOW(3))",
             userId, "用户" + userId);

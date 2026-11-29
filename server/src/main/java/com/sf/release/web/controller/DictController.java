@@ -23,7 +23,8 @@ import java.util.List;
  * <ul>
  *   <li>{@code GET     /api/v1/dicts?type=} — the enabled picker entries, any logged-in
  *       employee, because every developer needs the vendor options to fill a subsystem form
- *       before any permission question;</li>
+ *       before any permission question. {@code includeDisabled=true} additionally returns the
+ *       disabled rows for the settings page and is therefore {@code dict:manage}-only;</li>
  *   <li>{@code PUT     /api/v1/dicts} — save one entry (null id = insert); {@code dict:manage};</li>
  *   <li>{@code DELETE  /api/v1/dicts/{id}} — remove one entry; {@code dict:manage}.</li>
  * </ul>
@@ -43,8 +44,10 @@ public class DictController {
     }
 
     @GetMapping
-    public ApiResponse<List<DictView>> list(@RequestParam(name = "type") String type) {
-        return ApiResponse.ok(dictAppService.list(type));
+    public ApiResponse<List<DictView>> list(
+            @RequestParam(name = "type") String type,
+            @RequestParam(name = "includeDisabled", defaultValue = "false") boolean includeDisabled) {
+        return ApiResponse.ok(dictAppService.list(type, includeDisabled));
     }
 
     @RequirePerm(Permissions.DICT_MANAGE)

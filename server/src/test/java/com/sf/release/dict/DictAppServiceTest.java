@@ -5,6 +5,7 @@ import com.sf.release.application.DictAppService.DictView;
 import com.sf.release.application.DictAppService.SaveCmd;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
+import com.sf.release.common.security.Permissions;
 import com.sf.release.infra.security.TestUserContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,7 +41,7 @@ class DictAppServiceTest {
 
     @BeforeEach
     void setUp() {
-        TestUserContext.as(ADMIN, Set.of("ADMIN"), Set.of());
+        TestUserContext.as(ADMIN, Set.of("ADMIN"), Set.of(Permissions.DICT_MANAGE));
         jdbc.update("DELETE FROM audit_log");
         cleanDicts(jdbc);
     }
@@ -80,6 +81,33 @@ class DictAppServiceTest {
         List<DictView> rows = dictService.list("DEPLOY_ENV");
 
         assertThat(rows).extracting(DictView::code).containsExactly("ALI");
+    }
+
+    @Test
+    void list_with_include_disabled_returns_the_disabled_rows_in_sort_order() {
+        insertDict(jdbc, "DEPLOY_ENV", "AWS", "亚马逊云", 4, 0);
+        insertDict(jdbc, "DEPLOY_ENV", "ALI", "阿里云", 2, 1);
+        insertDict(jdbc, "DEPLOY_ENV", "PRIVATE", "私有云", 6, 0);
+
+        List<DictView> rows = dictService.list("DEPLOY_ENV", true);
+
+        assertThat(rows).extracting(DictView::code).containsExactly("ALI", "AWS", "PRIVATE");
+        assertThat(rows).extracting(DictView::enabled).containsExactly(true, false, false);
+    }
+
+    @Test
+    void list_with_include_disabled_requires_dict_manage() {
+        TestUserContext.as("dict-svc-dev", Set.of("DEV"), Set.of());
+        insertDict(jdbc, "DEPLOY_ENV", "PRIVATE", "私有云", 6, 0);
+
+        Throwable thrown = catchThrowable(() -> dictService.list("DEPLOY_ENV", true));
+
+        assertThat(thrown).isInstanceOf(BizException.class);
+        BizException forbidden = (BizException) thrown;
+        assertThat(forbidden.getError()).isEqualTo(BizError.FORBIDDEN);
+        assertThat(forbidden.getError().getCode()).isEqualTo(40009);
+        // The picker read stays open to the same caller and still hides the disabled row.
+        assertThat(dictService.list("DEPLOY_ENV")).isEmpty();
     }
 
     @Test
@@ -140,6 +168,22 @@ class DictAppServiceTest {
             "SELECT COUNT(*) FROM audit_log WHERE action = 'SETTING_UPDATE' AND object_id = ?",
             Integer.class, "DEPLOY_ENV:AWS");
         assertThat(audits).isEqualTo(1);
+    }
+
+    @Test
+    void save_update_rejects_a_code_change_with_40002() {
+        long id = insertDict(jdbc, "DEPLOY_ENV", "AWS", "亚马逊云", 4, 1);
+
+        Throwable thrown = catchThrowable(() -> dictService.save(
+            new SaveCmd(id, "DEPLOY_ENV", "AWS2", "亚马逊云", 4, true)));
+
+        assertThat(thrown).isInstanceOf(BizException.class);
+        BizException conflict = (BizException) thrown;
+        assertThat(conflict.getError()).isEqualTo(BizError.CONFLICT);
+        assertThat(conflict.getError().getCode()).isEqualTo(40002);
+        assertThat(conflict.getMessage()).contains("字典编码不可修改");
+        assertThat(jdbc.queryForObject("SELECT code FROM app_dict WHERE id = ?", String.class, id))
+            .isEqualTo("AWS");
     }
 
     // ------------------------------------------------------------------ delete

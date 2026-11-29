@@ -191,9 +191,11 @@ public class SubsystemAppService {
                 "每页条数必须在 1 到 " + MAX_PAGE_SIZE + " 之间", Map.of("pageSize", query.pageSize()));
         }
         String keyword = trimToNull(query.keyword());
-        String env = trimToNull(query.env());
-        String businessLine = trimToNull(query.businessLine());
-        String level = trimToNull(query.level());
+        // The three attribute filters are codes, not free text: trim + upper-case them and reject
+        // anything outside [A-Z0-9_] so a `%` or `_` can never turn the env LIKE into a wildcard.
+        String env = normalizeCodeFilter(query.env(), "env", "部署环境");
+        String businessLine = normalizeCodeFilter(query.businessLine(), "businessLine", "业务线");
+        String level = normalizeLevelFilter(query.level());
         LambdaQueryWrapper<SubsystemPO> wrapper = Wrappers.<SubsystemPO>lambdaQuery()
             .like(keyword != null, SubsystemPO::getName, keyword)
             .like(env != null, SubsystemPO::getDeployEnvs, env)
@@ -379,6 +381,35 @@ public class SubsystemAppService {
         if (!LEVELS.contains(normalized)) {
             throw new BizException(BizError.PARAM_INVALID, "系统等级只能是 L1/L2/L3：" + level,
                 Map.of("level", level));
+        }
+        return normalized;
+    }
+
+    /** A blank filter means "no filter"; a code is upper-cased and must be [A-Z0-9_]. */
+    private static String normalizeCodeFilter(String raw, String field, String label) {
+        String value = trimToNull(raw);
+        if (value == null) {
+            return null;
+        }
+        String normalized = value.toUpperCase(Locale.ROOT);
+        if (!normalized.matches("^[A-Z0-9_]+$")) {
+            throw new BizException(BizError.PARAM_INVALID,
+                label + "筛选取值不合法（只允许字母、数字与下划线）：" + value,
+                Map.of(field, value));
+        }
+        return normalized;
+    }
+
+    /** A blank level filter means "no filter"; otherwise it must be exactly L1/L2/L3. */
+    private static String normalizeLevelFilter(String raw) {
+        String value = trimToNull(raw);
+        if (value == null) {
+            return null;
+        }
+        String normalized = value.toUpperCase(Locale.ROOT);
+        if (!LEVELS.contains(normalized)) {
+            throw new BizException(BizError.PARAM_INVALID, "级别筛选只能是 L1/L2/L3：" + value,
+                Map.of("level", value));
         }
         return normalized;
     }

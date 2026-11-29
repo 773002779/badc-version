@@ -220,9 +220,11 @@ const dictColumnTitle = computed(() =>
 
 const dictSubtitle = computed(() => {
   if (dictLoading.value) return '读取中…'
-  return `环境 ${envEntries.value.length} 项 · 业务线 ${lineEntries.value.length} 项${
-    dictCanManage.value ? '' : ' · 仅字典管理员可修改'
+  const disabled = [...envEntries.value, ...lineEntries.value].filter((e) => !e.enabled).length
+  const state = `环境 ${envEntries.value.length} 项 · 业务线 ${lineEntries.value.length} 项${
+    disabled ? ` · 其中 ${disabled} 项已停用` : ''
   }`
+  return `${state}${dictCanManage.value ? '' : ' · 仅字典管理员可修改'}`
 })
 
 async function loadDicts() {
@@ -231,7 +233,13 @@ async function loadDicts() {
   try {
     const me = await getMe()
     dictCanManage.value = me.perms.includes('dict:manage')
-    const [envs, lines] = await Promise.all([listDicts('DEPLOY_ENV'), listDicts('BUSINESS_LINE')])
+    // The maintenance block shows the disabled rows too, so an entry disabled by mistake can be
+    // re-enabled or deleted; the endpoint gates this read behind dict:manage (40009 otherwise).
+    const includeDisabled = dictCanManage.value
+    const [envs, lines] = await Promise.all([
+      listDicts('DEPLOY_ENV', includeDisabled),
+      listDicts('BUSINESS_LINE', includeDisabled)
+    ])
     envEntries.value = envs
     lineEntries.value = lines
   } catch (e) {
@@ -281,7 +289,8 @@ async function saveDictEntry() {
 async function removeDictEntry(entry: DictView) {
   try {
     await ElMessageBox.confirm(
-      `删除「${entry.label}」后，已选它的系统会保留存量值，但表单不再提供该选项。`,
+      `删除「${entry.label}」后，已选它的系统会保留存量值，但表单不再提供该选项。` +
+        '已引用该编码的系统再次保存会校验失败（40000）。',
       '删除字典项',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
     )
@@ -912,7 +921,8 @@ onMounted(() => {
 
       <p class="weak small dict-hint">
         两个字典维护系统表单的选项：部署环境是多选（存为 CSV），业务线单选。新增或停用无需发版，
-        表单与提交校验同时生效（停用项立即从表单消失且提交被拒）。
+        表单与提交校验同时生效（停用项立即从表单消失且提交被拒）。停用项仍列在本页（标记「已停用」），
+        可随时重新启用或删除；code 是存量系统里的存储值，创建后不可修改。
       </p>
 
       <div class="dict-grid">
@@ -921,9 +931,17 @@ onMounted(() => {
             {{ t.title }} <code class="mono">{{ t.type }}</code>
           </span>
           <div v-if="!dictLoading && t.entries.length" class="dict-table">
-            <div v-for="entry in t.entries" :key="entry.id" class="dict-row">
+            <div
+              v-for="entry in t.entries"
+              :key="entry.id"
+              class="dict-row"
+              :class="{ 'is-disabled': !entry.enabled }"
+            >
               <span class="mono dict-code">{{ entry.code }}</span>
-              <span class="dict-label">{{ entry.label }}</span>
+              <span class="dict-label">
+                {{ entry.label }}
+                <span v-if="!entry.enabled" class="dict-disabled">已停用</span>
+              </span>
               <span class="weak small">{{ entry.sort }}</span>
               <span v-if="dictCanManage" class="dict-actions">
                 <el-button link type="primary" size="small" @click="openDictDialog(t.type, entry)">编辑</el-button>
@@ -1436,12 +1454,19 @@ onMounted(() => {
     <el-dialog v-model="dictDialog" :title="dictEditing ? '编辑字典项' : '新增字典项'" width="480px">
       <p class="weak small" style="margin: 0 0 12px">
         {{ dictColumnTitle }}字典（{{ dictDialogType }}）：code 是存储值，
-        名称是表单显示。同一字典内 code 不可重复。
+        名称是表单显示。同一字典内 code 不可重复；编辑时 code 不可修改（已引用它的系统会按旧值校验），
+        需要换 code 请新增一项并停用旧的。
       </p>
       <el-form label-position="top">
         <div class="grid grid-2">
           <el-form-item label="code" required>
-            <el-input v-model="dictCode" maxlength="64" spellcheck="false" placeholder="例如 ALI" />
+            <el-input
+              v-model="dictCode"
+              maxlength="64"
+              spellcheck="false"
+              placeholder="例如 ALI"
+              :disabled="!!dictEditing"
+            />
           </el-form-item>
           <el-form-item label="名称" required>
             <el-input v-model="dictLabel" maxlength="128" placeholder="例如 阿里云" />
@@ -1500,6 +1525,30 @@ onMounted(() => {
 .dict-code {
   font-size: 12px;
   color: var(--text-2);
+}
+
+.dict-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dict-disabled {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-size: 11px;
+  color: var(--text-3);
+  background: var(--surface-3);
+}
+
+.dict-row.is-disabled .dict-code,
+.dict-row.is-disabled .dict-label {
+  color: var(--text-3);
 }
 
 .dict-actions {

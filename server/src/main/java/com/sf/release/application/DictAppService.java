@@ -5,10 +5,13 @@ import com.sf.release.application.audit.AuditCommand;
 import com.sf.release.application.audit.AuditService;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
+import com.sf.release.common.security.Permissions;
 import com.sf.release.domain.audit.AuditAction;
 import com.sf.release.domain.dict.AppDict;
 import com.sf.release.infra.repo.DictMapper;
 import com.sf.release.infra.repo.po.DictPO;
+import com.sf.release.infra.security.CurrentUser;
+import com.sf.release.infra.security.UserContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -26,17 +29,20 @@ import java.util.Map;
  * {@code subsystem.deploy_envs}) and {@code BUSINESS_LINE} (the single-select on
  * {@code subsystem.business_line}) — so the vendor list grows without a release.
  *
- * <p><strong>The picker read is the whitelist.</strong> {@link #list} returns only
+ * <p><strong>The picker read is the whitelist.</strong> {@link #list(String)} returns only
  * {@code enabled = 1} entries ordered by {@code (sort, code)}, and the subsystem save
  * validation of the later slices consumes exactly this method, so a disabled entry is
- * invisible to the pickers <em>and</em> rejected on submit at the same moment.
+ * invisible to the pickers <em>and</em> rejected on submit at the same moment. The maintenance
+ * overload {@link #list(String, boolean)} additionally returns the disabled rows (for the
+ * settings page) and therefore requires {@code dict:manage}.
  *
  * <p><strong>One code per type.</strong> {@code uk_dict} makes {@code (dict_type, code)}
  * unique; a duplicate answers 40002 (CONFLICT) — the same code under another type is a
  * different entry. {@code save} is an upsert: a null {@code id} inserts, otherwise the row
- * must exist (40000). Every mutation records one {@code SETTING_UPDATE} audit row, the
- * platform-level setting action, with {@code object_id = dict_type:code} and the changed
- * fields only.
+ * must exist (40000) and its {@code code} cannot change (40002) because the code is the stored
+ * value inside every subsystem that already references it. Every mutation records one
+ * {@code SETTING_UPDATE} audit row, the platform-level setting action, with
+ * {@code object_id = dict_type:code} and the changed fields only.
  */
 @Service
 public class DictAppService {
@@ -64,10 +70,27 @@ public class DictAppService {
      * @throws BizException 40000 an unknown dictionary type
      */
     public List<DictView> list(String dictType) {
+        return list(dictType, false);
+    }
+
+    /**
+     * One dictionary type ordered by {@code (sort, code)}. The picker read
+     * ({@code includeDisabled = false}) returns only the enabled entries — the same whitelist
+     * the subsystem save consumes. The maintenance read ({@code includeDisabled = true}) also
+     * returns the disabled rows so the settings page can re-enable or delete them; because that
+     * view is management-only, it requires {@code dict:manage}.
+     *
+     * @throws BizException 40000 an unknown dictionary type; 40009
+     *                      {@code includeDisabled} without {@code dict:manage}
+     */
+    public List<DictView> list(String dictType, boolean includeDisabled) {
         String type = requireKnownType(dictType);
+        if (includeDisabled) {
+            requireDictManage();
+        }
         return dictMapper.selectList(Wrappers.<DictPO>lambdaQuery()
                 .eq(DictPO::getDictType, type)
-                .eq(DictPO::getEnabled, true)
+                .eq(!includeDisabled, DictPO::getEnabled, true)
                 .orderByAsc(DictPO::getSort)
                 .orderByAsc(DictPO::getCode))
             .stream()
@@ -79,11 +102,12 @@ public class DictAppService {
 
     /**
      * Saves one dictionary entry. A null {@code id} inserts (after the per-type uniqueness
-     * check); otherwise the row must exist, and moving it onto a {@code (dict_type, code)}
-     * another row already holds answers 40002.
+     * check); otherwise the row must exist, its {@code code} must be unchanged, and moving it
+     * onto a {@code (dict_type, code)} another row already holds answers 40002.
      *
      * @throws BizException 40000 an unknown type, a blank/oversized code or label, or a
      *                      missing {@code id}; 40002 the code already exists within the type
+     *                      or an edit tries to change the stored code
      */
     public DictView save(SaveCmd cmd) {
         if (cmd == null) {
@@ -129,7 +153,13 @@ public class DictAppService {
                 Map.of("id", id));
         }
         AppDict before = stored.toDomain();
-        if (!before.dictType().equals(type) || !before.code().equals(code)) {
+        if (!before.code().equals(code)) {
+            // The code is the stored value inside subsystem.deploy_envs / business_line: changing it
+            // would silently orphan every system that already references the old one.
+            throw new BizException(BizError.CONFLICT, "字典编码不可修改，请新增一项",
+                Map.of("code", code, "storedCode", before.code()));
+        }
+        if (!before.dictType().equals(type)) {
             // Only a moved entry can collide with another row's (dict_type, code); an update
             // that keeps its identity can never conflict with itself.
             requireCodeAvailable(type, code);
@@ -175,6 +205,15 @@ public class DictAppService {
     }
 
     // ------------------------------------------------------------------ validation
+
+    /** The maintenance read is management-only; the picker read is open to every employee. */
+    private static void requireDictManage() {
+        CurrentUser user = UserContext.current();
+        if (!user.hasPerm(Permissions.DICT_MANAGE)) {
+            throw new BizException(BizError.FORBIDDEN, "无权执行该操作：" + Permissions.DICT_MANAGE,
+                Map.of("perm", Permissions.DICT_MANAGE));
+        }
+    }
 
     private static String requireKnownType(String raw) {
         String type = raw == null ? null : raw.trim();

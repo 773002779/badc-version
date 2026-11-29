@@ -2,18 +2,30 @@
 // database (the probe's own subsystem/unit rows and dict entry are inserted by demo-attrs.sql
 // and deleted again in the finally block, so it is safe to re-run):
 //
-//   * the settings page renders the 「部署环境 / 业务线」 dictionary block and lists the
-//     migration-seeded 华为云 entry;
+//   * the settings page renders the 「部署环境 / 业务线」 dictionary block, lists the
+//     migration-seeded 华为云 entry and the seeded 电商 business line;
 //   * the subsystem list renders the three new filter dropdowns (环境/业务线/级别) and the
 //     seeded DEMO-ATTRS-SYS row shows its ALI/TENCENT envs, empty business line and L2 level;
 //   * filtering by env ALI keeps the demo row (and the API round-trip of the filter);
-//   * the demo unit's detail page shows 生效级别 = L2 (inherited: own level empty);
+//   * the real new-system form saves the three attributes (env ALI+TENCENT, business line
+//     SHOPPING, level L2) and the API reads them back unchanged;
+//   * the demo unit starts with its own level L1; clearing the level in the edit dialog and
+//     saving makes the detail page fall back to the subsystem's L2 with the 继承 copy, and the
+//     API returns level=null / effectiveLevel=L2;
 //   * 0 console errors.
 //
 //   node scripts/verify-attrs-ui.mjs http://127.0.0.1:5173
 //   node scripts/verify-attrs-ui.mjs http://127.0.0.1:5173 --shots docs/design/shots
 //
-// --shots writes attrs-{light,dark}.png. Run from the repository root.
+// --shots writes attrs-{light,dark}.png.
+//
+// Where to run it: ESM resolution needs a package context, so copy this file into an empty
+// scratch directory (the task uses %TEMP%\rp-shot-tools) and run it from there. This repository
+// copy keeps the seed path relative to the repository root; in the scratch copy replace the
+// `source scripts/demo-attrs.sql` line with the absolute path, e.g.
+//   const res = mysql(`source D:/develop/workspace/version-pipeline/scripts/demo-attrs.sql`)
+// and point EDGE at the installed browser with forward slashes, e.g.
+//   C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe
 import puppeteer from 'puppeteer-core'
 import { spawnSync } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
@@ -27,9 +39,11 @@ const SHOTS = SHOTS_FLAG > 0 ? resolve(process.argv[SHOTS_FLAG + 1]) : null
 const ADMIN = 'dev'
 const SUBSYS = 92001
 const UNIT = 92001
+const PROBE_PREFIX = 'PROBE-ATTRS-'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const appendTheme = (path, theme) => `${path}${path.includes('?') ? '&' : '?'}theme=${theme}`
+const flat = (text) => (text ?? '').replace(/\s+/g, ' ').trim()
 
 // ---------------------------------------------------------------- mysql helpers
 
@@ -48,9 +62,28 @@ function mysql(statements) {
 }
 
 function seed() {
+  // Repository copy: relative to the repository root (run from there). When the script is copied
+  // to a scratch directory, replace this line with the absolute path (see the header note).
   const res = mysql(`source scripts/demo-attrs.sql`)
   if (res.error || res.status !== 0) {
     throw new Error(`seed failed: ${res.stderr || res.error?.message}`)
+  }
+}
+
+/** Puts the demo unit back on its own L1 level so the two theme runs start identically. */
+function resetDemoUnitLevel() {
+  const res = mysql("UPDATE deploy_unit SET level = 'L1' WHERE id = 92001;")
+  if (res.error || res.status !== 0) {
+    throw new Error(`unit level reset failed: ${res.stderr || res.error?.message}`)
+  }
+}
+
+/** Removes the system a theme just created (the finally block has the same LIKE sweep). */
+function deleteProbeSubsystem(name) {
+  const safe = name.replace(/'/g, "''")
+  const res = mysql(`DELETE FROM subsystem WHERE name = '${safe}';`)
+  if (res.error || res.status !== 0) {
+    throw new Error(`probe subsystem delete failed: ${res.stderr || res.error?.message}`)
   }
 }
 
@@ -58,6 +91,7 @@ function cleanup() {
   const res = mysql(
     'DELETE FROM deploy_unit WHERE id = 92001; ' +
     'DELETE FROM subsystem WHERE id = 92001; ' +
+    "DELETE FROM subsystem WHERE name LIKE 'PROBE-ATTRS-%'; " +
     "DELETE FROM app_dict WHERE dict_type = 'BUSINESS_LINE' AND code = 'SHOPPING';")
   if (res.error || res.status !== 0) {
     throw new Error(`cleanup failed: ${res.stderr || res.error?.message}`)
@@ -80,6 +114,134 @@ async function open(page, path, theme) {
   })
 }
 
+/** Clicks a visible button by its exact text; `scope: 'dialog'` restricts to the open dialog. */
+async function clickButton(page, text, scope = 'page') {
+  return page.evaluate((text, scope) => {
+    const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+    const root = scope === 'dialog'
+      ? Array.from(document.querySelectorAll('.el-dialog')).find(
+          (d) => d.getBoundingClientRect().width > 0)
+      : document
+    const button = Array.from(root?.querySelectorAll('button') ?? []).find(
+      (b) => clean(b.textContent) === text && b.getBoundingClientRect().width > 0)
+    if (!button) return false
+    button.click()
+    return true
+  }, text, scope)
+}
+
+/** Types into the input of the dialog form item whose label contains `label`. */
+async function fillDialogInput(page, label, value) {
+  return page.evaluate((label, value) => {
+    const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+    const item = Array.from(document.querySelectorAll('.el-dialog .el-form-item')).find(
+      (i) => clean(i.querySelector('.el-form-item__label')?.textContent).includes(label))
+    const input = item?.querySelector('input')
+    if (!input) return false
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    return true
+  }, label, value)
+}
+
+/**
+ * Opens the el-select of a dialog form item: the placeholder is not always present (a select
+ * with a default value shows that value instead), so locate the form item by its label and
+ * click the `.el-select__wrapper` inside it. The popper is teleported to body.
+ */
+async function openSelectByFormLabel(page, label) {
+  return page.evaluate((label) => {
+    const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+    const item = Array.from(document.querySelectorAll('.el-dialog .el-form-item')).find(
+      (i) => clean(i.querySelector('.el-form-item__label')?.textContent).includes(label))
+    const wrapper = item?.querySelector('.el-select__wrapper')
+    if (!wrapper) return false
+    wrapper.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return true
+  }, label)
+}
+
+/** Opens a toolbar filter select by its placeholder text (环境 / 业务线 / 级别). */
+async function openFilterSelect(page, placeholder) {
+  return page.evaluate((placeholder) => {
+    const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+    const wrapper = Array.from(document.querySelectorAll('.el-select__wrapper')).find(
+      (w) => clean(w.querySelector('.el-select__placeholder')?.textContent) === placeholder)
+    if (!wrapper) return false
+    wrapper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return true
+  }, placeholder)
+}
+
+/** Clicks one visible option of the open popper; `mode` is 'startsWith' or 'exact'. */
+async function clickSelectOption(page, text, mode = 'startsWith') {
+  return page.evaluate((text, mode) => {
+    const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+    const item = Array.from(document.querySelectorAll('.el-select-dropdown__item')).find((li) => {
+      if (li.getBoundingClientRect().width <= 0) return false
+      const label = clean(li.textContent)
+      return mode === 'exact' ? label === text : label.startsWith(text)
+    })
+    if (!item) return false
+    item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    item.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    item.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return true
+  }, text, mode)
+}
+
+/** Closes an open popper without touching the dialog (the default close-on-modal-click must not fire). */
+async function clickAway(page) {
+  await page.evaluate(() => {
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+}
+
+/** The unit detail 「生效级别」 snippet: the label plus the text that follows it. */
+async function effectiveLevelSnippet(page) {
+  return page.evaluate(() => {
+    const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+    const body = clean(document.body.textContent)
+    const index = body.indexOf('生效级别')
+    return index >= 0 ? body.slice(index, index + 80) : ''
+  })
+}
+
+async function fetchJson(path) {
+  const res = await fetch(`${BASE}${path}`, { headers: { 'X-User-Id': ADMIN } })
+  return res.json()
+}
+
+/** Polls the subsystem API until the newly created row is readable (or returns null). */
+async function waitForSubsystem(name, attempts = 12) {
+  const path = `/subsystems?keyword=${encodeURIComponent(name)}&pageNo=1&pageSize=10`
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      const payload = await fetchJson(path)
+      const row = (payload.data?.records ?? []).find((r) => r.name === name)
+      if (row) return row
+    } catch {
+      // The proxy may still be warming up; retry.
+    }
+    await sleep(300)
+  }
+  return null
+}
+
+async function waitForDialogClosed(page, timeout = 10000) {
+  await page.waitForFunction(() => !Array.from(document.querySelectorAll('.el-dialog')).some(
+    (d) => d.getBoundingClientRect().width > 0), { timeout })
+}
+
 // ---------------------------------------------------------------------------- main run
 
 if (SHOTS) await mkdir(SHOTS, { recursive: true })
@@ -94,7 +256,7 @@ let failures = 0
 const lines = []
 try {
   seed()
-  console.log('seeded: DEMO-ATTRS-SYS + inheriting unit + 电商 dict entry')
+  console.log(`seeded: DEMO-ATTRS-SYS (L2) + unit own L1 + 电商 dict entry`)
 
   for (const theme of ['light', 'dark']) {
     const page = await browser.newPage()
@@ -119,62 +281,112 @@ try {
     await page.waitForSelector('.settings-dicts', { timeout: 20000 })
     await sleep(400)
     const dicts = await page.evaluate(() => {
-      const flat = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
       const block = document.querySelector('.settings-dicts')
-      const envColumn = block?.querySelector('.dict-column[data-type="DEPLOY_ENV"]')
+      const texts = (type) => Array.from(
+        block?.querySelectorAll(`.dict-column[data-type="${type}"] .dict-row`) ?? []
+      ).map((row) => clean(row.textContent))
       return {
-        text: flat(block?.textContent).slice(0, 300),
-        rows: envColumn ? envColumn.querySelectorAll('.dict-row').length : 0,
-        hasManage: !!block?.querySelector('button')
+        envRows: texts('DEPLOY_ENV'),
+        lineRows: texts('BUSINESS_LINE')
       }
     })
-    expect(dicts.rows >= 6, `the DEPLOY_ENV column lists ${dicts.rows} rows (expected the 6 seeds)`)
-    expect(dicts.text.includes('华为云'), `华为云 missing from the block (${dicts.text})`)
-    expect(dicts.text.includes('电商'), `the seeded 电商 business line missing (${dicts.text})`)
+    expect(
+      dicts.envRows.some((row) => row.includes('华为云')),
+      `the DEPLOY_ENV column does not list the seeded 华为云 row (${JSON.stringify(dicts.envRows)})`
+    )
+    expect(
+      dicts.envRows.some((row) => row.includes('TENCENT') || row.includes('腾讯云')),
+      `the DEPLOY_ENV column does not list 腾讯云 (${JSON.stringify(dicts.envRows)})`
+    )
+    expect(
+      dicts.lineRows.some((row) => row.includes('SHOPPING') && row.includes('电商')),
+      `the seeded 电商 business line missing (${JSON.stringify(dicts.lineRows)})`
+    )
 
     // ------------------------------------------ subsystem list row + filter dropdowns
     await open(page, '/subsystems', theme)
     await page.waitForSelector('.el-table__row, table', { timeout: 20000 })
     await sleep(500)
     const list = await page.evaluate(() => {
-      const flat = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-      const body = document.body.textContent ?? ''
-      const selects = Array.from(document.querySelectorAll('.toolbar .el-select, .el-select'))
+      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+      const demoRow = Array.from(document.querySelectorAll('.el-table__row')).find(
+        (row) => clean(row.textContent).includes('DEMO-ATTRS-SYS'))
       return {
-        demoRow: body.includes('DEMO-ATTRS-SYS'),
-        envs: body.includes('阿里云') && body.includes('腾讯云'),
-        level: body.includes('L2'),
-        selectCount: selects.length
+        demoRowText: clean(demoRow?.textContent).slice(0, 300)
       }
     })
-    expect(list.demoRow, 'the demo subsystem row is missing from the list')
-    expect(list.envs, `the row does not render its env labels (${list.envs})`)
-    expect(list.level, 'the row does not render L2')
+    expect(list.demoRowText.includes('DEMO-ATTRS-SYS'), 'the demo subsystem row is missing from the list')
+    expect(
+      list.demoRowText.includes('阿里云') && list.demoRowText.includes('腾讯云'),
+      `the demo row does not render its env labels (${list.demoRowText})`
+    )
+    expect(list.demoRowText.includes('L2'), `the demo row does not render L2 (${list.demoRowText})`)
+    expect(list.demoRowText.includes('—'), `the demo row should render — for its empty business line (${list.demoRowText})`)
+
+    // -------------------------------- real new-system form saves the three attributes
+    const probeName = `${PROBE_PREFIX}${theme}-${Date.now()}`
+    const openedCreate = await clickButton(page, '新建系统')
+    await sleep(400)
+    const filledName = await fillDialogInput(page, '名称', probeName)
+    const filledOwner = await fillDialogInput(page, '负责人工号', ADMIN)
+    let formOk = openedCreate && filledName && filledOwner
+
+    // The env multi-select stays open after the first pick, so close it and reopen before the
+    // second one (the exact interaction verified for Element Plus 2.x).
+    formOk = (await openSelectByFormLabel(page, '部署环境')) && formOk
+    await sleep(400)
+    formOk = (await clickSelectOption(page, 'ALI')) && formOk
+    await sleep(300)
+    await clickAway(page)
+    await sleep(300)
+    formOk = (await openSelectByFormLabel(page, '部署环境')) && formOk
+    await sleep(400)
+    formOk = (await clickSelectOption(page, 'TENCENT')) && formOk
+    await sleep(300)
+
+    formOk = (await openSelectByFormLabel(page, '业务线')) && formOk
+    await sleep(400)
+    formOk = (await clickSelectOption(page, 'SHOPPING')) && formOk
+    await sleep(300)
+
+    formOk = (await openSelectByFormLabel(page, '级别')) && formOk
+    await sleep(400)
+    formOk = (await clickSelectOption(page, 'L2', 'exact')) && formOk
+    await sleep(300)
+
+    const submitted = formOk && (await clickButton(page, '创建', 'dialog'))
+    let createdRow = null
+    if (submitted) {
+      try {
+        await waitForDialogClosed(page)
+        createdRow = await waitForSubsystem(probeName)
+      } catch {
+        createdRow = null
+      }
+    }
+    const envsFromApi = [...(createdRow?.deployEnvs ?? [])].sort()
+    expect(formOk && submitted, 'could not fill and submit the new-system form')
+    expect(createdRow?.name === probeName, `the new system was not saved (${probeName})`)
+    expect(
+      JSON.stringify(envsFromApi) === JSON.stringify(['ALI', 'TENCENT']),
+      `the saved envs are ${JSON.stringify(createdRow?.deployEnvs)} (expected ALI+TENCENT)`
+    )
+    expect(createdRow?.businessLine === 'SHOPPING',
+      `the saved business line is ${createdRow?.businessLine} (expected SHOPPING)`)
+    expect(createdRow?.level === 'L2', `the saved level is ${createdRow?.level} (expected L2)`)
+    // Remove the probe row right away so the env filter below still sees exactly the demo row.
+    if (createdRow) deleteProbeSubsystem(probeName)
 
     // -------------------------------------------------- env filter keeps the row
     // The demo row is the only one with ALI among the dev fixtures; picking ALI in the
-    // toolbar 环境 dropdown must keep DEMO-ATTRS-SYS visible. Element Plus renders the
-    // placeholder as a span inside .el-select__wrapper (not an input placeholder), and the
-    // option popper is teleported to body, so the click targets the wrapper, then the item.
-    const opened = await page.evaluate(() => {
-      const flat = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-      const wrapper = Array.from(document.querySelectorAll('.el-select__wrapper')).find(
-        (w) => flat(w.querySelector('.el-select__placeholder')?.textContent) === '环境')
-      if (!wrapper) return false
-      wrapper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-      wrapper.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
-      wrapper.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      return true
-    })
+    // toolbar 环境 dropdown must keep DEMO-ATTRS-SYS visible.
+    await open(page, '/subsystems', theme)
+    await page.waitForSelector('.el-table__row, table', { timeout: 20000 })
+    await sleep(400)
+    const opened = await openFilterSelect(page, '环境')
     await sleep(500)
-    const option = await page.evaluate(() => {
-      const flat = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-      const item = Array.from(document.querySelectorAll('.el-select-dropdown__item')).find(
-        (li) => li.getBoundingClientRect().width > 0 && flat(li.textContent).startsWith('ALI'))
-      if (!item) return false
-      item.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      return true
-    })
+    const option = await clickSelectOption(page, 'ALI')
     await sleep(900)
     const filtered = await page.evaluate(() => ({
       demo: (document.body.textContent ?? '').includes('DEMO-ATTRS-SYS'),
@@ -185,24 +397,66 @@ try {
     expect(filtered.demo, 'filtering by env ALI dropped the demo row (which owns ALI)')
     expect(filtered.rows === 1, `the filter kept ${filtered.rows} rows (expected only the demo row)`)
 
-    // ---------------------------------------------- unit detail shows inherited level
+    // ------------------------------ unit detail: own L1 → cleared → inherited L2
+    resetDemoUnitLevel()
     await open(page, `/units/${UNIT}`, theme)
     await page.waitForSelector('.el-descriptions, .detail, main', { timeout: 20000 })
     await sleep(500)
-    const unitDetail = await page.evaluate(() => {
-      const flat = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-      const body = flat(document.body.textContent)
-      const idx = body.indexOf('生效级别')
-      return {
-        hasLabel: idx >= 0,
-        snippet: idx >= 0 ? body.slice(idx, idx + 60) : ''
+    const ownLevel = await effectiveLevelSnippet(page)
+    expect(ownLevel.includes('L1'), `the unit detail should show its own L1 level (${ownLevel})`)
+    expect(ownLevel.includes('单元单独设置'), `the own-level copy is missing (${ownLevel})`)
+
+    let cleared = false
+    const openedEdit = await clickButton(page, '编辑')
+    if (openedEdit) {
+      await sleep(500)
+      // Hover first: el-select renders the clear icon only while hovered/focused.
+      cleared = await page.evaluate(() => {
+        const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+        const item = Array.from(document.querySelectorAll('.el-dialog .el-form-item')).find(
+          (i) => clean(i.querySelector('.el-form-item__label')?.textContent).includes('级别（留空继承系统）'))
+        const wrapper = item?.querySelector('.el-select__wrapper')
+        if (!wrapper) return false
+        wrapper.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
+        return true
+      })
+      await sleep(250)
+      cleared = cleared && await page.evaluate(() => {
+        const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+        const item = Array.from(document.querySelectorAll('.el-dialog .el-form-item')).find(
+          (i) => clean(i.querySelector('.el-form-item__label')?.textContent).includes('级别（留空继承系统）'))
+        const wrapper = item?.querySelector('.el-select__wrapper')
+        const clear = wrapper?.querySelector('.el-select__clear')
+        if (!clear) return false
+        clear.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        clear.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+        clear.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        return true
+      })
+      await sleep(300)
+      const saved = cleared && (await clickButton(page, '保存', 'dialog'))
+      if (saved) {
+        await waitForDialogClosed(page)
+        await sleep(700)
       }
-    })
-    expect(unitDetail.hasLabel, 'the unit detail lacks the 生效级别 field')
+      cleared = cleared && saved
+    }
+    const inherited = await effectiveLevelSnippet(page)
+    let unitFromApi = null
+    try {
+      unitFromApi = (await fetchJson(`/units/${UNIT}`)).data
+    } catch {
+      unitFromApi = null
+    }
+    expect(cleared, 'could not clear the unit level and save the edit dialog')
     expect(
-      unitDetail.snippet.includes('L2') && unitDetail.snippet.includes('继承'),
-      `生效级别 should read L2 + 继承 copy (${unitDetail.snippet})`
+      inherited.includes('L2') && inherited.includes('继承'),
+      `after clearing, 生效级别 should read L2 + 继承 copy (${inherited})`
     )
+    expect(unitFromApi?.level == null,
+      `the unit level should be NULL after clearing (got ${JSON.stringify(unitFromApi?.level)})`)
+    expect(unitFromApi?.effectiveLevel === 'L2',
+      `the API effectiveLevel should be L2 (got ${JSON.stringify(unitFromApi?.effectiveLevel)})`)
 
     if (SHOTS) {
       await open(page, '/subsystems', theme)
@@ -215,9 +469,10 @@ try {
     if (fails.length) failures++
 
     lines.push(
-      `attrs-${theme}: dictRows=${dicts.rows} demoRow=${list.demoRow} ` +
-        `envs=${list.envs} L2=${list.level} filterKept=${filtered.demo}/${filtered.rows} ` +
-        `unitLevel=${unitDetail.snippet.slice(0, 24)} errors=${errors.length}`
+      `attrs-${theme}: dictEnvRows=${dicts.envRows.length} demoRow=${list.demoRowText.length > 0} ` +
+        `created=${createdRow?.name ?? 'none'} envs=${JSON.stringify(createdRow?.deployEnvs ?? null)} ` +
+        `filterKept=${filtered.demo}/${filtered.rows} unitOwn=${ownLevel.slice(0, 20)} ` +
+        `unitInherited=${inherited.slice(0, 24)} errors=${errors.length}`
     )
     if (fails.length) lines.push('   FAIL ' + fails.join('; '))
     errors.slice(0, 5).forEach((e) => lines.push('   ' + e))
@@ -226,7 +481,7 @@ try {
 } finally {
   try {
     cleanup()
-    lines.push('cleaned: demo rows removed')
+    lines.push('cleaned: demo rows + PROBE-ATTRS-* removed')
   } catch (e) {
     failures++
     lines.push(`CLEANUP FAILED: ${e.message}`)

@@ -1,10 +1,11 @@
 -- Dev-only demo state for the slice 4 attributes UI (scripts/verify-attrs-ui.mjs).
 --
 -- One probe subsystem (id 92001, level L2, deploy_envs 'ALI,TENCENT', business_line NULL)
--- with one probe unit (id 92001, own level NULL = inherit), plus one BUSINESS_LINE dictionary
--- entry ('SHOPPING', '电商') so the business-line picker has an option beyond the migration
--- seed. The subsystem's level L2 is what the unit's detail page must show as its 生效级别
--- while the unit's own level stays empty.
+-- with one probe unit (id 92001, own level L1), plus one BUSINESS_LINE dictionary entry
+-- ('SHOPPING', '电商') so the business-line picker has an option beyond the migration seed.
+-- The unit starts with its OWN level L1: the probe first asserts that the detail page shows
+-- L1, then clears the level in the edit dialog, saves, and asserts the page now falls back to
+-- the subsystem's L2 with the 继承 copy (and the row's level column is NULL again).
 --
 -- Idempotent: every row is addressed by the fixed demo ids below, so the probe's finally
 -- block deletes exactly these rows again.
@@ -38,8 +39,8 @@ INSERT INTO deploy_unit
    level, created_at, updated_at)
 VALUES
   (@unit, @subsys, 'demo-attrs-api', 'UNIT', NULL, 'dev', NULL, 'STANDARD', 'ACTIVE',
-   '继承系统级别的探针单元（level NULL）', NULL, NULL, NULL, NULL, NULL, NULL,
-   NULL, @now, @now);
+   '自有级别 L1 的探针单元（探针会清空 level 并断言回落到系统 L2）', NULL, NULL, NULL, NULL,
+   NULL, NULL, 'L1', @now, @now);
 
 -- 3. One extra BUSINESS_LINE entry so the pickers offer a choice.
 INSERT INTO app_dict (dict_type, code, label, sort, enabled, created_at, updated_at)

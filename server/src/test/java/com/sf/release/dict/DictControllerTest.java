@@ -84,6 +84,27 @@ class DictControllerTest {
             .andExpect(jsonPath("$.code").value(40000));
     }
 
+    @Test
+    void include_disabled_is_manage_only_and_then_returns_the_disabled_rows() throws Exception {
+        mvc.perform(get("/api/v1/dicts")
+                .queryParam("type", "DEPLOY_ENV")
+                .queryParam("includeDisabled", "true")
+                .header(USER_HEADER, DEV))
+            .andExpect(jsonPath("$.code").value(40009))
+            .andExpect(jsonPath("$.data.perm").value("dict:manage"));
+
+        mvc.perform(get("/api/v1/dicts")
+                .queryParam("type", "DEPLOY_ENV")
+                .queryParam("includeDisabled", "true")
+                .header(USER_HEADER, ADMIN))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(0))
+            .andExpect(jsonPath("$.data.length()").value(2))
+            .andExpect(jsonPath("$.data[0].code").value("AWS"))
+            .andExpect(jsonPath("$.data[1].code").value("PRIVATE"))
+            .andExpect(jsonPath("$.data[1].enabled").value(false));
+    }
+
     // ------------------------------------------------------------------ permission gate
 
     @Test

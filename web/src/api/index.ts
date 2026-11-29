@@ -100,9 +100,13 @@ export const updateSubsystem = (
 //
 // The picker read any logged-in employee can call; the two mutations need `dict:manage`.
 // `listDicts` returns only the enabled entries — the same whitelist the subsystem save checks.
+// `includeDisabled = true` is the settings-page maintenance read and needs `dict:manage`
+// (the endpoint answers 40009 without it), so disabled rows can be re-enabled or deleted.
 
-export const listDicts = (type: string) =>
-  api<DictView[]>(`/api/v1/dicts${qs({ type })}`)
+export const listDicts = (type: string, includeDisabled = false) =>
+  api<DictView[]>(
+    `/api/v1/dicts${qs({ type, includeDisabled: includeDisabled ? 'true' : undefined })}`
+  )
 
 /** Upsert one entry (a null id = insert); `dict:manage`. */
 export const createOrUpdateDict = (body: {
@@ -185,8 +189,6 @@ export const createUnit = (body: {
   /** LIB only: required by the backend for a LIB and ignored for a UNIT. */
   artifactGroupId?: string
   artifactArtifactId?: string
-  /** Slice 4-2: the unit's own level; omitted = inherit the owning subsystem's level. */
-  level?: string
 }) => api<number>('/units', { method: 'POST', body: JSON.stringify(body) })
 
 export const listCodingTasks = (unitId: number) =>

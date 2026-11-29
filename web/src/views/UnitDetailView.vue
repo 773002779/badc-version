@@ -575,10 +575,17 @@ async function submitDe() {
           <KeyValue label="生效级别">
             <span v-if="unit?.effectiveLevel">{{ unit.effectiveLevel }}</span>
             <span v-else class="weak">—</span>
-            <span v-if="unit && !unit.level" class="weak small" style="display: block; margin-top: 2px">
+            <span v-if="unit && !unit.effectiveLevel" class="weak small" style="display: block; margin-top: 2px">
+              所属系统不存在，无法继承级别
+            </span>
+            <span
+              v-else-if="unit && !unit.level"
+              class="weak small"
+              style="display: block; margin-top: 2px"
+            >
               单元未单独设置，继承所属系统的级别
             </span>
-            <span v-else class="weak small" style="display: block; margin-top: 2px">单元单独设置</span>
+            <span v-else-if="unit" class="weak small" style="display: block; margin-top: 2px">单元单独设置</span>
           </KeyValue>
           <KeyValue label="状态">
             <StatusDot :status="unit?.status" />
