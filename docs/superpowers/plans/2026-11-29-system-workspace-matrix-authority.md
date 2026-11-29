@@ -172,7 +172,7 @@ git commit -m "feat: ops-owned system creation with initial duty roles"
 
 `SubsystemAuthorityTest`（SpringBootTest + JdbcTemplate 造数）：
 - 主运维可 `FULL` 改 PM/DEV_LEAD/OPS_LEAD；不可改 DEV/TEST/OPS_MASTER；
-- 运维经理可 `FULL` 改 OPS_MASTER；运维组长可 `FULL` 改主/备运维；研发负责人可 `FULL` 改产品/研发/测试；
+- 运维部门经理可 `FULL` 改 OPS_MASTER；运维组长可 `FULL` 改主/备运维；研发负责人可 `FULL` 改产品/研发/测试；
 - 本人持有 DEV → `SELF`；非成员 → `READ`；
 - ADMIN → 所有角色 `FULL`、`admin=true`；
 - 无部署单元的系统：主运维 `assertCanRead` 通过；
@@ -629,7 +629,7 @@ git commit -m "feat: matrix panel with authority modes and system config"
 - [ ] **Step 1: 列表创建**
 
 - `新建系统` 显示条件改为 `system:create`。
-- 创建弹窗增加「初始职责（选填）」四项：项管/研发负责人/运维经理/运维组长，各自 `el-select multiple filterable remote` 调 `searchUsers`。
+- 创建弹窗增加「初始职责（选填）」四项：项管/研发负责人/运维部门经理/运维组长，各自 `el-select multiple filterable remote` 调 `searchUsers`。
 - 提交 body 增加 `initialRoles: [{role,userId}]`；创建成功跳工作台。
 
 - [ ] **Step 2: 通知点击**

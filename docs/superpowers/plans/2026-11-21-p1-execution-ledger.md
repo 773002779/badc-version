@@ -917,9 +917,9 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
   矩阵未加载成功前不提供矩阵角色编辑/移交控件（级别与系统窗口 `WindowPanel` 独立于矩阵加载，
   仍按 `caps` 可编辑；`9e3167a`）。`WindowPanel.canEdit` 用 `undefined` 区分「未传=回落
   `/me` 探测」与「false=显式只读」（`b26d61b`），单元页行为不变。列表「新建系统」按 `system:create` 显示，
-  创建弹窗四项初始角色，成功后直接进工作台；`SUBSYSTEM` 通知点击跳 `?section=matrix`。证据：新增 64 测试
-  （`SystemCreateTest` 7、`SubsystemAuthorityTest` 21、`MatrixRoleSaveTest` 20、`SubsystemLevelTest` 8、
-  `SubsystemUpdateAuthorityTest` 4、`WindowUnitlessSystemTest` 4），全量 **1248 绿**（基线 1184）；9 个探针
+  创建弹窗四项初始角色，成功后直接进工作台；`SUBSYSTEM` 通知点击跳 `?section=matrix`。证据：新增 71 测试
+  （`SystemCreateTest` 10、`SubsystemAuthorityTest` 21、`MatrixRoleSaveTest` 24、`SubsystemLevelTest` 8、
+  `SubsystemUpdateAuthorityTest` 4、`WindowUnitlessSystemTest` 4），全量 **1255 绿**（基线 1184）；9 个探针
   双主题通过、0 console error；截图 `workspace-{light,dark}.png`、`matrix-authority-{light,dark}.png`。
   残留：单元创建/编辑仍 `setting:manage`；人员变更只通知不阻塞；部署状态 N 次 summary；`canEditWindow`
   是全局权限粗判（越权保存由 WindowService 拒绝）；单元新建按钮不做前端权限隐藏。
