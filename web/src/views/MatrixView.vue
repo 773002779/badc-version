@@ -218,9 +218,9 @@ const personLoading = ref(false)
 const personError = ref<string | null>(null)
 const personQueried = ref(false)
 
-/** One person may hold several roles in the same system; subsystem + role is the unique row key. */
+/** Several people may hold the same role in one system; subsystem + role + user is the unique row key. */
 function personRowKey(row: MatrixUserRowView): string {
-  return `${row.subsystemId}-${row.role}`
+  return `${row.subsystemId}-${row.role}-${row.userId}`
 }
 
 async function queryByPerson() {
@@ -303,7 +303,6 @@ onMounted(init)
             <span v-if="selectedSystem" class="weak small">
               系统 #{{ selectedSystem.id }} · {{ selectedSystem.name }}
             </span>
-            <span v-else class="weak small">选择系统后查看并维护其九角色成员。</span>
           </div>
 
           <div v-if="matrixError" class="matrix-error">
