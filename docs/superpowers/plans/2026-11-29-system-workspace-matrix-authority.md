@@ -213,13 +213,13 @@ public class SubsystemAuthority {
     }
 
     public void assertCanEditBaseInfo(long subsystemId) {
+        // Spec: ADMIN only backstops matrix personnel; base info is PRIMARY_OPS/OPS_MASTER.
         Set<SubsystemRole> held = heldRoles(subsystemId, UserContext.current().userId());
-        if (UserContext.current().hasRole(Roles.ADMIN)
-            || held.contains(SubsystemRole.PRIMARY_OPS) || held.contains(SubsystemRole.OPS_MASTER)) return;
+        if (held.contains(SubsystemRole.PRIMARY_OPS) || held.contains(SubsystemRole.OPS_MASTER)) return;
         throw forbidden("无权编辑该系统的基本信息", subsystemId);
     }
 
-    public void assertCanEditLevel(long subsystemId) { /* ADMIN 或 OPS_MASTER */ }
+    public void assertCanEditLevel(long subsystemId) { /* OPS_MASTER only */ }
 
     public CapabilitiesView capabilities(long subsystemId) { /* 按 mode 汇总 */ }
 }
@@ -414,8 +414,8 @@ git commit -m "feat: per-role matrix save with handover rules, audit and notific
 
 - [ ] **Step 1: 写失败测试**
 
-- `SubsystemLevelTest`：运维组长可改本系统级别并落库/审计；主运维改级别 40009；跨系统运维组长（无范围、无本系统角色）40009；`L4` 40000；ADMIN 可改。
-- `SubsystemUpdateAuthorityTest`：主运维/运维组长可 `PUT /subsystems/{id}`；无关用户 40009；ADMIN 可；请求体不再有 `level`，更新不改变级别。
+- `SubsystemLevelTest`：运维组长可改本系统级别并落库/审计；主运维改级别 40009；跨系统运维组长（无范围、无本系统角色）40009；`L4` 40000；ADMIN 改级别 40009（spec：ADMIN 只在矩阵人员兜底）。
+- `SubsystemUpdateAuthorityTest`：主运维/运维组长可 `PUT /subsystems/{id}`；无关用户 40009；ADMIN 40009；请求体不再有 `level`，更新不改变级别。
 - `WindowUnitlessSystemTest`：新建无单元系统，主运维之外由运维组长（本系统矩阵）保存系统窗口成功；无关者 40009。
 
 - [ ] **Step 2: 跑测试确认失败**
@@ -463,7 +463,7 @@ public ApiResponse<Void> level(@PathVariable long id, @Valid @RequestBody Update
 `WindowService.assertSaveInScope` 的 SUBSYSTEM 分支：
 
 ```java
-if (authority.isOpsMaster(scopeId) || authority.isAdmin()) return;
+if (authority.isOpsMaster(scopeId)) return;
 ScopeGuard.assertSubsystemInScope(scopeId, unitIdsOfSubsystem(scopeId));
 ```
 
