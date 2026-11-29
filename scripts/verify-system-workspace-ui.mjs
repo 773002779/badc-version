@@ -42,11 +42,14 @@ const SHOTS_FLAG = process.argv.indexOf('--shots')
 const SHOTS = SHOTS_FLAG > 0 ? resolve(process.argv[SHOTS_FLAG + 1]) : null
 
 const ALPHA = 96001
-const BETA = 96101
 const PUBLISH = 'PO-DEMO-WS-ALPHA'
 const CRID = 'CR-DEMO-WS-ALPHA'
 const FREEZE = 'WS-DEMO-封板'
 const SEED = process.env.WORKSPACE_SEED ?? 'scripts/demo-workspace.sql'
+
+/** The exact probe identities seeded by demo-workspace.sql (never a LIKE sweep). */
+const PROBE_USERS = ['ws-primary', 'ws-dev-lead', 'ws-ops-master', 'ws-dev', 'ws-other']
+const PROBE_USER_LIST = PROBE_USERS.map((id) => `'${id}'`).join(', ')
 
 const SECTIONS = [
   { key: 'overview', label: '概览' },
@@ -98,16 +101,18 @@ function cleanup() {
       'DELETE FROM window_exception WHERE window_id IN ' +
       "(SELECT id FROM release_window WHERE scope = 'SUBSYSTEM' AND scope_id IN (96001, 96101)); " +
       "DELETE FROM release_window WHERE scope = 'SUBSYSTEM' AND scope_id IN (96001, 96101); " +
+      "DELETE FROM audit_log WHERE scope_subsystem_id IN (96001, 96101) " +
+      "OR object_id IN ('96001', '96101'); " +
       "DELETE FROM release_order WHERE id = 96011 OR publish_no = 'PO-DEMO-WS-ALPHA'; " +
       'DELETE FROM release_item WHERE id = 96011; ' +
       'DELETE FROM release_task WHERE id = 96010; ' +
-      "DELETE FROM freeze_event WHERE id = 96012 OR reason LIKE 'WS-DEMO-%'; " +
+      "DELETE FROM freeze_event WHERE id = 96012 OR reason = 'WS-DEMO-封板'; " +
       'DELETE FROM subsystem_role WHERE subsystem_id IN (96001, 96101); ' +
       'DELETE FROM deploy_unit WHERE id IN (96002, 96102); ' +
       'DELETE FROM subsystem WHERE id IN (96001, 96101); ' +
-      "DELETE FROM user_role WHERE user_id LIKE 'ws-%'; " +
-      "DELETE FROM user_scope WHERE user_id LIKE 'ws-%'; " +
-      "DELETE FROM app_user WHERE id LIKE 'ws-%';",
+      `DELETE FROM user_role WHERE user_id IN (${PROBE_USER_LIST}); ` +
+      `DELETE FROM user_scope WHERE user_id IN (${PROBE_USER_LIST}); ` +
+      `DELETE FROM app_user WHERE id IN (${PROBE_USER_LIST});`,
     'cleanup'
   )
 }
@@ -128,16 +133,21 @@ async function open(page, path, theme) {
   })
 }
 
-async function clickButton(page, text) {
-  return page.evaluate((text) => {
-    const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-    const button = Array.from(document.querySelectorAll('button')).find(
-      (b) => clean(b.textContent) === text && b.getBoundingClientRect().width > 0
+/** Waits until some visible ElMessage contains `text`; false when it never appears. */
+async function waitMessage(page, text, timeout = 10000) {
+  try {
+    await page.waitForFunction(
+      (wanted) =>
+        Array.from(document.querySelectorAll('.el-message')).some(
+          (n) => n.getBoundingClientRect().width > 0 && (n.textContent ?? '').includes(wanted)
+        ),
+      { timeout, polling: 100 },
+      text
     )
-    if (!button) return false
-    button.click()
     return true
-  }, text)
+  } catch {
+    return false
+  }
 }
 
 async function clickMenuItem(page, label) {
@@ -210,6 +220,71 @@ async function pageTitle(page) {
   return flat(await page.evaluate(() => document.querySelector('.page-title')?.textContent))
 }
 
+/** Opens the matrix level editor and clicks the option whose exact label is `level`. */
+async function selectLevel(page, level) {
+  const opened = await page.evaluate(() => {
+    const wrapper = document.querySelector('.matrix-level-select .el-select__wrapper')
+    if (!wrapper) return false
+    wrapper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return true
+  })
+  if (!opened) return false
+  try {
+    await page.waitForFunction(
+      (wanted) =>
+        Array.from(document.querySelectorAll('.el-select-dropdown__item')).some(
+          (li) =>
+            li.getBoundingClientRect().width > 0 && (li.textContent ?? '').trim() === wanted
+        ),
+      { timeout: 8000, polling: 100 },
+      level
+    )
+  } catch {
+    return false
+  }
+  return page.evaluate((wanted) => {
+    const item = Array.from(document.querySelectorAll('.el-select-dropdown__item')).find(
+      (li) => li.getBoundingClientRect().width > 0 && (li.textContent ?? '').trim() === wanted
+    )
+    if (!item) return false
+    item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    item.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    item.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return true
+  }, level)
+}
+
+/** The level the editor currently displays (select label, not the empty raw input). */
+async function shownLevel(page) {
+  return page.evaluate(() => {
+    const select = document.querySelector('.matrix-level-select')
+    if (!select) return ''
+    const candidates = [
+      select.querySelector('input')?.value,
+      select.querySelector('.el-select__selected-item')?.textContent,
+      select.querySelector('.el-select__placeholder')?.textContent,
+      select.textContent
+    ]
+    for (const candidate of candidates) {
+      const text = (candidate ?? '').replace(/\s+/g, ' ').trim()
+      if (text) return text
+    }
+    return ''
+  })
+}
+
+/** The persisted level from GET /subsystems/{id} (the level endpoint's own read-back). */
+async function persistedLevel() {
+  const res = await fetch(`${BASE}/subsystems/${ALPHA}`, { headers: { 'X-User-Id': 'ws-ops-master' } })
+  const body = await res.json().catch(() => null)
+  if (!res.ok || !body || body.code !== 0) {
+    throw new Error(`GET subsystem failed: ${body?.message ?? `HTTP ${res.status}`}`)
+  }
+  return body.data?.level ?? null
+}
+
 /** The matrix panel's rows, config controls and reason texts for the current caller. */
 async function matrixState(page) {
   return page.evaluate(() => {
@@ -260,7 +335,6 @@ let failures = 0
 const lines = []
 let browser = null
 try {
-  seed()
   console.log('seeded: WS-ALPHA 96001 / WS-BETA 96101 + five probe identities')
   if (SHOTS) await mkdir(SHOTS, { recursive: true })
   browser = await puppeteer.launch({
@@ -312,14 +386,27 @@ try {
         releases: Array.from(document.querySelectorAll('.release-line')).map((n) =>
           clean(n.textContent)
         ),
-        missing: document.querySelectorAll('.missing-tags .el-tag').length
+        missing: document.querySelectorAll('.missing-tags .el-tag').length,
+        errorAlerts: document.querySelectorAll('.overview-grid .el-alert--error').length
       }
     })
     expect(overview.title.includes('WS-ALPHA'), `the overview title (${overview.title})`)
     expect(overview.text.includes('发版窗口'), 'the overview does not render 发版窗口')
+    // A configured, enabled window renders one of the two check verdicts; the absence of
+    // 「未配置」 alone would pass even for an unreadable/disabled window.
     expect(
-      !overview.text.includes('未配置（视为窗口外）') && !overview.text.includes('读取中'),
-      `the seeded release window was not rendered (${overview.text.slice(0, 200)})`
+      overview.text.includes('窗口内 · 免审批') ||
+        overview.text.includes('窗口外 · 需运维部门经理审批'),
+      `the seeded release window was not rendered as configured (${overview.text.slice(0, 200)})`
+    )
+    expect(
+      !overview.text.includes('未配置（视为窗口外）') &&
+        !overview.text.includes('限制已关闭（视为窗口内）'),
+      `the seeded release window is unconfigured or disabled (${overview.text.slice(0, 200)})`
+    )
+    expect(
+      overview.errorAlerts === 0,
+      `the overview rendered ${overview.errorAlerts} error alert(s) (${overview.text.slice(0, 200)})`
     )
     expect(
       overview.text.includes(FREEZE),
@@ -340,10 +427,8 @@ try {
     await page.waitForSelector('.section-menu', { timeout: 20000 })
     const sectionOk = {}
     for (const section of SECTIONS) {
-      sectionOk[section.key] = await clickMenuItem(page, section.label)
-      await waitSection(page, section.key)
       sectionOk[section.key] =
-        sectionOk[section.key] && (await waitSection(page, section.key))
+        (await clickMenuItem(page, section.label)) && (await waitSection(page, section.key))
       if (section.key === 'overview') {
         await page.waitForSelector('.overview-grid', { timeout: 15000 })
       } else if (section.key === 'resources') {
@@ -374,7 +459,6 @@ try {
     await page.waitForSelector('.section-menu', { timeout: 20000 })
     await page.waitForSelector('.section-body .el-table__row', { timeout: 20000 })
     const switched = await switchSystem(page, 'WS-BETA')
-    let switchedUrl = ''
     try {
       await page.waitForFunction(
         () =>
@@ -383,7 +467,7 @@ try {
         { timeout: 15000, polling: 100 }
       )
     } catch {
-      switchedUrl = page.url()
+      // The URL assertion below reports the actual location.
     }
     try {
       await page.waitForFunction(
@@ -409,7 +493,6 @@ try {
     )
     expect(afterSwitch.title.includes('WS-BETA'), `switching the system title (${afterSwitch.title})`)
     expect(afterSwitch.active === '部署单元', `the section after switching is ${afterSwitch.active}`)
-    expect(!switchedUrl || switchedUrl.includes('96101'), `switch URL (${switchedUrl})`)
 
     // ------------------------------------------------------- ws-primary authority
     await open(page, `/subsystems/${ALPHA}?section=matrix`, theme)
@@ -495,6 +578,57 @@ try {
       await sleep(350)
       await page.screenshot({ path: join(SHOTS, `matrix-authority-${theme}.png`) })
     }
+
+    // ------------------------------------------- level editor round-trip (L2 → L3 → L2)
+    // Presence of the controls is not enough: change the level, save through the UI, reload the
+    // section and assert the persisted value (the seed puts WS-ALPHA on L2), then restore it so a
+    // re-run starts from the same state even if the probe dies before its finally block.
+    let levelRoundTrip = false
+    try {
+      await page.waitForFunction(
+        () => (document.querySelector('.matrix-level-select')?.textContent ?? '').includes('L2'),
+        { timeout: 15000, polling: 100 }
+      )
+    } catch {
+      // The initial-value assertion below reports the actual value.
+    }
+    expect(
+      (await shownLevel(page)) === 'L2',
+      `the seeded level should load as L2 (${await shownLevel(page)})`
+    )
+    expect(await selectLevel(page, 'L3'), 'could not pick L3 in the level editor')
+    await sleep(250)
+    await page.click('.matrix-level-save')
+    expect(await waitMessage(page, '系统级别已保存'), 'the level save toast is missing')
+    await sleep(500)
+    expect(
+      (await persistedLevel()) === 'L3',
+      `the level change was not persisted (API level ${await persistedLevel()})`
+    )
+    await open(page, `/subsystems/${ALPHA}?section=matrix`, theme)
+    await page.waitForSelector('.matrix-level-select', { timeout: 20000 })
+    try {
+      await page.waitForFunction(
+        () => (document.querySelector('.matrix-level-select')?.textContent ?? '').includes('L3'),
+        { timeout: 15000, polling: 100 }
+      )
+    } catch {
+      // The reload assertion below reports the actual value.
+    }
+    expect(
+      (await shownLevel(page)) === 'L3',
+      `the level editor did not show the persisted L3 after reload (${await shownLevel(page)})`
+    )
+    expect(await selectLevel(page, 'L2'), 'could not restore L2 in the level editor')
+    await sleep(250)
+    await page.click('.matrix-level-save')
+    expect(await waitMessage(page, '系统级别已保存'), 'the level restore toast is missing')
+    await sleep(500)
+    expect(
+      (await persistedLevel()) === 'L2',
+      `the level restore did not persist L2 (API level ${await persistedLevel()})`
+    )
+    levelRoundTrip = true
 
     // ------------------------------------------------------- ws-dev-lead: product/dev/test
     await setUser(page, 'ws-dev-lead')
@@ -598,7 +732,7 @@ try {
       `workspace-${theme}: title=${overview.title} sections=${SECTIONS.every((s) => sectionOk[s.key])} ` +
         `switch=${afterSwitch.title}/units overview=${overview.releases.length} ` +
         `freeze=${overview.text.includes(FREEZE)} primary=${JSON.stringify(modesOf(primary))} ` +
-        `opsMaster=${opsMaster.levelSelect}/${opsMaster.windowSave} ` +
+        `opsMaster=${opsMaster.levelSelect}/${opsMaster.windowSave}/${levelRoundTrip} ` +
         `devLead=${JSON.stringify(modesOf(devLead))} dev=${JSON.stringify(modesOf(dev))} ` +
         `create=${primaryCreate}/${other.create} errors=${errors.length}`
     )

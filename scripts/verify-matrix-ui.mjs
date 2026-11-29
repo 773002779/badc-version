@@ -8,6 +8,10 @@
 //   * a real UI add (mx-dev-2 under DEV) + that row's 保存 writes through
 //     PUT /api/v1/matrix/95001/roles/DEV {userIds}; the API read-back contains the person and the
 //     page reloads from the server;
+//   * the same save leaves the delivery side effects: GET /api/v1/audit answers a new
+//     RESOURCE_UPDATE/SUBSYSTEM row naming the DEV role change, and GET /api/v1/notifications
+//     holds a new MATRIX_CHANGED/SUBSYSTEM row (objectId 95001, body naming 研发 + mx-dev-2) for
+//     each member of (before ∪ after) − actor (mx-dev, mx-dev-2) but not for the actor `dev`;
 //   * adding a second PRIMARY_OPS and saving answers 40002 with the backend's 「主运维」 message,
 //     and the stored matrix still has only the first primary ops (the rejected save wrote nothing);
 //   * 按人：querying the demo 工号 mx-test hits the demo system row;
@@ -81,10 +85,27 @@ function seed() {
   }
 }
 
+/** The exact probe identities seeded by demo-matrix.sql (never a LIKE sweep). */
+const PROBE_USERS = [
+  'mx-pm',
+  'mx-product',
+  'mx-dev-lead',
+  'mx-dev',
+  'mx-dev-2',
+  'mx-test',
+  'mx-ops-lead',
+  'mx-ops-master',
+  'mx-primary',
+  'mx-primary-2',
+  'mx-viewer'
+]
+const PROBE_USER_LIST = PROBE_USERS.map((id) => `'${id}'`).join(', ')
+
 /** Deletes exactly the demo rows; safe when a theme failed half-way. */
 function cleanup() {
   runSql(
     "DELETE FROM audit_log WHERE scope_subsystem_id = 95001 OR object_id = '95001'; " +
+      "DELETE FROM notification WHERE object_type = 'SUBSYSTEM' AND object_id = '95001'; " +
       'DELETE FROM approval WHERE order_id = 95011; ' +
       'DELETE FROM admission_snapshot WHERE item_id = 95011; ' +
       'DELETE FROM pipeline_instance WHERE order_id = 95011; ' +
@@ -95,9 +116,9 @@ function cleanup() {
       'DELETE FROM subsystem_role WHERE subsystem_id = 95001; ' +
       'DELETE FROM deploy_unit WHERE id = 95002; ' +
       'DELETE FROM subsystem WHERE id = 95001; ' +
-      "DELETE FROM user_role WHERE user_id LIKE 'mx-%'; " +
-      "DELETE FROM user_scope WHERE user_id LIKE 'mx-%'; " +
-      "DELETE FROM app_user WHERE id LIKE 'mx-%';",
+      `DELETE FROM user_role WHERE user_id IN (${PROBE_USER_LIST}); ` +
+      `DELETE FROM user_scope WHERE user_id IN (${PROBE_USER_LIST}); ` +
+      `DELETE FROM app_user WHERE id IN (${PROBE_USER_LIST});`,
     'cleanup'
   )
 }
@@ -111,6 +132,31 @@ async function fetchMatrix() {
     throw new Error(`GET matrix failed: ${body?.message ?? `HTTP ${res.status}`}`)
   }
   return body.data
+}
+
+/** One GET as `userId`, unwrapped; throws on any non-zero code. */
+async function apiGet(path, userId) {
+  const res = await fetch(`${BASE}${path}`, { headers: { 'X-User-Id': userId } })
+  const body = await res.json().catch(() => null)
+  if (!res.ok || !body || body.code !== 0) {
+    throw new Error(`GET ${path} as ${userId} failed: ${body?.message ?? `HTTP ${res.status}`}`)
+  }
+  return body.data
+}
+
+/** The newest notification id already in the recipient's inbox (0 when empty). */
+async function newestNotificationId(userId) {
+  const page = await apiGet('/api/v1/notifications?page=1&size=100', userId)
+  return (page.records ?? []).reduce((max, row) => Math.max(max, row.id ?? 0), 0)
+}
+
+/** The newest audit id of the demo subsystem's RESOURCE_UPDATE rows (0 when empty). */
+async function newestMatrixAuditId() {
+  const page = await apiGet(
+    `/api/v1/audit?objectType=SUBSYSTEM&objectId=${SUBSYSTEM}&action=RESOURCE_UPDATE&page=1&size=100`,
+    ADMIN
+  )
+  return (page.records ?? []).reduce((max, row) => Math.max(max, row.id ?? 0), 0)
 }
 
 async function submitProd() {
@@ -346,6 +392,13 @@ try {
       (await page.$('.matrix-save-DEV')) !== null,
       'the DEV row save button was not found'
     )
+    // Side-effect baselines: the save must create new audit and notification rows, so an old
+    // row from an earlier run can never satisfy the assertions below.
+    const notificationBaseline = {}
+    for (const userId of ['mx-dev', 'mx-dev-2', ADMIN]) {
+      notificationBaseline[userId] = await newestNotificationId(userId)
+    }
+    const auditBaseline = await newestMatrixAuditId()
     await page.click('.matrix-save-DEV')
     expect(await waitMessage(page, '研发已保存'), 'the save success toast is missing')
     await sleep(700)
@@ -370,6 +423,87 @@ try {
     expect(
       savedMatrix.some((row) => row.role === 'DEV' && row.userId === 'mx-dev-2'),
       'the API read-back lacks DEV/mx-dev-2'
+    )
+
+    // ------------------------- ②b the save wrote one audit row and notified (before ∪ after) − actor
+    const auditPage = await apiGet(
+      `/api/v1/audit?objectType=SUBSYSTEM&objectId=${SUBSYSTEM}&action=RESOURCE_UPDATE&page=1&size=100`,
+      ADMIN
+    )
+    const parseJson = (text) => {
+      try {
+        return JSON.parse(text ?? 'null')
+      } catch {
+        return null
+      }
+    }
+    const roleAudit = (auditPage.records ?? []).find((row) => {
+      if (
+        !(row.id > auditBaseline) ||
+        row.action !== 'RESOURCE_UPDATE' ||
+        row.objectType !== 'SUBSYSTEM' ||
+        String(row.objectId) !== String(SUBSYSTEM)
+      ) {
+        return false
+      }
+      const before = parseJson(row.before)
+      const after = parseJson(row.after)
+      return (
+        before?.role === 'DEV' &&
+        after?.role === 'DEV' &&
+        (before.userIds ?? []).includes('mx-dev') &&
+        (after.userIds ?? []).includes('mx-dev-2')
+      )
+    })
+    expect(
+      Boolean(roleAudit),
+      `no new RESOURCE_UPDATE audit row for subsystem ${SUBSYSTEM} with the DEV role change ` +
+        `(newest id ${auditBaseline}; got ${JSON.stringify((auditPage.records ?? []).slice(0, 3))})`
+    )
+    expect(
+      roleAudit?.actor === ADMIN,
+      `the audit row actor is ${roleAudit?.actor} (expected ${ADMIN})`
+    )
+    expect(
+      String(roleAudit?.summary ?? '').includes('研发'),
+      `the audit row summary does not name the role (${roleAudit?.summary})`
+    )
+
+    // (before ∪ after) − actor = {mx-dev (lost), mx-dev-2 (gained)}; the actor `dev` gets none.
+    const noticeFound = {}
+    for (const recipient of ['mx-dev', 'mx-dev-2']) {
+      const inbox = await apiGet('/api/v1/notifications?page=1&size=100', recipient)
+      const notice = (inbox.records ?? []).find(
+        (row) =>
+          row.id > notificationBaseline[recipient] &&
+          row.eventKey === 'MATRIX_CHANGED' &&
+          row.objectType === 'SUBSYSTEM' &&
+          String(row.objectId) === String(SUBSYSTEM) &&
+          String(row.body ?? '').includes('研发') &&
+          String(row.body ?? '').includes('mx-dev-2')
+      )
+      noticeFound[recipient] = Boolean(notice)
+      expect(
+        Boolean(notice),
+        `no new MATRIX_CHANGED/SUBSYSTEM notification for ${recipient} mentioning ` +
+          `研发/mx-dev-2 (newest id ${notificationBaseline[recipient]}; ` +
+          `got ${JSON.stringify((inbox.records ?? []).slice(0, 3))})`
+      )
+      expect(
+        String(notice?.title ?? '').includes('研发'),
+        `the ${recipient} notification title does not name the role (${notice?.title})`
+      )
+    }
+    const actorInbox = await apiGet('/api/v1/notifications?page=1&size=100', ADMIN)
+    const actorNotice = (actorInbox.records ?? []).find(
+      (row) =>
+        row.id > notificationBaseline[ADMIN] &&
+        row.eventKey === 'MATRIX_CHANGED' &&
+        String(row.objectId) === String(SUBSYSTEM)
+    )
+    expect(
+      !actorNotice,
+      `the acting user ${ADMIN} must not be notified of their own matrix change (${actorNotice?.title})`
     )
 
     // ------------------------------------------------ ③ second PRIMARY_OPS -> 40002
@@ -493,6 +627,7 @@ try {
     lines.push(
       `matrix-${theme}: rows=${initialRows.length} labels=${labels.join('/')} ` +
         `members=${initialMembers.length} save=${savedMatrix.some((r) => r.role === 'DEV' && r.userId === 'mx-dev-2')} ` +
+        `audit=${Boolean(roleAudit)} notices=${noticeFound['mx-dev']}/${noticeFound['mx-dev-2']} ` +
         `conflict=${conflictShown} primaries=${primaries.length} ` +
         `byPerson=${personText.includes('DEMO-MATRIX-SYS')} ` +
         `submit=${submit.body?.code}:${(submit.body?.message ?? '').includes('备运维')} ` +

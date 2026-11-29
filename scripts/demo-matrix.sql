@@ -38,6 +38,7 @@ SET @now := UTC_TIMESTAMP(3);
 -- 1. Remove previous demo rows (children first; the audit rows of the probe's own matrix saves
 --    stay behind because the table is append-only in normal operation, so delete them here too).
 DELETE FROM audit_log WHERE scope_subsystem_id = @subsys OR object_id = '95001';
+DELETE FROM notification WHERE object_type = 'SUBSYSTEM' AND object_id = '95001';
 DELETE FROM approval WHERE order_id = @order;
 DELETE FROM admission_snapshot WHERE item_id = @item;
 DELETE FROM pipeline_instance WHERE order_id = @order;
@@ -48,9 +49,15 @@ DELETE FROM release_task WHERE id = @task;
 DELETE FROM subsystem_role WHERE subsystem_id = @subsys;
 DELETE FROM deploy_unit WHERE id = @unit;
 DELETE FROM subsystem WHERE id = @subsys;
-DELETE FROM user_role WHERE user_id LIKE 'mx-%';
-DELETE FROM user_scope WHERE user_id LIKE 'mx-%';
-DELETE FROM app_user WHERE id LIKE 'mx-%';
+DELETE FROM user_role WHERE user_id IN
+  ('mx-pm', 'mx-product', 'mx-dev-lead', 'mx-dev', 'mx-dev-2', 'mx-test',
+   'mx-ops-lead', 'mx-ops-master', 'mx-primary', 'mx-primary-2', 'mx-viewer');
+DELETE FROM user_scope WHERE user_id IN
+  ('mx-pm', 'mx-product', 'mx-dev-lead', 'mx-dev', 'mx-dev-2', 'mx-test',
+   'mx-ops-lead', 'mx-ops-master', 'mx-primary', 'mx-primary-2', 'mx-viewer');
+DELETE FROM app_user WHERE id IN
+  ('mx-pm', 'mx-product', 'mx-dev-lead', 'mx-dev', 'mx-dev-2', 'mx-test',
+   'mx-ops-lead', 'mx-ops-master', 'mx-primary', 'mx-primary-2', 'mx-viewer');
 
 -- 2. The demo people (inactive members are not assignable; all are ACTIVE here).
 INSERT INTO app_user (id, name, status, created_at)

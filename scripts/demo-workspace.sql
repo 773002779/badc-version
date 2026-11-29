@@ -52,15 +52,20 @@ DELETE FROM release_window
 DELETE FROM release_order WHERE id = @order OR publish_no = @publish;
 DELETE FROM release_item WHERE id = @item;
 DELETE FROM release_task WHERE id = @task;
-DELETE FROM freeze_event WHERE id = @freeze OR reason LIKE 'WS-DEMO-%';
+DELETE FROM freeze_event WHERE id = @freeze OR reason = 'WS-DEMO-封板';
+DELETE FROM audit_log
+ WHERE scope_subsystem_id IN (@alpha, @beta) OR object_id IN ('96001', '96101');
 
 DELETE FROM subsystem_role WHERE subsystem_id IN (@alpha, @beta);
 DELETE FROM deploy_unit WHERE id IN (@alphaUnit, @betaUnit);
 DELETE FROM subsystem WHERE id IN (@alpha, @beta);
 
-DELETE FROM user_role WHERE user_id LIKE 'ws-%';
-DELETE FROM user_scope WHERE user_id LIKE 'ws-%';
-DELETE FROM app_user WHERE id LIKE 'ws-%';
+DELETE FROM user_role WHERE user_id IN
+  ('ws-primary', 'ws-dev-lead', 'ws-ops-master', 'ws-dev', 'ws-other');
+DELETE FROM user_scope WHERE user_id IN
+  ('ws-primary', 'ws-dev-lead', 'ws-ops-master', 'ws-dev', 'ws-other');
+DELETE FROM app_user WHERE id IN
+  ('ws-primary', 'ws-dev-lead', 'ws-ops-master', 'ws-dev', 'ws-other');
 
 -- 2. The probe identities. ALL scope only widens data visibility; authority still comes from
 --    the platform roles and the duty matrix. Only ws-primary holds system:create (OPS, V40).

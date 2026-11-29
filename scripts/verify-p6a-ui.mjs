@@ -9,8 +9,9 @@
 //   * LIB release PO-DEMO-LIB: exactly three steps 构建 / 安全检测 / 入库, the three artifact checks,
 //     the 豁免入库 marker and no 生产准入 / 验证 / 测试人员 / 回滚; 发布记录 lists both executions
 //     (DONE and the FAILED ENGINE_UNAVAILABLE run);
-//   * the 新建部署单元 form hides the coordinates for UNIT, shows two required fields for LIB and
-//     rejects a blank / badly formatted coordinate before the request;
+//   * the 新建部署单元 form (system workspace `?section=units`) hides the coordinates for UNIT,
+//     shows two required fields for LIB and rejects a blank / badly formatted coordinate before
+//     the request;
 //   * 0 console errors.
 //
 //   node scripts/verify-p6a-ui.mjs http://127.0.0.1:5173
@@ -388,16 +389,20 @@ try {
     expect(recordText.includes('失败'), 'records missing the FAILED status label')
 
     // ------------------------------------- create dialog: LIB coordinates required/checked
-    await open(page, '/subsystems/2', theme)
-    await waitPage(page, '', '.grid')
+    // The workspace renders the unit list (and its 新建部署单元 action) in `?section=units`; the
+    // old `.grid` system-detail block no longer exists.
+    await open(page, '/subsystems/2?section=units', theme)
+    await waitPage(page, '', '.section-body')
     await page.waitForFunction(
       () =>
-        Array.from(document.querySelectorAll('.page-actions button')).some(
-          (b) => (b.textContent ?? '').trim() === '新建部署单元'
+        Array.from(document.querySelectorAll('.section-body button')).some(
+          (b) =>
+            (b.textContent ?? '').trim() === '新建部署单元' &&
+            b.getBoundingClientRect().width > 0
         ),
       { timeout: 20000 }
     )
-    await clickByText(page, '.page-actions button', '新建部署单元')
+    await clickByText(page, '.section-body button', '新建部署单元')
     await sleep(500)
     const createDialog = await visibleDialog(page, '新建部署单元')
     expect(!!createDialog, 'create dialog did not open')

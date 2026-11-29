@@ -2,7 +2,8 @@
 // subsystem 2 of the dev database (the probe's own override row is inserted and finally deleted,
 // so it is safe to re-run):
 //
-//   * the system detail page renders the 「CODING 连接覆盖」 block (未配置 while no override row
+//   * the system workspace's 「研发协同源」 section (`/subsystems/2?section=resources`, where the
+//     CODING block moved) renders the 「CODING 连接覆盖」 block (未配置 while no override row
 //     exists) with three fields (地址 / 团队 / 凭证 — 项目已由系统绑定接管) and the
 //     GLOBAL→系统 resolution copy; neither a 「项目」 label nor a project placeholder is rendered;
 //   * a real save (PUT body without `project`) writes the SUBSYSTEM override through
@@ -50,7 +51,8 @@ function clearOverride() {
     '--host=127.0.0.1',
     '--user=root',
     '--database=release_pipeline',
-    '--execute=DELETE FROM coding_conn WHERE scope=\'SUBSYSTEM\';'
+    // Only subsystem 2 is the probe target: a developer's overrides on other systems stay put.
+    `--execute=DELETE FROM coding_conn WHERE scope='SUBSYSTEM' AND subsystem_id=${SUBSYSTEM};`
   ])
   if (res.error || res.status !== 0) {
     throw new Error(`cannot clear the override: ${res.stderr || res.error?.message}`)
@@ -143,7 +145,7 @@ try {
     await setUser(page, ADMIN)
 
     // ------------------------------------------------ the block renders unconfigured
-    await open(page, `/subsystems/${SUBSYSTEM}`, theme)
+    await open(page, `/subsystems/${SUBSYSTEM}?section=resources`, theme)
     await page.waitForSelector('.coding-override', { timeout: 20000 })
     await sleep(400)
     const before = await page.evaluate(() => {

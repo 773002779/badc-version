@@ -77,10 +77,20 @@ function resetDemoUnitLevel() {
   }
 }
 
-/** Removes the system a theme just created (the finally block has the same LIKE sweep). */
+/**
+ * Removes the system a theme just created together with everything the create path wrote for it:
+ * the creator's PRIMARY_OPS matrix row (V40), its audit row, then the subsystem itself.
+ */
 function deleteProbeSubsystem(name) {
   const safe = name.replace(/'/g, "''")
-  const res = mysql(`DELETE FROM subsystem WHERE name = '${safe}';`)
+  const res = mysql(
+    `DELETE FROM audit_log WHERE scope_subsystem_id IN ` +
+      `(SELECT id FROM subsystem WHERE name = '${safe}') ` +
+      `OR object_id IN (SELECT CAST(id AS CHAR) FROM subsystem WHERE name = '${safe}'); ` +
+      `DELETE FROM subsystem_role WHERE subsystem_id IN ` +
+      `(SELECT id FROM subsystem WHERE name = '${safe}'); ` +
+      `DELETE FROM subsystem WHERE name = '${safe}';`
+  )
   if (res.error || res.status !== 0) {
     throw new Error(`probe subsystem delete failed: ${res.stderr || res.error?.message}`)
   }
@@ -89,7 +99,15 @@ function deleteProbeSubsystem(name) {
 function cleanup() {
   const res = mysql(
     'DELETE FROM deploy_unit WHERE id = 92001; ' +
-    'DELETE FROM subsystem_role WHERE subsystem_id = 92001; ' +
+    // Every matrix row these probe-only identities ever got (including the PRIMARY_OPS row the
+    // create path writes on each PROBE-ATTRS-* system) is probe data; no FK cascades them, so
+    // they are deleted before the subsystems themselves.
+    "DELETE FROM subsystem_role WHERE user_id IN ('attrs-primary', 'attrs-ops-master', 'attrs-creator'); " +
+    "DELETE FROM subsystem_role WHERE subsystem_id = 92001 OR subsystem_id IN " +
+    "(SELECT id FROM subsystem WHERE name LIKE 'PROBE-ATTRS-%'); " +
+    "DELETE FROM audit_log WHERE scope_unit_id = 92001 OR scope_subsystem_id = 92001 " +
+    "OR object_id = '92001' OR scope_subsystem_id IN " +
+    "(SELECT id FROM subsystem WHERE name LIKE 'PROBE-ATTRS-%'); " +
     'DELETE FROM subsystem WHERE id = 92001; ' +
     "DELETE FROM subsystem WHERE name LIKE 'PROBE-ATTRS-%'; " +
     "DELETE FROM app_dict WHERE dict_type = 'BUSINESS_LINE' AND code IN ('SHOPPING', 'LEGACY'); " +

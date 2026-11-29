@@ -23,7 +23,18 @@ SET @now := UTC_TIMESTAMP(3);
 -- 1. Remove previous demo rows (the unit first, then the subsystem, then the dict entry).
 DELETE FROM deploy_unit WHERE id = @unit;
 DELETE FROM subsystem_role WHERE subsystem_id = @subsys;
+-- Every row these probe-only identities hold is probe data (including PRIMARY_OPS rows the create
+-- path wrote on now-deleted PROBE-ATTRS-* systems); no FK cascades them.
+DELETE FROM subsystem_role WHERE user_id IN ('attrs-primary', 'attrs-ops-master', 'attrs-creator');
+-- Systems a failed probe run created: the create path inserts PRIMARY_OPS for the creator, so the
+-- matrix rows must go before the subsystems (there is no FK to cascade them).
+DELETE FROM subsystem_role WHERE subsystem_id IN
+  (SELECT id FROM subsystem WHERE name LIKE 'PROBE-ATTRS-%');
+DELETE FROM audit_log
+ WHERE scope_unit_id = @unit OR scope_subsystem_id = @subsys OR object_id = '92001'
+    OR scope_subsystem_id IN (SELECT id FROM subsystem WHERE name LIKE 'PROBE-ATTRS-%');
 DELETE FROM subsystem WHERE id = @subsys;
+DELETE FROM subsystem WHERE name LIKE 'PROBE-ATTRS-%';
 DELETE FROM app_dict WHERE dict_type = 'BUSINESS_LINE' AND code IN ('SHOPPING', 'LEGACY');
 DELETE FROM user_role WHERE user_id IN ('attrs-primary', 'attrs-ops-master', 'attrs-creator');
 DELETE FROM user_scope WHERE user_id IN ('attrs-primary', 'attrs-ops-master', 'attrs-creator');

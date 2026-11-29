@@ -2,8 +2,9 @@
 // both themes, against the dev database. `scripts/demo-coding-authority.sql` seeds the probe
 // rows (system 94001 with coding_project = NULL, unit 94002) and the finally block deletes them.
 //
-//   * the system detail's 「CODING 连接覆盖」 block has exactly three inputs (address / team /
-//     credential) — the project input is gone;
+//   * the system workspace's 「研发协同源」 section (`/subsystems/94001?section=resources`, where
+//     the CODING block moved) has exactly three inputs (address / team / credential) — the
+//     project input is gone;
 //   * with the system unbound, opening the unit detail makes the task-candidate query fail with
 //     the binding message 「请先在系统上绑定 CODING 项目」 (page hint + API 40000);
 //   * after binding coding_project = 'proj-x', the query no longer fails with the binding
@@ -167,7 +168,7 @@ try {
     await setUser(page, ADMIN)
 
     // ------------------------------------ ① the override block has no project input
-    await open(page, `/subsystems/${SUBSYSTEM}`, theme)
+    await open(page, `/subsystems/${SUBSYSTEM}?section=resources`, theme)
     await page.waitForSelector('.coding-override', { timeout: 20000 })
     await sleep(500)
     const block = await page.evaluate(() => {
