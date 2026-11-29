@@ -98,6 +98,7 @@ class AuditWiringTest {
         AuditFixtures.clean(jdbc);
         InMemoryDistributedLock.clearAllLeases();
         subsystem = AuditFixtures.givenSubsystem(jdbc, "AUD-SYS", AuditFixtures.USER);
+        AuditFixtures.givenCompleteMatrix(jdbc, subsystem);
         unit = AuditFixtures.givenUnit(jdbc, subsystem, "aud-unit", AuditFixtures.USER);
         task = AuditFixtures.givenTask(jdbc, subsystem, "AUD-TASK", AuditFixtures.USER);
     }

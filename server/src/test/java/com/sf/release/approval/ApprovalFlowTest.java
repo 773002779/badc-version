@@ -1,5 +1,6 @@
 package com.sf.release.approval;
 
+import com.sf.release.domain.matrix.SubsystemRole;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,6 +13,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Locale;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -72,6 +74,8 @@ class ApprovalFlowTest {
         givenMatrixRole(DEV_LEAD, "DEV_LEAD");
 
         subsystemId = givenSubsystem("AP-SYS");
+        // The submit-prod under test runs the nine-role completeness gate against this subsystem.
+        givenCompleteMatrix(subsystemId);
         unitId = givenUnit(subsystemId, "ap-unit");
         long taskId = givenTask(subsystemId, "AP-TASK");
         itemId = givenItem(taskId, unitId);
@@ -377,6 +381,14 @@ class ApprovalFlowTest {
             "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
         jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
             matrixSystem, userId, role);
+    }
+
+    /** One holder per nine roles on the releasing subsystem: the completeness gate's precondition. */
+    private void givenCompleteMatrix(long subsystemId) {
+        for (SubsystemRole role : SubsystemRole.values()) {
+            jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+                subsystemId, "ap-mx-" + role.name().toLowerCase(Locale.ROOT), role.name());
+        }
     }
 
     private long givenSubsystem(String name) {

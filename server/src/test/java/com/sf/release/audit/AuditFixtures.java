@@ -1,5 +1,6 @@
 package com.sf.release.audit;
 
+import com.sf.release.domain.matrix.SubsystemRole;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.sql.Timestamp;
@@ -48,6 +49,7 @@ final class AuditFixtures {
         jdbc.update("DELETE FROM window_exception");
         jdbc.update("DELETE FROM window_rule");
         jdbc.update("DELETE FROM release_window");
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM subsystem");
         jdbc.update("DELETE FROM user_scope");
         jdbc.update("DELETE FROM user_role");
@@ -67,6 +69,15 @@ final class AuditFixtures {
             + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, owner);
         Long id = jdbc.queryForObject("SELECT id FROM subsystem WHERE name = ?", Long.class, name);
         return id == null ? 0L : id;
+    }
+
+    /** One holder per nine duty-matrix roles: the precondition of every submit-prod trigger test. */
+    static void givenCompleteMatrix(JdbcTemplate jdbc, long subsystemId) {
+        for (SubsystemRole role : SubsystemRole.values()) {
+            jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+                subsystemId, "aud-mx-" + role.name().toLowerCase(java.util.Locale.ROOT),
+                role.name());
+        }
     }
 
     static long givenUnit(JdbcTemplate jdbc, long subsystemId, String name, String owner) {

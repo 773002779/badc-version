@@ -30,4 +30,13 @@ public interface SubsystemRoleMapper extends BaseMapper<SubsystemRolePO> {
     @Select("SELECT * FROM subsystem_role WHERE user_id = #{userId}"
         + " ORDER BY subsystem_id, role, id")
     List<SubsystemRolePO> selectByUser(@Param("userId") String userId);
+
+    /**
+     * Whether {@code role} is staffed on {@code subsystemId} at all. The nine-role completeness gate
+     * of the production submission only asks "at least one holder", never "how many".
+     */
+    @Select("SELECT EXISTS(SELECT 1 FROM subsystem_role"
+        + " WHERE subsystem_id = #{subsystemId} AND role = #{role})")
+    boolean existsBySubsystemAndRole(@Param("subsystemId") long subsystemId,
+                                     @Param("role") String role);
 }

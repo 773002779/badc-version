@@ -1,5 +1,6 @@
 package com.sf.release.admission;
 
+import com.sf.release.domain.matrix.SubsystemRole;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,6 +12,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
+import java.util.Locale;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -83,6 +85,9 @@ class AdmissionControllerTest {
         givenMatrixRole(OUTSIDER, "DEV_LEAD");
 
         subsystemId = givenSubsystem("AC-SYS");
+        // The submission's nine-role completeness gate reads this subsystem, not the unit-less
+        // subsystems that grant DEV_LEAD above.
+        givenCompleteMatrix(subsystemId);
         unitId = givenUnit(subsystemId, "ac-unit");
         long taskId = givenTask(subsystemId, "AC-TASK");
         itemId = givenItem(taskId, unitId);
@@ -381,6 +386,14 @@ class AdmissionControllerTest {
             "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
         jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
             matrixSystem, userId, role);
+    }
+
+    /** One holder per nine roles on the releasing subsystem: the completeness gate's precondition. */
+    private void givenCompleteMatrix(long subsystemId) {
+        for (SubsystemRole role : SubsystemRole.values()) {
+            jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+                subsystemId, "ac-mx-" + role.name().toLowerCase(Locale.ROOT), role.name());
+        }
     }
 
     private void givenUser(String userId, String... roles) {

@@ -12,6 +12,7 @@ import com.sf.release.application.WindowService;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
 import com.sf.release.common.security.Permissions;
+import com.sf.release.domain.matrix.SubsystemRole;
 import com.sf.release.domain.task.ItemEvent;
 import com.sf.release.infra.security.TestUserContext;
 import org.junit.jupiter.api.AfterEach;
@@ -91,6 +92,8 @@ class AdmissionServiceTest {
             Permissions.CONTROL_FREEZE, Permissions.CONTROL_UNFREEZE));
 
         subsystemId = givenSubsystem("AD-SYS");
+        // The nine-role completeness gate reads this subsystem's duty matrix on every submission.
+        givenCompleteMatrix(subsystemId);
         unitId = givenUnit(subsystemId, "ad-unit");
         taskId = givenTask(subsystemId, "AD-TASK");
         itemId = givenItem("GATE_PENDING", "TEST_PASS", "ad-tester");
@@ -553,6 +556,15 @@ class AdmissionServiceTest {
             + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, USER);
         Long id = jdbc.queryForObject("SELECT id FROM subsystem WHERE name = ?", Long.class, name);
         return id == null ? 0L : id;
+    }
+
+    /** One holder per nine roles: submissions are only gated by completeness, not by who holds them. */
+    private void givenCompleteMatrix(long subsystemId) {
+        for (SubsystemRole role : SubsystemRole.values()) {
+            jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+                subsystemId, "ad-mx-" + role.name().toLowerCase(java.util.Locale.ROOT),
+                role.name());
+        }
     }
 
     private long givenUnit(long subsystemId, String name) {

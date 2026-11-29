@@ -9,11 +9,13 @@ import com.sf.release.common.security.Permissions;
 import com.sf.release.domain.admission.AdmissionDecision;
 import com.sf.release.domain.approval.ApprovalRole;
 import com.sf.release.domain.audit.AuditAction;
+import com.sf.release.domain.matrix.SubsystemRole;
 import com.sf.release.domain.task.ItemEvent;
 import com.sf.release.domain.task.ItemStatus;
 import com.sf.release.infra.repo.AdmissionSnapshotMapper;
 import com.sf.release.infra.repo.ReleaseItemMapper;
 import com.sf.release.infra.repo.ReleaseOrderMapper;
+import com.sf.release.infra.repo.SubsystemRoleMapper;
 import com.sf.release.infra.repo.po.AdmissionSnapshotPO;
 import com.sf.release.infra.repo.po.ReleaseItemPO;
 import com.sf.release.infra.repo.po.ReleaseOrderPO;
@@ -27,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +72,7 @@ public class SubmitProdService {
     private final ReleaseOrderMapper orderMapper;
     private final ReleaseItemMapper itemMapper;
     private final AdmissionSnapshotMapper snapshotMapper;
+    private final SubsystemRoleMapper subsystemRoles;
     private final AdmissionService admissionService;
     private final ApprovalService approvalService;
     private final ItemTransitions transitions;
@@ -78,6 +82,7 @@ public class SubmitProdService {
     public SubmitProdService(ReleaseOrderMapper orderMapper,
                              ReleaseItemMapper itemMapper,
                              AdmissionSnapshotMapper snapshotMapper,
+                             SubsystemRoleMapper subsystemRoles,
                              AdmissionService admissionService,
                              ApprovalService approvalService,
                              ItemTransitions transitions,
@@ -86,6 +91,7 @@ public class SubmitProdService {
         this.orderMapper = orderMapper;
         this.itemMapper = itemMapper;
         this.snapshotMapper = snapshotMapper;
+        this.subsystemRoles = subsystemRoles;
         this.admissionService = admissionService;
         this.approvalService = approvalService;
         this.transitions = transitions;
@@ -116,6 +122,7 @@ public class SubmitProdService {
         }
         AdmissionPlan plan = admissionService.plan(order.getId(), plannedReleaseTime, oaTicketNo);
         requireAdmitted(plan);
+        requireCompleteMatrix(plan.subsystemId());
         writeOrder(order, plan);
         long snapshotId = writeSnapshot(order.getId(), item.getId(), plan, user.userId());
         applySubmit(item.getId(), plan.decision().requiredRoles());
@@ -167,6 +174,7 @@ public class SubmitProdService {
         String oa = trimToNull(oaTicketNo) == null ? order.getOaTicketNo() : oaTicketNo;
         AdmissionPlan plan = admissionService.plan(order.getId(), planned, oa);
         requireAdmitted(plan);
+        requireCompleteMatrix(plan.subsystemId());
         applyTransition(item.getId(), ItemEvent.RESUBMIT);
         writeOrder(order, plan);
         long snapshotId = writeSnapshot(order.getId(), item.getId(), plan, user.userId());
@@ -389,6 +397,29 @@ public class SubmitProdService {
         payload.put("steps", AdmissionView.stepPayloads(decision));
         payload.put("nextAction", decision.nextAction());
         throw new BizException(error, String.join("；", decision.reasons()), payload);
+    }
+
+    /**
+     * Refuses a submission whose subsystem does not staff all nine duty-matrix roles (design
+     * §「职责矩阵」): every role needs at least one holder before a release may enter production, so a
+     * release never reaches approvers or operations for a system whose people are not configured.
+     * The matrix is per subsystem and the 发布单 carries exactly one 变更项 (= one unit), so the
+     * unit's subsystem is the whole question.
+     *
+     * <p>The gate is a 40000 with the missing roles by their Chinese labels, written after the
+     * admission judgement: a release that fails the gate, the OA ticket or the window answers that
+     * first, and the matrix is the last "is the paperwork ready" check before any write.
+     */
+    private void requireCompleteMatrix(long subsystemId) {
+        List<String> missing = Arrays.stream(SubsystemRole.values())
+            .filter(role -> !subsystemRoles.existsBySubsystemAndRole(subsystemId, role.name()))
+            .map(SubsystemRole::label)
+            .toList();
+        if (!missing.isEmpty()) {
+            throw new BizException(BizError.PARAM_INVALID,
+                "发布前请补全该系统的常用角色（职责矩阵）：" + String.join("、", missing),
+                Map.of("subsystemId", subsystemId, "missing", missing));
+        }
     }
 
     private static BizException repeatOrWrongStatus(String publishNo, ReleaseItemPO item,
