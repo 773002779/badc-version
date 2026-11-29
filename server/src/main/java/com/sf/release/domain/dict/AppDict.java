@@ -40,11 +40,6 @@ public record AppDict(
         label = trimToNull(label);
     }
 
-    /** Whether {@code raw} names one of the two governed dictionary types. */
-    public static boolean isKnownType(String raw) {
-        return raw != null && DICT_TYPES.contains(raw.trim());
-    }
-
     private static String trimToNull(String value) {
         if (value == null) {
             return null;

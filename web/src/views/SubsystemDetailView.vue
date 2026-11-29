@@ -7,12 +7,13 @@ import {
   getCodingConn,
   getMe,
   getSubsystem,
+  listDicts,
   listReleases,
   listUnits,
   saveCodingConn,
   updateSubsystem
 } from '../api'
-import type { CodingConnView, ReleaseRecordRow, SubsystemView, UnitView } from '../api/types'
+import type { CodingConnView, DictView, ReleaseRecordRow, SubsystemView, UnitView } from '../api/types'
 import { ApiError } from '../api/http'
 import PageHeader from '../components/PageHeader.vue'
 import DataSection from '../components/DataSection.vue'
@@ -39,6 +40,43 @@ const projectDraft = ref('')
 const savingProject = ref(false)
 const releaseCount = ref(0)
 const hasReleases = computed(() => releases.value.length > 0)
+
+// Slice 4: the dictionary options the edit dialog picks from, and the draft of the three
+// attributes (deployEnvs / businessLine / level). The save always sends all three because the
+// backend replaces the triple as a whole — an omitted field would clear it.
+const LEVELS = ['L1', 'L2', 'L3'] as const
+const envOptions = ref<DictView[]>([])
+const lineOptions = ref<DictView[]>([])
+const attrsDraft = reactive({
+  deployEnvs: [] as string[],
+  businessLine: '',
+  level: 'L3'
+})
+
+async function loadDicts() {
+  try {
+    const [envs, lines] = await Promise.all([listDicts('DEPLOY_ENV'), listDicts('BUSINESS_LINE')])
+    envOptions.value = envs
+    lineOptions.value = lines
+  } catch {
+    // The pickers stay empty; the save then answers 40000 for a non-dict code.
+  }
+}
+
+/** The env codes joined with their labels, for the 基本信息 display. */
+const envLabelText = computed(() => {
+  const map = new Map(envOptions.value.map((o) => [o.code, o.label]))
+  return (row: SubsystemView) =>
+    (row.deployEnvs ?? [])
+      .map((code) => `${code} ${map.get(code) ?? ''}`.trim())
+      .join(' / ')
+})
+
+const lineLabelText = computed(() => {
+  const map = new Map(lineOptions.value.map((o) => [o.code, o.label]))
+  return (row: SubsystemView) =>
+    row.businessLine ? `${row.businessLine} ${map.get(row.businessLine) ?? ''}`.trim() : ''
+})
 const form = reactive({
   name: '',
   ownerId: 'dev',
@@ -147,10 +185,16 @@ async function saveOverride() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadDicts()
+})
 
 function editProject() {
   projectDraft.value = subsystem.value?.codingProject ?? ''
+  attrsDraft.deployEnvs = subsystem.value?.deployEnvs ? [...subsystem.value.deployEnvs] : []
+  attrsDraft.businessLine = subsystem.value?.businessLine ?? ''
+  attrsDraft.level = subsystem.value?.level ?? 'L3'
   projectDialog.value = true
 }
 
@@ -166,10 +210,14 @@ async function saveProject() {
       status: s.status,
       description: s.description ?? undefined,
       gitUrl: s.gitUrl ?? undefined,
-      codingProject: projectDraft.value.trim()
+      codingProject: projectDraft.value.trim(),
+      // Slice 4: the triple always travels on the whole-form replace.
+      deployEnvs: attrsDraft.deployEnvs,
+      businessLine: attrsDraft.businessLine || undefined,
+      level: attrsDraft.level
     })
     projectDialog.value = false
-    ElMessage.success('CODING 项目已保存')
+    ElMessage.success('系统属性与 CODING 项目已保存')
     await load()
   } catch (e) {
     ElMessage.error(e instanceof ApiError ? e.message : '保存失败')
@@ -225,22 +273,32 @@ async function submit() {
         <KeyValue label="系统 ID" :value="subsystem?.id" mono />
         <KeyValue label="负责人" :value="subsystem?.ownerId" />
         <KeyValue label="授权代理" :value="subsystem?.agentId" />
+        <KeyValue label="部署环境">
+          <span v-if="subsystem && subsystem.deployEnvs && subsystem.deployEnvs.length" class="small">{{ envLabelText(subsystem) }}</span>
+          <span v-else class="weak">—</span>
+        </KeyValue>
+        <KeyValue label="业务线">
+          <span v-if="subsystem && subsystem.businessLine" class="small">{{ lineLabelText(subsystem) }}</span>
+          <span v-else class="weak">—</span>
+        </KeyValue>
+        <KeyValue label="级别">
+          <span v-if="subsystem?.level">{{ subsystem.level }}</span>
+          <span v-else class="weak">—</span>
+        </KeyValue>
         <KeyValue label="状态">
             <StatusDot :status="subsystem?.status" />
           </KeyValue>
         <KeyValue label="CODING 项目">
-          <span class="row" style="gap: 8px">
-            <span class="mono">{{ subsystem?.codingProject || '—' }}</span>
-            <el-button v-if="canManage" link type="primary" size="small" @click="editProject">
-              编辑
-            </el-button>
-          </span>
+          <span class="mono">{{ subsystem?.codingProject || '—' }}</span>
           <span class="weak small" style="display: block; margin-top: 2px">
             未填时使用平台连接的默认项目
           </span>
         </KeyValue>
         <KeyValue label="Git 仓库" :value="subsystem?.gitUrl" mono />
         <KeyValue label="描述" :value="subsystem?.description" />
+        <div v-if="canManage" style="margin-top: 10px">
+          <el-button link type="primary" size="small" @click="editProject">编辑系统属性</el-button>
+        </div>
       </DataSection>
 
       <!-- PART-05: this system's CODING connection override (the engine resolves GLOBAL→系统). -->
@@ -381,11 +439,32 @@ async function submit() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="projectDialog" title="CODING 项目" width="460px">
-      <p class="weak small" style="margin: 0 0 10px">
-        决定该系统的任务候选与构建归属。留空则继承「设置 → CODING 对接」里的默认项目。
-      </p>
-      <el-input v-model="projectDraft" placeholder="例如 SCC-QUOTA" maxlength="128" spellcheck="false" />
+    <el-dialog v-model="projectDialog" title="编辑系统属性" width="620px">
+      <el-form label-position="top">
+        <p class="weak small" style="margin: 0 0 12px">
+          保存是整体替换：环境 / 业务线 / 级别三项与 CODING 项目一起保存，级别留空会按 L3 处理。
+        </p>
+        <div class="grid grid-2">
+          <el-form-item label="部署环境（可多选）">
+            <el-select v-model="attrsDraft.deployEnvs" multiple collapse-tags style="width: 100%">
+              <el-option v-for="o in envOptions" :key="o.code" :label="`${o.code} ${o.label}`" :value="o.code" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="业务线（可空）">
+            <el-select v-model="attrsDraft.businessLine" clearable style="width: 100%">
+              <el-option v-for="o in lineOptions" :key="o.code" :label="`${o.code} ${o.label}`" :value="o.code" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="级别">
+            <el-select v-model="attrsDraft.level" style="width: 100%">
+              <el-option v-for="l in LEVELS" :key="l" :label="l" :value="l" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <el-form-item label="CODING 项目">
+          <el-input v-model="projectDraft" placeholder="例如 SCC-QUOTA" maxlength="128" spellcheck="false" />
+        </el-form-item>
+      </el-form>
       <template #footer>
         <el-button @click="projectDialog = false">取消</el-button>
         <el-button type="primary" :loading="savingProject" @click="saveProject">保存</el-button>

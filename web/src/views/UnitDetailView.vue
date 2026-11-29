@@ -309,7 +309,9 @@ const editForm = reactive({
   imageType: '',
   imageName: '',
   artifactGroupId: '',
-  artifactArtifactId: ''
+  artifactArtifactId: '',
+  // Slice 4-2: the unit's own level; empty = inherit the owning subsystem's level.
+  level: ''
 })
 
 // Switching the type to UNIT drops coordinates: the backend nulls them for a UNIT, so carrying a
@@ -343,6 +345,7 @@ function openEdit() {
   editForm.imageName = u.imageName ?? ''
   editForm.artifactGroupId = u.artifactGroupId ?? ''
   editForm.artifactArtifactId = u.artifactArtifactId ?? ''
+  editForm.level = u.level ?? ''
   editDialog.value = true
 }
 
@@ -382,7 +385,10 @@ async function submitEdit() {
       imageType: editForm.imageType.trim() || undefined,
       imageName: editForm.imageName.trim() || undefined,
       artifactGroupId: editForm.type === 'LIB' ? editForm.artifactGroupId.trim() : undefined,
-      artifactArtifactId: editForm.type === 'LIB' ? editForm.artifactArtifactId.trim() : undefined
+      artifactArtifactId: editForm.type === 'LIB' ? editForm.artifactArtifactId.trim() : undefined,
+      // Slice 4-2: always sent — an empty value clears the own level so the unit inherits the
+      // subsystem's again (the whole-form replace semantics).
+      level: editForm.level || undefined
     })
     editDialog.value = false
     ElMessage.success('部署单元已保存')
@@ -566,6 +572,14 @@ async function submitDe() {
           <KeyValue label="标签" :value="unit?.tag" />
           <KeyValue label="模块路径" :value="unit?.modulePath" mono />
           <KeyValue label="镜像" :value="unit?.imageName" mono />
+          <KeyValue label="生效级别">
+            <span v-if="unit?.effectiveLevel">{{ unit.effectiveLevel }}</span>
+            <span v-else class="weak">—</span>
+            <span v-if="unit && !unit.level" class="weak small" style="display: block; margin-top: 2px">
+              单元未单独设置，继承所属系统的级别
+            </span>
+            <span v-else class="weak small" style="display: block; margin-top: 2px">单元单独设置</span>
+          </KeyValue>
           <KeyValue label="状态">
             <StatusDot :status="unit?.status" />
           </KeyValue>
@@ -1035,6 +1049,12 @@ async function submitDe() {
           </el-form-item>
           <el-form-item label="镜像类型">
             <el-input v-model="editForm.imageType" placeholder="IMAGE" />
+          </el-form-item>
+          <!-- Slice 4-2: the unit's own level; clearing it makes the unit inherit the subsystem's. -->
+          <el-form-item label="级别（留空继承系统）">
+            <el-select v-model="editForm.level" clearable style="width: 100%">
+              <el-option v-for="l in ['L1', 'L2', 'L3']" :key="l" :label="l" :value="l" />
+            </el-select>
           </el-form-item>
         </div>
         <p v-if="editForm.type === 'LIB'" class="weak small coord-hint">

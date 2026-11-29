@@ -63,7 +63,7 @@ async function loadSummaries() {
 onMounted(async () => {
   load()
   try {
-    subsystems.value = (await listSubsystems(1, 100)).records
+    subsystems.value = (await listSubsystems({ pageNo: 1, pageSize: 100 })).records
   } catch {
     subsystems.value = []
   }

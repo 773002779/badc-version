@@ -41,8 +41,12 @@ public class SubsystemController {
     public ApiResponse<PageResult<SubsystemView>> page(
             @RequestParam(defaultValue = "1") int pageNo,
             @RequestParam(defaultValue = "10") int pageSize,
-            @RequestParam(required = false) String keyword) {
-        return ApiResponse.ok(subsystemAppService.page(new PageQuery(pageNo, pageSize, keyword)));
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String env,
+            @RequestParam(required = false) String businessLine,
+            @RequestParam(required = false) String level) {
+        return ApiResponse.ok(subsystemAppService.page(
+            new PageQuery(pageNo, pageSize, keyword, env, businessLine, level)));
     }
 
     @GetMapping("/{id}")

@@ -46,7 +46,7 @@ async function load() {
 
 async function loadSubsystems() {
   try {
-    const page = await listSubsystems(1, 100)
+    const page = await listSubsystems({ pageNo: 1, pageSize: 100 })
     subsystems.value = page.records
   } catch {
     subsystems.value = []

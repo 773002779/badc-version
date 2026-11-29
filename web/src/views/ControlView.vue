@@ -265,7 +265,7 @@ function spanText(span?: { start: string; end: string } | null) {
 
 onMounted(async () => {
   try {
-    const [myself, page] = await Promise.all([getMe().catch(() => null), listSubsystems(1, 100)])
+    const [myself, page] = await Promise.all([getMe().catch(() => null), listSubsystems({ pageNo: 1, pageSize: 100 })])
     if (myself) me.value = myself
     subsystems.value = page.records
   } catch {

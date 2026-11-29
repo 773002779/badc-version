@@ -21,6 +21,7 @@ import type {
   GateSettingView,
   ItemGate,
   ItemView,
+  DictView,
   LibDependentsView,
   LockSettingView,
   MeView,
@@ -47,8 +48,17 @@ import type {
 } from './types'
 
 // ---------------------------------------------------------------- subsystems
-export const listSubsystems = (pageNo = 1, pageSize = 50, keyword?: string) =>
-  api<PageResult<SubsystemView>>(`/subsystems${qs({ pageNo, pageSize, keyword })}`)
+export const listSubsystems = (
+  params: {
+    pageNo?: number
+    pageSize?: number
+    keyword?: string
+    /** Slice 4: the CSV `LIKE` filters of the list page (a single code each). */
+    env?: string
+    businessLine?: string
+    level?: string
+  } = {}
+) => api<PageResult<SubsystemView>>(`/subsystems${qs({ pageNo: 1, pageSize: 50, ...params })}`)
 
 export const getSubsystem = (id: number) => api<SubsystemView>(`/subsystems/${id}`)
 
@@ -59,6 +69,10 @@ export const createSubsystem = (body: {
   description?: string
   gitUrl?: string
   codingProject?: string
+  /** Slice 4: the three subsystem attributes (deployEnvs validated against the dict). */
+  deployEnvs?: string[]
+  businessLine?: string
+  level?: string
 }) => api<number>('/subsystems', { method: 'POST', body: JSON.stringify(body) })
 
 /** Whole-form replace (as the backend defines it): the subsystem's system id cannot change. */
@@ -72,8 +86,37 @@ export const updateSubsystem = (
     description?: string
     gitUrl?: string
     codingProject?: string
+    /**
+     * Slice 4: the three attributes always travel on the edit save — the backend replaces the
+     * triple as a whole, so omitting them would clear it (a null level resets to L3).
+     */
+    deployEnvs?: string[]
+    businessLine?: string
+    level?: string
   }
 ) => api<void>(`/subsystems/${id}`, { method: 'PUT', body: JSON.stringify(body) })
+
+// -------------------------------------------------------------- dictionaries (slice 4-1)
+//
+// The picker read any logged-in employee can call; the two mutations need `dict:manage`.
+// `listDicts` returns only the enabled entries — the same whitelist the subsystem save checks.
+
+export const listDicts = (type: string) =>
+  api<DictView[]>(`/api/v1/dicts${qs({ type })}`)
+
+/** Upsert one entry (a null id = insert); `dict:manage`. */
+export const createOrUpdateDict = (body: {
+  id?: number | null
+  dictType: string
+  code: string
+  label: string
+  sort?: number | null
+  enabled?: boolean | null
+}) => api<DictView>('/api/v1/dicts', { method: 'PUT', body: JSON.stringify(body) })
+
+/** Removes one entry; systems that still reference the code keep their stored value. */
+export const deleteDict = (id: number) =>
+  api<void>(`/api/v1/dicts/${id}`, { method: 'DELETE' })
 
 // --------------------------------------------------------------------- units
 export const listUnits = (
@@ -118,6 +161,12 @@ export const updateUnit = (
     /** LIB only: required by the backend for a LIB and ignored for a UNIT. */
     artifactGroupId?: string
     artifactArtifactId?: string
+    /**
+     * Slice 4-2: the unit's own level (L1/L2/L3). The backend replaces the whole form, so the
+     * page always sends it — `undefined` clears the own level and the unit inherits the
+     * subsystem's again; an out-of-vocabulary value answers 40000.
+     */
+    level?: string
   }
 ) => api<void>(`/units/${id}`, { method: 'PUT', body: JSON.stringify(body) })
 
@@ -136,6 +185,8 @@ export const createUnit = (body: {
   /** LIB only: required by the backend for a LIB and ignored for a UNIT. */
   artifactGroupId?: string
   artifactArtifactId?: string
+  /** Slice 4-2: the unit's own level; omitted = inherit the owning subsystem's level. */
+  level?: string
 }) => api<number>('/units', { method: 'POST', body: JSON.stringify(body) })
 
 export const listCodingTasks = (unitId: number) =>

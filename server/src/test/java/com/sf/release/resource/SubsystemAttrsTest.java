@@ -2,6 +2,7 @@ package com.sf.release.resource;
 
 import com.sf.release.application.SubsystemAppService;
 import com.sf.release.application.SubsystemAppService.CreateCmd;
+import com.sf.release.application.SubsystemAppService.PageQuery;
 import com.sf.release.application.SubsystemAppService.SubsystemView;
 import com.sf.release.application.SubsystemAppService.UpdateCmd;
 import com.sf.release.common.BizError;
@@ -126,6 +127,28 @@ class SubsystemAttrsTest {
         assertThat(view.deployEnvs()).isNotNull().isEmpty();
         assertThat(view.businessLine()).isNull();
         assertThat(view.level()).isEqualTo("L3");
+    }
+
+    @Test
+    void the_list_filters_narrow_by_env_business_line_and_level() {
+        long ali = service.create(new CreateCmd("SCC-ALI", OWNER, null, null, null, null,
+            List.of("ALI"), "ALI", "L1"));
+        long privateCloud = service.create(new CreateCmd("SCC-PRIVATE", OWNER, null, null, null,
+            null, List.of("PRIVATE"), null, null));
+
+        assertThat(service.page(new PageQuery(1, 10, null, "ALI", null, null)).total()).isEqualTo(1);
+        assertThat(service.page(new PageQuery(1, 10, null, "ALI", null, null)).records())
+            .extracting(SubsystemView::name).containsExactly("SCC-ALI");
+        // Containment: a row listing only PRIVATE does not match the env code ALI.
+        assertThat(service.page(new PageQuery(1, 10, null, "PRIVATE", null, null)).total())
+            .isEqualTo(1);
+        assertThat(service.page(new PageQuery(1, 10, null, "ALI", "ALI", null)).total())
+            .isEqualTo(1);
+        assertThat(service.page(new PageQuery(1, 10, null, null, null, "L1")).total()).isEqualTo(1);
+        assertThat(service.page(new PageQuery(1, 10, null, null, null, "L3")).total()).isEqualTo(1);
+        assertThat(service.page(new PageQuery(1, 10, null, null, null, null)).total()).isEqualTo(2);
+        // The unfiltered keyword path still behaves (the three-arg ctor delegates).
+        assertThat(service.page(new PageQuery(1, 10, null)).total()).isEqualTo(2);
     }
 
     private void givenUser(String userId) {

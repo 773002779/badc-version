@@ -2,6 +2,8 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  createOrUpdateDict,
+  deleteDict,
   getApprovalSetting,
   getApproverSetting,
   getCodingConn,
@@ -10,6 +12,7 @@ import {
   getMe,
   getNotificationSetting,
   getWaiverSetting,
+  listDicts,
   listSubsystems,
   saveApprovalSetting,
   saveApproverSetting,
@@ -28,6 +31,7 @@ import type {
   ApproverSettingView,
   CodingConnView,
   CodingProbeView,
+  DictView,
   GateSettingView,
   LockSettingView,
   NotificationSettingView,
@@ -83,7 +87,7 @@ function saveUser() {
 async function checkBackend() {
   checking.value = true
   try {
-    const page = await listSubsystems(1, 1)
+    const page = await listSubsystems({ pageNo: 1, pageSize: 1 })
     backend.value = { ok: true, message: '连接正常', subsystems: Number(page.total) }
   } catch (e) {
     backend.value = { ok: false, message: e instanceof ApiError ? e.message : '连接失败' }
@@ -167,6 +171,129 @@ async function testConn() {
     ElMessage.error(e instanceof ApiError ? e.message : '测试连接失败')
   } finally {
     testing.value = false
+  }
+}
+
+// ------------------------------------------------ 部署环境 / 业务线 (slice 4-1)
+//
+// The dictionary maintenance block: the two governed `app_dict` types shown as two small
+// tables. `GET /api/v1/dicts` is readable by any logged-in employee (the picker read), but the
+// mutations need `dict:manage`, so a non-manage caller sees the entries read-only — the same
+// pattern as the other settings blocks, with its own permission flag because the endpoint's
+// permission point (`dict:manage`) differs from `setting:manage`.
+const dictCanManage = ref(false)
+const dictLoading = ref(false)
+const dictError = ref<string | null>(null)
+const dictSaving = ref(false)
+const envEntries = ref<DictView[]>([])
+const lineEntries = ref<DictView[]>([])
+const dictDialog = ref(false)
+const dictDialogType = ref<'DEPLOY_ENV' | 'BUSINESS_LINE'>('DEPLOY_ENV')
+const dictEditing = ref<DictView | null>(null)
+// Separate refs (not one reactive object) for the dialog form: the page already binds many
+// reactive objects, and one more el-input v-model on a new reactive trips vue-tsc's
+// inference (the PART-05 pitfall) — plain refs stay clean.
+const dictCode = ref('')
+const dictLabel = ref('')
+const dictSort = ref(0)
+const dictEnabled = ref(true)
+
+/** The two dictionary columns with their entries unwrapped, for the v-for below. */
+const dictColumns = computed(() => [
+  {
+    type: 'DEPLOY_ENV' as const,
+    title: '部署环境',
+    hint: '系统表单的多选项，存为 subsystem.deploy_envs',
+    entries: envEntries.value
+  },
+  {
+    type: 'BUSINESS_LINE' as const,
+    title: '业务线',
+    hint: '系统表单的单选项，存为 subsystem.business_line',
+    entries: lineEntries.value
+  }
+])
+
+const dictColumnTitle = computed(() =>
+  dictColumns.value.find((t) => t.type === dictDialogType.value)?.title ?? ''
+)
+
+const dictSubtitle = computed(() => {
+  if (dictLoading.value) return '读取中…'
+  return `环境 ${envEntries.value.length} 项 · 业务线 ${lineEntries.value.length} 项${
+    dictCanManage.value ? '' : ' · 仅字典管理员可修改'
+  }`
+})
+
+async function loadDicts() {
+  dictLoading.value = true
+  dictError.value = null
+  try {
+    const me = await getMe()
+    dictCanManage.value = me.perms.includes('dict:manage')
+    const [envs, lines] = await Promise.all([listDicts('DEPLOY_ENV'), listDicts('BUSINESS_LINE')])
+    envEntries.value = envs
+    lineEntries.value = lines
+  } catch (e) {
+    dictError.value = e instanceof ApiError ? e.message : '读取字典失败'
+  } finally {
+    dictLoading.value = false
+  }
+}
+
+function openDictDialog(type: 'DEPLOY_ENV' | 'BUSINESS_LINE', entry: DictView | null) {
+  dictDialogType.value = type
+  dictEditing.value = entry
+  dictCode.value = entry?.code ?? ''
+  dictLabel.value = entry?.label ?? ''
+  dictSort.value = entry?.sort ?? 0
+  dictEnabled.value = entry?.enabled ?? true
+  dictDialog.value = true
+}
+
+async function saveDictEntry() {
+  const code = dictCode.value.trim()
+  const label = dictLabel.value.trim()
+  if (!code || !label) {
+    ElMessage.warning('code 与名称都必填')
+    return
+  }
+  dictSaving.value = true
+  try {
+    await createOrUpdateDict({
+      id: dictEditing.value?.id ?? null,
+      dictType: dictDialogType.value,
+      code,
+      label,
+      sort: dictSort.value,
+      enabled: dictEnabled.value
+    })
+    dictDialog.value = false
+    ElMessage.success('字典项已保存')
+    await loadDicts()
+  } catch (e) {
+    ElMessage.error(e instanceof ApiError ? e.message : '保存失败')
+  } finally {
+    dictSaving.value = false
+  }
+}
+
+async function removeDictEntry(entry: DictView) {
+  try {
+    await ElMessageBox.confirm(
+      `删除「${entry.label}」后，已选它的系统会保留存量值，但表单不再提供该选项。`,
+      '删除字典项',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  try {
+    await deleteDict(entry.id)
+    ElMessage.success('字典项已删除')
+    await loadDicts()
+  } catch (e) {
+    ElMessage.error(e instanceof ApiError ? e.message : '删除失败')
   }
 }
 
@@ -674,6 +801,7 @@ async function saveApproval() {
 onMounted(() => {
   checkBackend()
   loadConn()
+  loadDicts()
   loadNotify()
   loadPlatformSettings()
 })
@@ -770,6 +898,51 @@ onMounted(() => {
           </p>
         </div>
       </template>
+    </DataSection>
+
+    <DataSection class="settings-dicts" title="部署环境 / 业务线" :subtitle="dictSubtitle" style="margin-bottom: 16px">
+      <el-alert
+        v-if="dictError"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="dictError"
+        style="margin-bottom: 12px"
+      />
+
+      <p class="weak small dict-hint">
+        两个字典维护系统表单的选项：部署环境是多选（存为 CSV），业务线单选。新增或停用无需发版，
+        表单与提交校验同时生效（停用项立即从表单消失且提交被拒）。
+      </p>
+
+      <div class="dict-grid">
+        <div v-for="t in dictColumns" :key="t.type" class="dict-column" :data-type="t.type">
+          <span class="field-label">
+            {{ t.title }} <code class="mono">{{ t.type }}</code>
+          </span>
+          <div v-if="!dictLoading && t.entries.length" class="dict-table">
+            <div v-for="entry in t.entries" :key="entry.id" class="dict-row">
+              <span class="mono dict-code">{{ entry.code }}</span>
+              <span class="dict-label">{{ entry.label }}</span>
+              <span class="weak small">{{ entry.sort }}</span>
+              <span v-if="dictCanManage" class="dict-actions">
+                <el-button link type="primary" size="small" @click="openDictDialog(t.type, entry)">编辑</el-button>
+                <el-button link type="danger" size="small" @click="removeDictEntry(entry)">删除</el-button>
+              </span>
+            </div>
+          </div>
+          <span v-else-if="!dictLoading" class="weak small">暂无条目</span>
+          <el-skeleton v-else :rows="3" animated />
+          <div v-if="dictCanManage" class="dict-add">
+            <el-button size="small" @click="openDictDialog(t.type, null)">新增字典项</el-button>
+          </div>
+          <p class="weak small dict-column-hint">{{ t.hint }}</p>
+        </div>
+      </div>
+
+      <p v-if="!dictLoading && !dictCanManage" class="weak small">
+        当前账号无 <code class="mono">dict:manage</code> 权限：字典只读，维护按钮已隐藏。
+      </p>
     </DataSection>
 
     <DataSection
@@ -1259,10 +1432,96 @@ onMounted(() => {
         </DataSection>
       </div>
     </div>
+
+    <el-dialog v-model="dictDialog" :title="dictEditing ? '编辑字典项' : '新增字典项'" width="480px">
+      <p class="weak small" style="margin: 0 0 12px">
+        {{ dictColumnTitle }}字典（{{ dictDialogType }}）：code 是存储值，
+        名称是表单显示。同一字典内 code 不可重复。
+      </p>
+      <el-form label-position="top">
+        <div class="grid grid-2">
+          <el-form-item label="code" required>
+            <el-input v-model="dictCode" maxlength="64" spellcheck="false" placeholder="例如 ALI" />
+          </el-form-item>
+          <el-form-item label="名称" required>
+            <el-input v-model="dictLabel" maxlength="128" placeholder="例如 阿里云" />
+          </el-form-item>
+          <el-form-item label="排序">
+            <el-input-number v-model="dictSort" :min="0" style="width: 100%" />
+          </el-form-item>
+          <el-form-item label="启用">
+            <el-switch v-model="dictEnabled" active-text="启用" inactive-text="停用" />
+          </el-form-item>
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="dictDialog = false">取消</el-button>
+        <el-button type="primary" :loading="dictSaving" @click="saveDictEntry">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+/* 「部署环境 / 业务线」 block (slice 4-1): two small tables side by side. */
+.dict-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+  max-width: 940px;
+}
+
+.dict-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dict-table {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.dict-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.dict-row:last-child {
+  border-bottom: none;
+}
+
+.dict-code {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.dict-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.dict-add {
+  display: flex;
+}
+
+.dict-hint {
+  margin: 0 0 12px;
+  line-height: 1.7;
+  max-width: 940px;
+}
+
+.dict-column-hint {
+  margin: 0;
+  line-height: 1.6;
+}
+
 .conn-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1543,6 +1802,7 @@ onMounted(() => {
 @media (max-width: 960px) {
   .grid,
   .conn-grid,
+  .dict-grid,
   .gate-checks,
   .approver-grid {
     grid-template-columns: 1fr !important;

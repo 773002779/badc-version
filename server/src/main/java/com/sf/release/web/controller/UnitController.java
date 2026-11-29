@@ -122,7 +122,8 @@ public class UnitController {
             request.module(),
             request.tag(),
             request.artifactGroupId(),
-            request.artifactArtifactId()));
+            request.artifactArtifactId(),
+            request.level()));
         return ApiResponse.ok(null);
     }
 

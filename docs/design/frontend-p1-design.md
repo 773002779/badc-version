@@ -1656,3 +1656,20 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
 - **设置页全局连接块**：不变；系统覆盖只在系统详情页维护。
 - 探针：`scripts/verify-p05-ui.mjs`（保存真实覆盖行 → API 读回 → `finally` 删除恢复 + DE 对话框字段断言）
   双主题绿、0 console error；截图 `coding-override-{light,dark}.png`。
+
+## 28. PART-08 · 系统属性：部署环境 / 业务线 / 级别（2026-11-29）
+
+对应 PART-08；契约 `docs/superpowers/specs/2026-11-29-subsystem-attrs-windows-matrix-design.md`。
+
+- **设置页（`/settings`）**：「部署环境 / 业务线」字典块（`.settings-dicts`）——两列表格并排（`data-type`
+  区分类型），行内编辑抽屉/对话框增改、删除确认；有 `dict:manage` 才显示操作按钮，否则只读并提示
+  「仅字典管理员可修改」。选项即各处下拉的数据源（只列启用项）。
+- **系统列表（`/subsystems`）**：工具栏三个筛选下拉（环境多选值按单选 code、业务线、级别）；表格三列
+  ——环境按 `code label` 拼接展示（空显示「—」）、业务线 label、级别徽标。新建系统对话框三字段：环境
+  `el-select multiple collapse-tags`、业务线 clearable 单选、级别单选默认 L3；提交全量携带。
+- **系统详情/编辑**：编辑表单同样三字段（全替换语义：清空即清空；级别不传回 L3）。
+- **单元详情（`/units/{id}`）**：编辑对话框新增「级别（留空继承系统）」clearable 单选；详情头部展示
+  「生效级别」——有自身级别显示级别，空显示系统级别 + 「单元未单独设置，继承所属系统的级别」说明。
+- 探针：`scripts/verify-attrs-ui.mjs`（`demo-attrs.sql` 种子 → 设置页字典块与华为云/电商可见 → 列表三列与
+  三筛选 → 环境筛选请求 `env=ALI` 且仅留演示行 → 单元继承级别展示）双主题绿、0 console error；
+  截图 `attrs-{light,dark}.png`。

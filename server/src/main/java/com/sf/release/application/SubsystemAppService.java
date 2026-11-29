@@ -48,6 +48,9 @@ public class SubsystemAppService {
     private static final int CODING_PROJECT_MAX_LENGTH = 128;
     private static final int MAX_PAGE_SIZE = 100;
 
+    /** Column width of {@code subsystem.deploy_envs} (V35) — the CSV the list joins into. */
+    private static final int DEPLOY_ENVS_MAX_LENGTH = 256;
+
     /** The closed subsystem level vocabulary (slice 4-2); {@code null} input means the default. */
     private static final List<String> LEVELS = List.of("L1", "L2", "L3");
     private static final String DEFAULT_LEVEL = "L3";
@@ -188,8 +191,14 @@ public class SubsystemAppService {
                 "每页条数必须在 1 到 " + MAX_PAGE_SIZE + " 之间", Map.of("pageSize", query.pageSize()));
         }
         String keyword = trimToNull(query.keyword());
+        String env = trimToNull(query.env());
+        String businessLine = trimToNull(query.businessLine());
+        String level = trimToNull(query.level());
         LambdaQueryWrapper<SubsystemPO> wrapper = Wrappers.<SubsystemPO>lambdaQuery()
             .like(keyword != null, SubsystemPO::getName, keyword)
+            .like(env != null, SubsystemPO::getDeployEnvs, env)
+            .eq(businessLine != null, SubsystemPO::getBusinessLine, businessLine)
+            .eq(level != null, SubsystemPO::getLevel, level)
             .orderByAsc(SubsystemPO::getName)
             .orderByAsc(SubsystemPO::getId);
 
@@ -350,6 +359,14 @@ public class SubsystemAppService {
                 codes.add(trimmed);
             }
         }
+        // The CSV column is VARCHAR(256); reject an oversized list up front with 40000 instead
+        // of letting the insert fail with a database error.
+        int csvLength = codes.stream().mapToInt(String::length).sum() + Math.max(0, codes.size() - 1);
+        if (csvLength > DEPLOY_ENVS_MAX_LENGTH) {
+            throw new BizException(BizError.PARAM_INVALID,
+                "部署环境过多：拼接后长度不能超过 " + DEPLOY_ENVS_MAX_LENGTH,
+                Map.of("deployEnvs", String.join(",", codes)));
+        }
         return List.copyOf(codes);
     }
 
@@ -443,8 +460,18 @@ public class SubsystemAppService {
         }
     }
 
-    /** Page request; {@code keyword} filters on the subsystem name. */
-    public record PageQuery(int pageNo, int pageSize, String keyword) {
+    /**
+     * Page request; {@code keyword} filters on the subsystem name, and the slice-4
+     * attributes narrow the same page: one env code (a CSV {@code LIKE} containment — a
+     * unit's own list is never filtered through the subsystem page), one business-line
+     * code, and the exact level. Blank values mean no filter.
+     */
+    public record PageQuery(int pageNo, int pageSize, String keyword,
+                            String env, String businessLine, String level) {
+
+        public PageQuery(int pageNo, int pageSize, String keyword) {
+            this(pageNo, pageSize, keyword, null, null, null);
+        }
     }
 
     /** Page response shared shape: total + the requested page. */

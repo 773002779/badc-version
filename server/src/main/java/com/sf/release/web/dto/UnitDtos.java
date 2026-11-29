@@ -72,7 +72,15 @@ public final class UnitDtos {
         String artifactGroupId,
 
         @Size(max = 128, message = "制品 artifactId 长度不能超过 128")
-        String artifactArtifactId) {
+        String artifactArtifactId,
+
+        /*
+         * Slice 4-2: the unit's own level (L1/L2/L3). Null means "inherit the owning
+         * subsystem's level" — the vocabulary check lives in the application service, and
+         * a null here clears the own level so the unit inherits again.
+         */
+        @Size(max = 8, message = "级别长度不能超过 8")
+        String level) {
     }
 
     /** Edit form: the same detail fields plus the lifecycle status. */
@@ -125,7 +133,14 @@ public final class UnitDtos {
         String artifactGroupId,
 
         @Size(max = 128, message = "制品 artifactId 长度不能超过 128")
-        String artifactArtifactId) {
+        String artifactArtifactId,
+
+        /*
+         * Slice 4-2: the unit's own level. A missing value clears the own level, so the
+         * unit inherits the owning subsystem's level again (whole-form replace).
+         */
+        @Size(max = 8, message = "级别长度不能超过 8")
+        String level) {
     }
 
     /** One CODING task reference. */

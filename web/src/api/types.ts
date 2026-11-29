@@ -5,6 +5,21 @@ export interface PageResult<T> {
   records: T[]
 }
 
+// ------------------------------------------------------ dictionaries (slice 4-1)
+
+/**
+ * One `app_dict` entry. `listDicts` answers only the enabled entries of the type; the
+ * maintenance save (`PUT /api/v1/dicts`) returns the same shape after an insert or update.
+ */
+export interface DictView {
+  id: number
+  dictType: string
+  code: string
+  label: string
+  sort: number
+  enabled: boolean
+}
+
 export interface SubsystemView {
   id: number
   name: string
@@ -14,6 +29,12 @@ export interface SubsystemView {
   description?: string | null
   gitUrl?: string | null
   codingProject?: string | null
+  /** Slice 4: the app_dict DEPLOY_ENV codes the multi-select stored as CSV. */
+  deployEnvs?: string[] | null
+  /** The app_dict BUSINESS_LINE code; null = not set. */
+  businessLine?: string | null
+  /** The closed L1/L2/L3 vocabulary; the backend defaults a blank value to L3. */
+  level?: string | null
   createdAt?: string
   updatedAt?: string
 }
@@ -39,6 +60,12 @@ export interface UnitView {
   /** LIB only (P6-A/V29): the Maven coordinates of the produced artifact; null for a UNIT. */
   artifactGroupId?: string | null
   artifactArtifactId?: string | null
+  /**
+   * Slice 4-2: the unit's own level (L1/L2/L3); null = inherit the owning subsystem's level.
+   * `effectiveLevel` is what the page displays — the own value or the inherited one.
+   */
+  level?: string | null
+  effectiveLevel?: string | null
   createdAt?: string
   updatedAt?: string
 }
