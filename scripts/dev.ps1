@@ -64,7 +64,7 @@ function Wait-Port([string]$HostName, [int]$P, [int]$Seconds) {
 
 # ------------------------------------------------------------- 1. 清理旧进程
 Say '== 1/3 清理旧进程 ==' 'Cyan'
-& (Join-Path $PSScriptRoot 'stop.ps1') *> $null
+& (Join-Path $PSScriptRoot 'stop.ps1') -Port $Port -WebPort $WebPort *> $null
 # 不依赖 pid 文件：直接把两个端口上的监听进程清掉，端口要么空出来要么明确失败。
 foreach ($p in @($Port, $WebPort)) {
     Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue |
