@@ -20,7 +20,12 @@ public final class CodingDtos {
     private CodingDtos() {
     }
 
-    /** Save form of the tenant-wide connection. */
+    /**
+     * Save form of the tenant-wide connection (or, with {@code subsystemId}, a subsystem
+     * override). {@code project} is optional: a blank value keeps the stored one. The
+     * connection's project is only a probe target now; unit job queries read the system's
+     * {@code coding_project}.
+     */
     public record SaveConnRequest(
         @NotBlank(message = "CODING 地址不能为空")
         @Size(max = 255, message = "CODING 地址长度不能超过 255")
@@ -30,7 +35,6 @@ public final class CodingDtos {
         @Size(max = 64, message = "CODING 团队长度不能超过 64")
         String team,
 
-        @NotBlank(message = "CODING 项目不能为空")
         @Size(max = 64, message = "CODING 项目长度不能超过 64")
         String project,
 
@@ -59,7 +63,8 @@ public final class CodingDtos {
     /**
      * Current connection, or {@code configured:false} with every other field null. {@code scope}/
      * {@code subsystemId} tell the caller which row was answered (GLOBAL, or a subsystem override
-     * — PART-05).
+     * — PART-05). No {@code project}: the system's {@code coding_project} is the sole authority
+     * for unit job queries, so a connection-level project is not part of the read model.
      */
     public record ConnResponse(
         boolean configured,
@@ -68,7 +73,6 @@ public final class CodingDtos {
         Long subsystemId,
         String baseUrl,
         String team,
-        String project,
         String tokenHint,
         Instant updatedAt,
         Instant lastProbeAt,
@@ -76,12 +80,12 @@ public final class CodingDtos {
         String lastProbeMessage) {
 
         public static ConnResponse absent() {
-            return new ConnResponse(false, null, null, null, null, null, null, null, null, null, null, null);
+            return new ConnResponse(false, null, null, null, null, null, null, null, null, null, null);
         }
 
         public static ConnResponse of(CodingConnView view) {
             return new ConnResponse(true, view.id(), view.scope(), view.subsystemId(),
-                view.baseUrl(), view.team(), view.project(),
+                view.baseUrl(), view.team(),
                 view.tokenHint(), view.updatedAt(), view.lastProbeAt(), view.lastProbeOk(),
                 view.lastProbeMessage());
         }

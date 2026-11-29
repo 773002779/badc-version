@@ -1707,3 +1707,27 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   试算周三 10:30 窗口内、周二 22:30 窗口外（覆盖屏蔽系统）→ 只读用户无保存/加行按钮）双主题绿、
   0 console error；截图 `window-unit-{light,dark}.png`。
 
+
+## 30. PART-10 · CODING 项目唯一权威：系统详情 / 单元详情 / 设置页（2026-11-29）
+
+对应 PART-10 / 切片 ②；契约 `docs/superpowers/specs/2026-11-29-subsystem-attrs-windows-matrix-design.md`
+「切片 ②：CODING 项目绑定权威」。
+
+- **系统详情（`/subsystems/{id}`）**：「CODING 连接覆盖」块只保留三个输入——服务地址、团队、访问凭证
+  （原「项目」输入删除），块首文案改为「单元任务查询的项目只取本系统的『CODING 项目』，不在此处设置」。
+  「CODING 项目」KEY-VALUE 下的说明改为「唯一权威：单元构建/部署任务查询都用此项目；未绑定时单元侧
+  查询会报错」。
+- **系统编辑对话框**：「CODING 项目」输入下新增提示「单元构建/部署任务查询将使用此项目；未绑定时单元
+  侧查询会报错」，不改为必填（保留「未绑定即报错」的兜底语义）。
+- **单元详情（`/units/{id}`）**：「CODING 任务绑定」的候选查询失败时，`.jobs-hint` 直接展示服务端
+  message「所属系统未绑定 CODING 项目，无法查询任务列表；请先在系统上绑定 CODING 项目」；页脚文案
+  不再提「连接的默认项目」，改为「系统未绑定时查询会报错（请先在系统详情绑定）」。
+- **设置页（`/settings`）**：「默认项目」改名「默认项目（仅连接校验用）」，placeholder「留空沿用已保存
+  的项目」；前端不再从 `CodingConnView` 读取 `project`（`ConnResponse` 已移除该字段），保存与测试
+  请求留空时由服务端沿用已保存值。提示块说明「单元任务查询的项目只取所属系统的『CODING 项目』；
+  此处项目仅用于『测试连接』的目标校验」。
+- 探针：`scripts/verify-coding-project-ui.mjs`（`demo-coding-authority.sql` 种子：系统 94001
+  `coding_project=NULL` + 单元 94002 → 覆盖块恰 3 个输入、无「项目」标签/占位 → 单元页查询
+  `40000` 且页面提示含「绑定 CODING 项目」→ 绑定 `proj-x` 后查询为 `50001`「CODING 连接未配置：
+  job.list」、页面不再出现绑定提示）双主题绿、0 console error；截图
+  `coding-authority-{light,dark}.png`。

@@ -99,7 +99,9 @@ async function checkBackend() {
 function fillForm(view: CodingConnView) {
   form.baseUrl = view.baseUrl ?? ''
   form.team = view.team ?? ''
-  form.project = view.project ?? ''
+  // The project is no longer part of the read model (the system's coding_project is the sole
+  // authority for unit job queries). The input stays write-only and blank means "keep stored".
+  form.project = ''
   form.token = ''
 }
 
@@ -124,8 +126,8 @@ async function loadConn() {
 }
 
 async function saveConn() {
-  if (!form.baseUrl.trim() || !form.team.trim() || !form.project.trim()) {
-    ElMessage.warning('地址、团队与默认项目都是必填项')
+  if (!form.baseUrl.trim() || !form.team.trim()) {
+    ElMessage.warning('地址与团队是必填项')
     return
   }
   saving.value = true
@@ -133,7 +135,7 @@ async function saveConn() {
     const view = await saveCodingConn({
       baseUrl: form.baseUrl.trim(),
       team: form.team.trim(),
-      project: form.project.trim(),
+      project: form.project.trim() || undefined,
       token: form.token.trim() || undefined
     })
     conn.value = view
@@ -865,8 +867,8 @@ onMounted(() => {
             <el-input v-model="form.team" placeholder="团队标识" spellcheck="false" />
           </label>
           <label class="field">
-            <span class="field-label">默认项目</span>
-            <el-input v-model="form.project" placeholder="项目标识" spellcheck="false" />
+            <span class="field-label">默认项目 <span class="weak">（仅连接校验用）</span></span>
+            <el-input v-model="form.project" placeholder="留空沿用已保存的项目" spellcheck="false" />
           </label>
           <label class="field span-2">
             <span class="field-label">
@@ -883,7 +885,7 @@ onMounted(() => {
           </label>
           <div class="field span-2 hint">
             <span>凭证 AES-GCM 加密落库，接口只回显前四位；明文不落库、不进日志。</span>
-            <span>子系统未填「CODING 项目」时，任务查询使用这里的默认项目。</span>
+            <span>单元任务查询的项目只取所属系统的「CODING 项目」；此处项目仅用于「测试连接」的目标校验，留空沿用已保存值。</span>
             <span>
               端点路径与状态词表在 <code class="mono">coding-endpoints.yml</code>，改动需重启生效。
             </span>

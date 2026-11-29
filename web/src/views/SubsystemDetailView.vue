@@ -141,11 +141,12 @@ async function load() {
 }
 
 // PART-05: the per-subsystem CODING connection override of this system. The engine resolves
-// GLOBAL→SUBSYSTEM per unit, so a system with its own tenant only overrides here.
+// GLOBAL→SUBSYSTEM per unit, so a system with its own tenant only overrides here. The unit job
+// queries' project comes from this system's `codingProject`, never from the connection row.
 const connOverride = ref<CodingConnView | null>(null)
 const overrideError = ref<string | null>(null)
 const overrideSaving = ref(false)
-const overrideForm = reactive({ baseUrl: '', team: '', project: '', token: '' })
+const overrideForm = reactive({ baseUrl: '', team: '', token: '' })
 
 async function loadOverride() {
   overrideError.value = null
@@ -154,7 +155,6 @@ async function loadOverride() {
     connOverride.value = view
     overrideForm.baseUrl = view.baseUrl ?? ''
     overrideForm.team = view.team ?? ''
-    overrideForm.project = view.project ?? ''
     overrideForm.token = ''
   } catch (e) {
     overrideError.value = e instanceof ApiError ? e.message : '读取连接覆盖失败'
@@ -172,7 +172,6 @@ async function saveOverride() {
       {
         baseUrl: overrideForm.baseUrl.trim(),
         team: overrideForm.team.trim(),
-        project: overrideForm.project.trim(),
         token: overrideForm.token.trim() || undefined
       },
       id
@@ -292,7 +291,7 @@ async function submit() {
         <KeyValue label="CODING 项目">
           <span class="mono">{{ subsystem?.codingProject || '—' }}</span>
           <span class="weak small" style="display: block; margin-top: 2px">
-            未填时使用平台连接的默认项目
+            唯一权威：单元构建/部署任务查询都用此项目；未绑定时单元侧查询会报错
           </span>
         </KeyValue>
         <KeyValue label="Git 仓库" :value="subsystem?.gitUrl" mono />
@@ -314,8 +313,9 @@ async function submit() {
       <DataSection class="coding-override" title="CODING 连接覆盖" :subtitle="connOverride && connOverride.configured ? '已配置' : '未配置（走全局连接）'" style="margin-bottom: 16px">
         <el-alert v-if="overrideError" type="error" :closable="false" show-icon :title="overrideError" style="margin-bottom: 12px" />
         <p class="weak small" style="margin: 0 0 12px">
-          为本系统配置独立的 CODING 租户（地址 / 团队 / 项目 / 凭证）；引擎调用按
+          为本系统配置独立的 CODING 租户（地址 / 团队 / 凭证）；引擎调用按
           <b>全局 → 系统覆盖</b> 的顺序解析，本系统下所有部署单元的构建、部署与检查都优先走这份连接。
+          单元任务查询的项目只取本系统的「CODING 项目」，不在此处设置。
           留空凭证表示沿用已保存的凭证；删除覆盖需管理员在数据库操作。
         </p>
         <div v-if="canManage" class="conn-grid">
@@ -326,10 +326,6 @@ async function submit() {
           <label class="field">
             <span class="field-label">团队</span>
             <input v-model="overrideForm.team" class="override-input" placeholder="团队标识" spellcheck="false" />
-          </label>
-          <label class="field">
-            <span class="field-label">项目</span>
-            <input v-model="overrideForm.project" class="override-input" placeholder="项目标识" spellcheck="false" />
           </label>
           <label class="field span-2">
             <span class="field-label">
@@ -472,6 +468,9 @@ async function submit() {
         </div>
         <el-form-item label="CODING 项目">
           <el-input v-model="projectDraft" placeholder="例如 SCC-QUOTA" maxlength="128" spellcheck="false" />
+          <div class="weak small" style="margin-top: 4px; line-height: 1.5">
+            单元构建/部署任务查询将使用此项目；未绑定时单元侧查询会报错。
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>

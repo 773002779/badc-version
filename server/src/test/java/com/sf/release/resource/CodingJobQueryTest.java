@@ -109,6 +109,7 @@ class CodingJobQueryTest {
 
         assertThatThrownBy(() -> jobQueryService.list(unitId, "BUILD"))
             .isInstanceOf(BizException.class)
+            .hasMessageContaining("先在系统上绑定 CODING 项目")
             .extracting("error").isEqualTo(BizError.PARAM_INVALID)
             .satisfies(error -> assertThat(((BizError) error).getCode()).isEqualTo(40000));
         assertThat(engine.buildCalls).isZero();
@@ -132,19 +133,35 @@ class CodingJobQueryTest {
     }
 
     @Test
-    void a_system_without_a_project_inherits_the_default_project_of_the_connection() {
+    void a_system_without_a_project_is_rejected_even_when_the_connection_has_a_default() {
         givenGlobalConn("default-project");
         long bareSubsystem = givenSubsystem("SCC-BARE", null);
         long unitId = unitService.create(new CreateCmd(bareSubsystem, "bare-api", OWNER));
         engine.buildJobs = List.of(new EngineJob("D-BUILD", "默认构建", "BUILD"));
 
-        List<CodingJobQueryService.CodingJobView> jobs = jobQueryService.list(unitId, "BUILD");
+        assertThatThrownBy(() -> jobQueryService.list(unitId, "BUILD"))
+            .as("the connection's default project is no longer a fallback")
+            .isInstanceOf(BizException.class)
+            .hasMessageContaining("先在系统上绑定 CODING 项目")
+            .extracting("error").isEqualTo(BizError.PARAM_INVALID)
+            .satisfies(error -> assertThat(((BizError) error).getCode()).isEqualTo(40000));
+        assertThat(engine.buildCalls).isZero();
+    }
 
-        assertThat(jobs).extracting(CodingJobQueryService.CodingJobView::taskId)
-            .containsExactly("D-BUILD");
-        assertThat(engine.lastProject())
-            .as("an empty subsystem project falls back to the connection's default project")
-            .isEqualTo("default-project");
+    @Test
+    void a_subsystem_override_project_does_not_substitute_for_the_missing_system_project() {
+        long bareSubsystem = givenSubsystem("SCC-BARE", null);
+        givenSubsystemConn(bareSubsystem, "override-project");
+        long unitId = unitService.create(new CreateCmd(bareSubsystem, "bare-api", OWNER));
+        engine.buildJobs = List.of(new EngineJob("O-BUILD", "覆盖构建", "BUILD"));
+
+        assertThatThrownBy(() -> jobQueryService.list(unitId, "BUILD"))
+            .as("the PART-05 override row's project is not the authority")
+            .isInstanceOf(BizException.class)
+            .hasMessageContaining("先在系统上绑定 CODING 项目")
+            .extracting("error").isEqualTo(BizError.PARAM_INVALID)
+            .satisfies(error -> assertThat(((BizError) error).getCode()).isEqualTo(40000));
+        assertThat(engine.buildCalls).isZero();
     }
 
     @Test
@@ -162,6 +179,13 @@ class CodingJobQueryTest {
             + " credential_cipher, created_at, updated_at)"
             + " VALUES ('GLOBAL', 0, 'https://coding.example.com', 'team-a', ?, 'AAAA',"
             + " NOW(3), NOW(3))", project);
+    }
+
+    private void givenSubsystemConn(long subsystemId, String project) {
+        jdbc.update("INSERT INTO coding_conn (scope, subsystem_id, base_url, team, project,"
+            + " credential_cipher, created_at, updated_at)"
+            + " VALUES ('SUBSYSTEM', ?, 'https://coding.example.com', 'team-a', ?, 'AAAA',"
+            + " NOW(3), NOW(3))", subsystemId, project);
     }
 
     private long givenSubsystem(String name, String codingProject) {

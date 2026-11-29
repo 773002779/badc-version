@@ -41,7 +41,10 @@ public class CodingConnPO {
         po.subsystemId = conn.subsystemId();
         po.baseUrl = conn.baseUrl();
         po.team = conn.team();
-        po.project = conn.project();
+        // `project` is NOT NULL and the domain trims a blank to null. The column is retained for
+        // the connection probe, but a new override row no longer carries a project, so persist
+        // the empty string instead of omitting the column (MySQL rejects the missing value).
+        po.project = conn.project() == null ? "" : conn.project();
         po.credentialCipher = conn.credentialCipher();
         po.createdAt = conn.createdAt();
         po.updatedAt = conn.updatedAt();

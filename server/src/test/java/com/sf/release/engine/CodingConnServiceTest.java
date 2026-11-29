@@ -80,7 +80,7 @@ class CodingConnServiceTest {
         assertThat(view.subsystemId()).isZero();
         assertThat(view.baseUrl()).isEqualTo(BASE_URL);
         assertThat(view.team()).isEqualTo("team-a");
-        assertThat(view.project()).isEqualTo("project-a");
+        assertThat(storedProject()).isEqualTo("project-a");
         assertThat(view.tokenHint()).isEqualTo("tok-***");
         assertThat(view.createdAt()).isNotNull();
         assertThat(view.updatedAt()).isNotNull();
@@ -122,7 +122,7 @@ class CodingConnServiceTest {
         assertThat(view.id()).isEqualTo(first.id());
         assertThat(view.baseUrl()).isEqualTo(BASE_URL + "/v2");
         assertThat(view.team()).isEqualTo("team-b");
-        assertThat(view.project()).isEqualTo("project-b");
+        assertThat(storedProject()).isEqualTo("project-b");
         assertThat(view.tokenHint()).isEqualTo("tok-***");
 
         // The database unique key is the final guard for a concurrent first save.
@@ -219,8 +219,27 @@ class CodingConnServiceTest {
         assertThat(cipher.decrypt(storedCipher())).isEqualTo("tok-123");
         assertThat(view.baseUrl()).isEqualTo(BASE_URL + "/v2");
         assertThat(view.team()).isEqualTo("team-b");
-        assertThat(view.project()).isEqualTo("project-b");
+        assertThat(storedProject()).isEqualTo("project-b");
         assertThat(view.tokenHint()).isEqualTo("tok-***");
+    }
+
+    @Test
+    void a_blank_project_keeps_the_stored_one_and_a_new_override_writes_the_empty_string() {
+        connService.save(GLOBAL_SCOPE, null, BASE_URL, "team-a", "project-a", "tok-123");
+
+        connService.save(GLOBAL_SCOPE, null, BASE_URL + "/v2", "team-b", "   ", "   ");
+
+        assertThat(storedProject())
+            .as("the connection project is only a probe target now; a blank edit keeps it")
+            .isEqualTo("project-a");
+
+        connService.save(SUBSYSTEM_SCOPE, subsystemId, BASE_URL, "team-a", "  ", "tok-456");
+
+        assertThat(jdbc.queryForObject(
+            "SELECT project FROM coding_conn WHERE scope = 'SUBSYSTEM'",
+            String.class))
+            .as("a new override row can be saved without a project (NOT NULL column)")
+            .isEmpty();
     }
 
     @Test
@@ -348,6 +367,10 @@ class CodingConnServiceTest {
     private String storedCipher() {
         return jdbc.queryForObject(
             "SELECT credential_cipher FROM coding_conn LIMIT 1", String.class);
+    }
+
+    private String storedProject() {
+        return jdbc.queryForObject("SELECT project FROM coding_conn LIMIT 1", String.class);
     }
 
     private int rowCount() {

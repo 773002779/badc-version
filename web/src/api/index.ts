@@ -453,13 +453,14 @@ export const getCodingConn = (subsystemId?: number) =>
 
 /**
  * Saves the GLOBAL connection, or — with `subsystemId` — that subsystem's override (the engine
- * resolves GLOBAL→SUBSYSTEM per unit). A blank token keeps the stored credential.
+ * resolves GLOBAL→SUBSYSTEM per unit). A blank token keeps the stored credential; a blank
+ * `project` keeps the stored project (the row's project only feeds the connection probe now).
  */
 export const saveCodingConn = (
   body: {
     baseUrl: string
     team: string
-    project: string
+    project?: string
     token?: string
   },
   subsystemId?: number

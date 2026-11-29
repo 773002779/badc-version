@@ -94,13 +94,21 @@ public class CodingConnAppService {
         }
         String normalizedBaseUrl = requireBaseUrl(baseUrl);
         String normalizedTeam = requireText(team, TEAM_MAX_LENGTH, "team", "CODING 团队");
-        String normalizedProject = requireText(project, PROJECT_MAX_LENGTH, "project", "CODING 项目");
+        // The connection's project is no longer the authority for unit job queries (the system's
+        // coding_project is). The column stays for the connection probe, which needs a target
+        // project: a blank value keeps the stored one so a base-URL-only edit does not erase it,
+        // and a brand-new row writes the empty string the NOT NULL column accepts.
+        CodingConnPO stored = selectStored(effectiveScope, effectiveSubsystemId);
+        String normalizedProject = optionalText(project, PROJECT_MAX_LENGTH, "project", "CODING 项目");
+        if (normalizedProject == null) {
+            normalizedProject = stored == null || stored.getProject() == null
+                ? "" : stored.getProject().trim();
+        }
 
         // An empty token means "keep the stored credential". The page only ever knows the masked
         // hint, so a routine edit (new project, new base URL) must not force the operator to
         // paste the secret again; a rotation is the case where a token IS supplied. The first
         // save still requires one.
-        CodingConnPO stored = selectStored(effectiveScope, effectiveSubsystemId);
         String normalizedToken = optionalText(token, TOKEN_MAX_LENGTH, "token", "CODING 凭证");
         String cipherText;
         if (normalizedToken == null) {
@@ -142,7 +150,7 @@ public class CodingConnAppService {
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("baseUrl", view.baseUrl());
         after.put("team", view.team());
-        after.put("project", view.project());
+        after.put("project", normalizedProject);
         String objectId = "CODING:" + effectiveScope.name()
             + (effectiveScope == CodingScope.SUBSYSTEM ? ":" + effectiveSubsystemId : "");
         audit.record(AuditCommand.of(AuditAction.SETTING_UPDATE, objectId, "CODING 连接",
@@ -368,7 +376,6 @@ public class CodingConnAppService {
             po.getSubsystemId() == null ? CodingConn.GLOBAL_SUBSYSTEM_ID : po.getSubsystemId(),
             po.getBaseUrl(),
             po.getTeam(),
-            po.getProject(),
             hint(token),
             po.getCreatedAt(),
             po.getUpdatedAt(),
@@ -426,14 +433,18 @@ public class CodingConnAppService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    /** Read model exposed to the web layer: a masked hint replaces the credential. */
+    /**
+     * Read model exposed to the web layer: a masked hint replaces the credential. The
+     * connection's project is deliberately absent — the system's {@code coding_project} is the
+     * one authority for unit job queries, and exposing a connection-level project here would
+     * suggest otherwise.
+     */
     public record CodingConnView(
         long id,
         String scope,
         long subsystemId,
         String baseUrl,
         String team,
-        String project,
         String tokenHint,
         Instant createdAt,
         Instant updatedAt,

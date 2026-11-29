@@ -353,12 +353,16 @@ export interface MeView {
 // ------------------------------------------------------- CODING connection config
 
 /** The tenant-wide CODING connection; `configured:false` means "nothing saved yet". */
+/**
+ * The CODING connection as the web sees it. It has no `project`: the system's `codingProject`
+ * is the sole authority for unit job queries. The connection row may still carry a project for
+ * the probe, but it is not exposed.
+ */
 export interface CodingConnView {
   configured: boolean
   id?: number | null
   baseUrl?: string | null
   team?: string | null
-  project?: string | null
   /** `tok-***`; the credential itself never leaves the server. */
   tokenHint?: string | null
   updatedAt?: string | null

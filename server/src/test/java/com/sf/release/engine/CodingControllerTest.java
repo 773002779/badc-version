@@ -80,10 +80,13 @@ class CodingControllerTest {
             .andExpect(jsonPath("$.data.configured").value(true))
             .andExpect(jsonPath("$.data.baseUrl").value(BASE_URL))
             .andExpect(jsonPath("$.data.team").value("team-a"))
-            .andExpect(jsonPath("$.data.project").value("project-a"))
+            .andExpect(jsonPath("$.data.project").doesNotExist())
             .andExpect(jsonPath("$.data.tokenHint").value("tok-***"));
 
         assertThat(storedPlaintext()).isEqualTo(TOKEN);
+        assertThat(storedProject())
+            .as("the column stays for the probe even though the read model drops it")
+            .isEqualTo("project-a");
     }
 
     @Test
@@ -98,11 +101,12 @@ class CodingControllerTest {
                     + "\"project\":\"project-b\"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(0))
-            .andExpect(jsonPath("$.data.project").value("project-b"))
+            .andExpect(jsonPath("$.data.project").doesNotExist())
             .andExpect(jsonPath("$.data.tokenHint").value("tok-***"));
 
         assertThat(storedCipher()).isEqualTo(before);
         assertThat(storedPlaintext()).isEqualTo(TOKEN);
+        assertThat(storedProject()).isEqualTo("project-b");
     }
 
     @Test
@@ -217,6 +221,10 @@ class CodingControllerTest {
     private int rowCount() {
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM coding_conn", Integer.class);
         return count == null ? 0 : count;
+    }
+
+    private String storedProject() {
+        return jdbc.queryForObject("SELECT project FROM coding_conn LIMIT 1", String.class);
     }
 
     private void givenUser(String userId, String... roles) {

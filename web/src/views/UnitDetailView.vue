@@ -1007,7 +1007,7 @@ async function submitDe() {
     </DataSection>
 
     <p class="weak small footnote">
-      CODING 连接在「设置 → CODING 对接」维护；任务候选来自所属系统的 CODING 项目，未填时用连接的默认项目。
+      CODING 连接在「设置 → CODING 对接」维护；任务候选只来自所属系统的 CODING 项目，系统未绑定时查询会报错（请先在系统详情绑定）。
       端点模板在 <code class="mono">coding-endpoints.yml</code>，改配置即可，不需要改代码。
     </p>
 
