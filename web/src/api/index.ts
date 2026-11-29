@@ -825,6 +825,17 @@ export const saveMatrix = (subsystemId: number, rows: Array<{ role: string; user
     body: JSON.stringify({ rows })
   })
 
+/**
+ * Replaces one role's members (the workspace's per-role save). The server decides between whole-role
+ * management and self handover from the caller's `SubsystemAuthority` mode; an explicit empty
+ * `userIds` clears the role. The answer is the complete matrix after the change.
+ */
+export const saveMatrixRole = (subsystemId: number, role: string, userIds: string[]) =>
+  api<MatrixRowView[]>(
+    `/api/v1/matrix/${subsystemId}/roles/${encodeURIComponent(role)}`,
+    { method: 'PUT', body: JSON.stringify({ userIds }) }
+  )
+
 /** 「按人」: the systems one person serves on; `role` optionally narrows to one role. */
 export const matrixByUser = (keyword: string, role?: string) =>
   api<MatrixUserRowView[]>(`/api/v1/matrix/by-user${qs({ keyword, role })}`)

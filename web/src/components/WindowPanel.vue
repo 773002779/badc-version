@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   checkWindow,
@@ -32,11 +32,19 @@ import KeyValue from './KeyValue.vue'
  * inherited UNIT draft first asks for confirmation, because it creates the unit's own window (and
  * then "no rules" means "always outside"). A unit with an override offers 「恢复继承」, which
  * deletes the override through {@code DELETE /api/v1/windows/unit/{id}}.
+ *
+ * <p>`canEdit` lets a caller that already knows the permission (the workspace passes its
+ * `CapabilitiesView.canEditWindow`) override the `/me` probe. Leaving it undefined keeps the old
+ * behaviour for the unit page, which has no capabilities response.
  */
 const props = defineProps<{
   scope: 'SUBSYSTEM' | 'UNIT'
   scopeId: number
+  /** `undefined` = probe `/me`; a boolean is the caller's already-known `window:manage` answer. */
+  canEdit?: boolean
 }>()
+
+const emit = defineEmits<{ changed: [] }>()
 
 const DAYS = [
   { value: 1, label: '周一' },
@@ -271,6 +279,7 @@ async function save() {
     ElMessage.success(
       warnings.value.length ? `已保存，${warnings.value.length} 条提醒` : '发版窗口已保存'
     )
+    emit('changed')
     await runCheck()
   } catch (e) {
     ElMessage.error(e instanceof ApiError ? e.message : '保存失败')
@@ -298,6 +307,7 @@ async function resetInherited() {
   try {
     await deleteUnitWindow(props.scopeId)
     ElMessage.success('已恢复继承所属系统窗口')
+    emit('changed')
     await load()
   } catch (e) {
     ElMessage.error(e instanceof ApiError ? e.message : '恢复继承失败')
@@ -306,12 +316,23 @@ async function resetInherited() {
   }
 }
 
+watch(
+  () => props.canEdit,
+  (value) => {
+    if (value !== undefined) canManage.value = value
+  }
+)
+
 onMounted(async () => {
-  try {
-    const me = await getMe()
-    canManage.value = me.perms.includes('window:manage')
-  } catch {
-    canManage.value = false
+  if (props.canEdit !== undefined) {
+    canManage.value = props.canEdit
+  } else {
+    try {
+      const me = await getMe()
+      canManage.value = me.perms.includes('window:manage')
+    } catch {
+      canManage.value = false
+    }
   }
   await load()
 })

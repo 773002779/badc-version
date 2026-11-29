@@ -36,6 +36,7 @@ import PageHeader from '../components/PageHeader.vue'
 import DataSection from '../components/DataSection.vue'
 import EmptyState from '../components/EmptyState.vue'
 import KeyValue from '../components/KeyValue.vue'
+import MatrixPanel from '../components/MatrixPanel.vue'
 import StatusDot from '../components/StatusDot.vue'
 import { formatDateTime, shortSha } from '../utils/format'
 import { ARTIFACT_COORDINATE_HINT, artifactCoordinateError } from '../utils/artifact'
@@ -46,9 +47,9 @@ import { MATRIX_ROLES } from '../utils/matrix'
  * 研发协同源 / 部署单元 / 职责矩阵 / 部署状态 — and a top-left system switcher.
  *
  * The section travels in `?section=` (default `overview`); switching systems keeps the section and
- * only rewrites the path, so a workspace link can address one system and one section. The window
- * and the level moved out of this page: level is read-only here (`title="在职责矩阵中配置"`), the
- * release window lives in the matrix section (Task 6) and the edit dialog no longer carries level.
+ * only rewrites the path, so a workspace link can address one system and one section. Level is
+ * read-only in the header, the release window lives in the matrix section's `MatrixPanel`, and the
+ * edit dialog no longer carries level.
  */
 const route = useRoute()
 const router = useRouter()
@@ -123,13 +124,6 @@ const overrideForm = reactive({ baseUrl: '', team: '', token: '' })
 
 const latestOf = (unitId: number) => summaries.value.get(unitId)?.latest ?? null
 const lockOf = (unitId: number) => summaries.value.get(unitId)?.lock ?? null
-
-const matrixRoleRows = computed(() =>
-  MATRIX_ROLES.map((role) => ({
-    ...role,
-    members: matrixRows.value.filter((row) => row.role === role.role)
-  }))
-)
 
 /** The nine roles (主/备运维 counted separately) that still have no member. */
 const missingRoles = computed(() =>
@@ -295,6 +289,28 @@ async function loadMatrix(systemId: number, token: number) {
   } finally {
     if (token === loadToken) matrixLoading.value = false
   }
+}
+
+/**
+ * After a matrix-role, level or window change: refresh the caller's capabilities, the header's
+ * level and the overview's missing-role/window data without resetting the other sections.
+ */
+async function reloadCapsAndOverview() {
+  const systemId = id.value
+  if (!Number.isFinite(systemId) || systemId <= 0) return
+  const token = loadToken
+  try {
+    const [view, capabilities] = await Promise.all([
+      getSubsystem(systemId),
+      getCapabilities(systemId)
+    ])
+    if (token !== loadToken) return
+    subsystem.value = view
+    caps.value = capabilities
+  } catch {
+    // Keep the last known values; the panel that triggered the change shows its own error.
+  }
+  await Promise.all([loadMatrix(systemId, token), loadWindowCheck(systemId, token)])
 }
 
 async function loadUnits(systemId: number, token: number) {
@@ -926,61 +942,22 @@ async function submit() {
             </DataSection>
           </div>
 
-          <!-- 职责矩阵: read-only in Task 5; Task 6 replaces this block with MatrixPanel -->
+          <!-- 职责矩阵: system config + the authority-aware role panel. -->
           <div v-else-if="section === 'matrix'" class="section-body">
-            <DataSection
-              title="职责矩阵"
-              :subtitle="matrixRows.length ? `${matrixRows.length} 项` : '未设置'"
-              flush
-            >
-              <div class="panel-pad" style="padding-bottom: 0">
-                <p class="weak small" style="margin: 12px 16px 0">
-                  九角色驱动操作权限：研发负责人提流水线/测试开发发布，测试管门禁，运维角色做生产发布/回滚，
-                  其余只读。提交生产前每个角色至少 1 人。主/备运维在系统中统一视为运维，主备是系统内标识。
-                </p>
-                <el-alert
-                  v-if="matrixError"
-                  type="error"
-                  :closable="false"
-                  show-icon
-                  :title="matrixError"
-                  style="margin: 12px 16px 0"
-                />
-              </div>
-              <div v-if="matrixLoading" style="padding: 24px">
-                <el-skeleton :rows="4" animated />
-              </div>
-              <el-table
-                v-else-if="!matrixError"
-                :data="matrixRoleRows"
-                row-key="role"
-                class="matrix-table"
-                style="width: 100%"
-              >
-                <el-table-column label="角色" width="200">
-                  <template #default="{ row }">
-                    <span class="matrix-role-label">{{ row.label }}</span>
-                    <div class="weak small mono">{{ row.role }}</div>
-                  </template>
-                </el-table-column>
-                <el-table-column label="成员">
-                  <template #default="{ row }">
-                    <div class="matrix-members">
-                      <el-tag
-                        v-for="member in row.members"
-                        :key="member.userId"
-                        class="matrix-member"
-                        disable-transitions
-                      >
-                        {{ member.userName }}
-                        <span class="matrix-member-id mono">{{ member.userId }}</span>
-                      </el-tag>
-                      <span v-if="!row.members.length" class="weak small">未设置</span>
-                    </div>
-                  </template>
-                </el-table-column>
-              </el-table>
-            </DataSection>
+            <MatrixPanel
+              v-if="caps"
+              :subsystem-id="id"
+              :caps="caps"
+              compact
+              @changed="reloadCapsAndOverview"
+            />
+            <el-alert
+              v-else
+              type="error"
+              :closable="false"
+              show-icon
+              title="无法读取当前用户在本系统的权限"
+            />
           </div>
 
           <!-- 部署状态: units + release summary (bounded concurrency 4) -->
@@ -1249,19 +1226,6 @@ async function submit() {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.matrix-members {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.matrix-member-id {
-  margin-left: 4px;
-  opacity: 0.7;
-  font-size: 11px;
 }
 
 .text-ok {
