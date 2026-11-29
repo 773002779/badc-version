@@ -255,25 +255,19 @@ async function pickUser(page, role, keyword, expected) {
 
 // ---------------------------------------------------------------------------- main run
 
+let failures = 0
+const lines = []
+let browser = null
 try {
   seed()
   console.log('seeded: DEMO-MATRIX-SYS 95001 with eight roles and a gated release')
-} catch (e) {
-  console.error(`cannot prepare: ${e.message}`)
-  process.exit(1)
-}
+  if (SHOTS) await mkdir(SHOTS, { recursive: true })
+  browser = await puppeteer.launch({
+    executablePath: EDGE,
+    headless: 'new',
+    args: ['--disable-gpu', '--hide-scrollbars', '--no-first-run', '--window-size=1440,900']
+  })
 
-if (SHOTS) await mkdir(SHOTS, { recursive: true })
-
-const browser = await puppeteer.launch({
-  executablePath: EDGE,
-  headless: 'new',
-  args: ['--disable-gpu', '--hide-scrollbars', '--no-first-run', '--window-size=1440,900']
-})
-
-let failures = 0
-const lines = []
-try {
   for (const theme of ['light', 'dark']) {
     const page = await browser.newPage()
     await page.setViewport({ width: 1440, height: 900 })
@@ -284,6 +278,17 @@ try {
     page.on('request', (req) => {
       if (req.method() === 'PUT' && req.url().includes('/api/v1/matrix')) {
         putRequests.push({ url: req.url(), body: req.postData() ?? '' })
+      }
+    })
+    const putResponses = []
+    page.on('response', async (res) => {
+      if (res.request().method() === 'PUT' && res.url().includes('/api/v1/matrix')) {
+        const body = await res.json().catch(() => null)
+        putResponses.push({
+          status: res.status(),
+          code: body?.code,
+          message: body?.message ?? ''
+        })
       }
     })
     const fails = []
@@ -340,6 +345,19 @@ try {
     await sleep(700)
     const savedPut = putRequests.find((req) => req.body.includes('mx-dev-2'))
     expect(Boolean(savedPut), `the PUT body lacks mx-dev-2 (${putRequests.map((r) => r.body).join(' ')})`)
+    let rowKeysOk = false
+    try {
+      const putPayload = JSON.parse(savedPut?.body ?? '')
+      rowKeysOk =
+        Array.isArray(putPayload?.rows) &&
+        putPayload.rows.length > 0 &&
+        putPayload.rows.every(
+          (row) => JSON.stringify(Object.keys(row).sort()) === JSON.stringify(['role', 'userId'])
+        )
+    } catch {
+      rowKeysOk = false
+    }
+    expect(rowKeysOk, `PUT rows must carry only role/userId (${savedPut?.body})`)
     const savedMatrix = await fetchMatrix()
     expect(
       savedMatrix.some((row) => row.role === 'DEV' && row.userId === 'mx-dev-2'),
@@ -361,7 +379,24 @@ try {
       return clean(node?.textContent)
     })
     expect(errorText.includes('主运维'), `the visible error toast (${errorText})`)
+    await sleep(400)
+    const conflictResponse = putResponses.find((r) => r.message.includes('主运维'))
+    expect(
+      conflictResponse?.code === 40002,
+      `the rejected save must answer 40002 (${JSON.stringify(putResponses)})`
+    )
     const afterConflict = await fetchMatrix()
+    const pairKey = (row) => `${row.role}:${row.userId}`
+    const beforeKeys = savedMatrix.map(pairKey).sort()
+    const afterKeys = afterConflict.map(pairKey).sort()
+    expect(
+      afterConflict.length === savedMatrix.length,
+      `matrix row count after rejected save (${afterConflict.length} vs ${savedMatrix.length})`
+    )
+    expect(
+      JSON.stringify(afterKeys) === JSON.stringify(beforeKeys),
+      `rejected save changed other rows (${afterKeys.join(',')} vs ${beforeKeys.join(',')})`
+    )
     const primaries = afterConflict.filter((row) => row.role === 'PRIMARY_OPS')
     expect(primaries.length === 1, `PRIMARY_OPS rows after rejection (${primaries.length})`)
     expect(primaries[0]?.userId === 'mx-primary', `primary ops held by (${primaries[0]?.userId})`)
@@ -444,6 +479,9 @@ try {
     errors.slice(0, 5).forEach((e) => lines.push('   ' + e))
     await page.close()
   }
+} catch (e) {
+  failures++
+  lines.push(`RUN FAILED: ${e.message}`)
 } finally {
   try {
     cleanup()
@@ -452,7 +490,7 @@ try {
     failures++
     lines.push(`RESTORE FAILED: ${e.message}`)
   }
-  await browser.close()
+  if (browser) await browser.close()
 }
 
 lines.forEach((line) => console.log(line))

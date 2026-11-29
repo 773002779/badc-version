@@ -233,11 +233,16 @@ class SubsystemMatrixServiceTest {
         assertThat(unit).isPositive();
 
         assertThatThrownBy(() -> matrix.view(alpha))
-            .isInstanceOfSatisfying(BizException.class,
-                ex -> assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN));
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN);
+                // The matrix names its own object; it must not borrow the window wording.
+                assertThat(ex.getMessage()).contains("职责矩阵").doesNotContain("发布窗口");
+            });
         assertThatThrownBy(() -> matrix.save(alpha, List.of(new Row("DEV", "u-dev"))))
-            .isInstanceOfSatisfying(BizException.class,
-                ex -> assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN));
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN);
+                assertThat(ex.getMessage()).contains("职责矩阵").doesNotContain("发布窗口");
+            });
     }
 
     @Test

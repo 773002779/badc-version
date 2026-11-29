@@ -329,7 +329,7 @@ public class SubsystemMatrixService {
             .stream()
             .map(DeployUnitPO::getId)
             .toList();
-        ScopeGuard.assertSubsystemInScope(subsystemId, unitIds);
+        ScopeGuard.assertSubsystemInScope(subsystemId, unitIds, "职责矩阵");
     }
 
     private static String trimToNull(String value) {

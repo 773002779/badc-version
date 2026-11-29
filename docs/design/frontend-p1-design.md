@@ -1753,8 +1753,8 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
     「维护职责矩阵需要 setting:manage 权限」。
   - **按人 tab**：关键词（工号/姓名）+ 可选角色下拉 → `GET /api/v1/matrix/by-user`；表格列
     系统（名称链接 `/subsystems/{id}`，副行 `#id`）/ 角色（中文 + code）/ 工号 / 姓名；空结果显示空态。
-  - **预选**：`/matrix?subsystemId=` 时先 `getSubsystem` 补进下拉并直接加载该系统的矩阵，供系统详情
-    「维护矩阵」链接使用。
+  - **预选**：`/matrix?subsystemId=` 时直接加载该系统的矩阵；仅当该系统不在系统检索返回的前 50 条里时，
+    才调 `getSubsystem` 补进下拉，供系统详情「维护矩阵」链接使用。
 - **系统详情（`/subsystems/{id}`）**：「发版窗口」块之后新增只读「职责矩阵」块（`.duty-matrix`）：
   九角色 × 成员 chips（姓名 + 工号），空角色「未设置」，块头副标题显示矩阵条数；块头 `#actions`
   在 `setting:manage` 时显示「维护矩阵」链接到 `/matrix?subsystemId={id}`，否则仅展示。数据源与

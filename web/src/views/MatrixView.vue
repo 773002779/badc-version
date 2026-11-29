@@ -47,7 +47,12 @@ const selectedSystemId = ref<number | null>(null)
 const matrixLoading = ref(false)
 const matrixSaving = ref(false)
 const matrixError = ref<string | null>(null)
+/** True only after a successful GET for the current system; guards save against a blank draft. */
+const matrixReady = ref(false)
 const draft = ref<Record<string, MemberDraft[]>>(emptyDraft())
+
+/** Discards a late response when the operator has already picked another system. */
+let matrixLoadToken = 0
 
 /** Every role rendered even when it has no holder; the API only returns filled rows. */
 function emptyDraft(): Record<string, MemberDraft[]> {
@@ -81,26 +86,43 @@ function applyMatrix(rows: MatrixRowView[]) {
 }
 
 async function loadMatrix(subsystemId: number) {
+  const token = ++matrixLoadToken
   matrixLoading.value = true
   matrixError.value = null
+  matrixReady.value = false
   try {
-    applyMatrix(await getMatrix(subsystemId))
+    const rows = await getMatrix(subsystemId)
+    // Drop an out-of-order answer: another system was selected while this request was in flight.
+    if (token !== matrixLoadToken || selectedSystemId.value !== subsystemId) return
+    applyMatrix(rows)
+    matrixReady.value = true
   } catch (e) {
+    if (token !== matrixLoadToken || selectedSystemId.value !== subsystemId) return
     matrixError.value = e instanceof ApiError ? e.message : '读取职责矩阵失败'
     draft.value = emptyDraft()
+    matrixReady.value = false
   } finally {
-    matrixLoading.value = false
+    if (token === matrixLoadToken) matrixLoading.value = false
   }
 }
 
 async function onSystemChange(value: number | null) {
   selectedSystemId.value = value
   if (value == null) {
+    matrixLoadToken++ // invalidate any in-flight load of the deselected system
+    matrixLoading.value = false
     draft.value = emptyDraft()
     matrixError.value = null
+    matrixReady.value = false
     return
   }
   await loadMatrix(value)
+}
+
+async function retryLoad() {
+  if (selectedSystemId.value != null) {
+    await loadMatrix(selectedSystemId.value)
+  }
 }
 
 async function searchSystems(keyword: string) {
@@ -166,6 +188,9 @@ async function save() {
     ElMessage.warning('请先选择系统')
     return
   }
+  // Never save a blank placeholder draft: the button is hidden unless a GET succeeded, but keep the
+  // guard here so a programmatic call cannot wipe the matrix.
+  if (!matrixReady.value || matrixLoading.value) return
   matrixSaving.value = true
   try {
     const rows = ROLES.flatMap((r) =>
@@ -192,6 +217,11 @@ const personRows = ref<MatrixUserRowView[]>([])
 const personLoading = ref(false)
 const personError = ref<string | null>(null)
 const personQueried = ref(false)
+
+/** One person may hold several roles in the same system; subsystem + role is the unique row key. */
+function personRowKey(row: MatrixUserRowView): string {
+  return `${row.subsystemId}-${row.role}`
+}
 
 async function queryByPerson() {
   const keyword = personKeyword.value.trim()
@@ -276,17 +306,18 @@ onMounted(init)
             <span v-else class="weak small">选择系统后查看并维护其九角色成员。</span>
           </div>
 
-          <el-alert
-            v-if="matrixError"
-            type="error"
-            :closable="false"
-            show-icon
-            :title="matrixError"
-            style="margin: 12px 0"
-          />
+          <div v-if="matrixError" class="matrix-error">
+            <el-alert
+              type="error"
+              :closable="false"
+              show-icon
+              :title="matrixError"
+            />
+            <el-button class="matrix-retry" @click="retryLoad">重试</el-button>
+          </div>
 
           <div v-if="matrixLoading" style="padding: 24px"><el-skeleton :rows="6" animated /></div>
-          <template v-else>
+          <template v-else-if="matrixReady">
             <el-table :data="ROLES" row-key="role" class="matrix-table" style="width: 100%">
               <el-table-column label="角色" width="170">
                 <template #default="{ row }">
@@ -344,13 +375,26 @@ onMounted(init)
             </el-table>
 
             <div v-if="canManage" class="matrix-actions">
-              <el-button type="primary" :loading="matrixSaving" @click="save">保存矩阵</el-button>
+              <el-button
+                type="primary"
+                :loading="matrixSaving"
+                :disabled="!matrixReady || matrixLoading"
+                @click="save"
+              >
+                保存矩阵
+              </el-button>
               <span class="weak small">保存是整体替换：删除的成员会从该系统的矩阵中移除。</span>
             </div>
             <p v-else class="weak small matrix-readonly">
               只读：维护职责矩阵需要 <code class="mono">setting:manage</code> 权限。
             </p>
           </template>
+          <EmptyState
+            v-else-if="selectedSystemId == null"
+            class="matrix-no-system"
+            title="请选择系统"
+            hint="选择系统后查看并维护其九角色成员。"
+          />
         </DataSection>
       </el-tab-pane>
 
@@ -396,7 +440,7 @@ onMounted(init)
           <el-table
             v-if="personRows.length"
             :data="personRows"
-            row-key="subsystemId"
+            :row-key="personRowKey"
             class="matrix-person-table"
             style="width: 100%; margin-top: 12px"
           >
@@ -456,6 +500,21 @@ onMounted(init)
   align-items: center;
   gap: 12px;
   margin-top: 14px;
+}
+
+.matrix-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.matrix-error .el-alert {
+  flex: 1;
+}
+
+.matrix-no-system {
+  margin-top: 12px;
 }
 
 .matrix-readonly {

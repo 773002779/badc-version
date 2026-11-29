@@ -805,3 +805,48 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
   `configured:false` 而非 40000）；系统详情「CODING 连接覆盖」块（原生 input——vue-tsc 对同文件多 reactive 的
   el-input v-model 泛型推断污染的规避）；DE 添加表单加「CODING 部署目标」。证据：4 个解析测试 + 引擎映射断言
   （显式值/回退 deName）、全量 1048 绿；探针 `verify-p05-ui.mjs` 双主题绿（保存真实覆盖行 → 读回 → finally 删除）。
+
+## PART-08 / PART-09 / PART-10 / PART-11 裁决（2026-11-29，系统属性、两级窗口、CODING 权威与职责矩阵）
+
+- Ruling R145: 字典与系统属性（PART-08）：新增 `app_dict` 字典域（V35），`GET /api/v1/dicts?type=` 登录
+  可读且只回启用项，`includeDisabled=true` 额外回停用项、需 `dict:manage`（否则 40009）；字典编辑时 code
+  不可修改（改 code 40002），`PUT/DELETE /api/v1/dicts/{id}` 需 `dict:manage`。该权限在矩阵落地前作为过渡
+  种子授予 ADMIN，PART-11 起由矩阵 `OPS_MASTER` 经认证层自动获得（ADMIN 过渡种子保留）。`subsystem` 增
+  `deploy_envs`（CSV 多选）/`business_line`/`level`（L1–L3，默认 L3），`deploy_unit` 增 `level`（空=继承
+  系统，读侧算 `effectiveLevel`）；保存逐 code 对照启用字典白名单（40000），CSV 超 256 前置拒绝；系统列表
+  三列筛选（环境按 CSV 包含匹配、LIKE 元字符转义，业务线/级别精确 code）。级别仅展示/筛选，不参与门禁。
+  `959bd1f` / `65923d7` / `2f2abc7`
+- Ruling R146: 两级发版窗口（PART-09）：V36 删除 GLOBAL 行、`subsystem_id`→`scope_id`、`scope` 加
+  `CHECK (scope IN ('SUBSYSTEM','UNIT'))`；`WindowScope` 只剩 SUBSYSTEM/UNIT，`WindowService` 按「单元覆盖 →
+  所属系统窗口（inherited=true）→ 未配置（恒在外）」解析，`check` 支持 `unitId`（优先）/`subsystemId`；
+  `GET/PUT /api/v1/windows/unit/{unitId}` 新增，`PUT /api/v1/windows` body 改 `scopeId`（也接受 UNIT，推荐
+  走 unit 路径），两个 PUT 切 `window:manage`（ADMIN 过渡种子，PART-11 起 OPS_MASTER 自动获得），GET/check
+  登录可读；未知 unit 读/试算 40000（fail-closed），未知/未配置 subsystem 返回 `configured:false`；写入范围 =
+  系统任一单元在调用者范围内（空单元系统 fail-closed）。UNIT 保存审计写 `scope_unit_id`。前端抽公共
+  `WindowPanel.vue`，系统详情与单元详情各挂一块，ControlView 移除「发布窗口」tab。`f3bf55e` / `0c91e9a` / `bc1142e`
+- Ruling R147: CODING 项目唯一权威（PART-10）：`CodingJobQueryService` 的 project 只取
+  `subsystem.coding_project`，删除 GLOBAL 连接默认项目回退与 `CodingConnMapper` 依赖；系统未绑定（含系统
+  不存在）直接 40000；覆盖行的 project 不再生效；`CodingConnView`/`ConnResponse` 移除 `project`，`save` 的
+  project 可空（空=保留已保存值，全新行写空串，DB 列保留无迁移，仅连接探测使用）。前端系统详情「CODING
+  连接覆盖」去掉项目输入，系统编辑对话框加「未绑定时单元侧查询会报错」提示，设置页「默认项目」改「仅连接
+  校验用」。`b53b4c9` / `4b714c7`
+- Ruling R148: 矩阵数据层与认证合并（PART-11 前半）：V37 建 `subsystem_role`（九角色、
+  `UNIQUE(subsystem_id,user_id,role)`，主运维每系统至多 1 人由服务层保证）；`SubsystemRole` 是九角色→权限的
+  代码常量（`role_permission` 不再承载普通角色操作授权）。`JdbcAuthProvider` 把矩阵角色权限并入有效权限，
+  并把该系统全部部署单元激活为数据范围（`allUnits` 仍只来自 ADMIN/ALL；未知/损坏角色行逐行跳过 =
+  fail-closed，不放大、不报错）。V38 裁剪非 ADMIN 操作权限：
+  `DELETE FROM role_permission WHERE role <> 'ADMIN' AND perm <> 'control:approve'`；`control:approve` 刻意
+  豁免（审批人名单来自平台级 `user_role` 的 OPS_LEAD/DEPT_MANAGER，属平台治理）。升级不能简单「先升级后
+  录矩阵」，按二阶段发布：阶段一只 Flyway 到 V37（如 `spring.flyway.target=37`）并录矩阵，阶段二应用 V38
+  （或手工执行同一条 DELETE），二阶段发布优先于 `flyway repair`。`ab7bceb` / `8178609` / `ddd2341`
+- Ruling R149: 矩阵完备性门与页面（PART-11 后半）：`submit-prod`/`resubmit` 在 `AdmissionService.plan` 之后
+  调 `requireCompleteMatrix`，九角色每角色至少 1 人，缺角色 40000 且 message/payload `missing` 只回中文
+  label（无角色 code）。端点 `GET/PUT /api/v1/matrix?subsystemId=`（读=登录+系统数据范围，写=`setting:manage`、
+  整体替换、缺 body 40000「请求体不能为空」、`rows:null` 40000「rows 不能为空；如需清空请传空数组」、重复
+  `(role,user)` 40000、主运维>1 40002、审计 `RESOURCE_UPDATE`）、`GET /api/v1/matrix/by-user?keyword=&role=`
+  （登录可查，工号前缀/姓名模糊 + 可选角色，命中矩阵而非 20 行补全，目录读不做数据范围过滤）、
+  `GET /api/v1/users?keyword=`（活跃账号，最多 20 行，空关键词回空，LIKE 元字符转义）。页面 `/matrix`（按
+  系统：九角色 chips + 远程用户检索 + 保存/40002 原文/失败不渲染可保存草稿；按人：系统/角色/工号/姓名；
+  支持 `?subsystemId=` 预选）与系统详情只读「职责矩阵」块（`setting:manage` 才显示「维护矩阵」）。证据：
+  矩阵相关 51 测试、全量 1154 绿；探针 `verify-matrix-ui.mjs` + `demo-matrix.sql` 双主题绿、0 console
+  error；截图 `matrix-{light,dark}.png`。`84ac893` / `4e513d3` / `7717402` / `fce9a00`

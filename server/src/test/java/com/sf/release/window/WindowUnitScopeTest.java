@@ -247,6 +247,11 @@ class WindowUnitScopeTest {
             null, List.of(), List.of())), "subsystemId");
         assertForbidden(() -> windows.save(new SaveCommand("SUBSYSTEM", emptySystem, true,
             null, List.of(), List.of())), "subsystemId");
+        // The parameterized guard defaults to the window wording for every existing caller.
+        assertThatThrownBy(() -> windows.save(new SaveCommand("SUBSYSTEM", foreignSystem, true,
+            null, List.of(), List.of())))
+            .isInstanceOfSatisfying(BizException.class,
+                ex -> assertThat(ex.getMessage()).contains("发布窗口"));
         assertThat(windows.effectiveWindow(foreignSystem)).isNull();
         assertThat(windows.effectiveWindow(emptySystem)).isNull();
     }

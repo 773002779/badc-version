@@ -45,6 +45,18 @@ public final class ScopeGuard {
      * @param unitIds     the deployment units belonging to that subsystem
      */
     public static void assertSubsystemInScope(long subsystemId, Collection<Long> unitIds) {
+        assertSubsystemInScope(subsystemId, unitIds, "发布窗口");
+    }
+
+    /**
+     * Same as {@link #assertSubsystemInScope(long, Collection)} but names the subsystem-level
+     * object in the rejection message, so a duty-matrix 40009 reads 「职责矩阵」 rather than
+     * 「发布窗口」.
+     *
+     * @param objectName the object the caller is denied; blank falls back to 「发布窗口」
+     */
+    public static void assertSubsystemInScope(long subsystemId, Collection<Long> unitIds,
+                                              String objectName) {
         CurrentUser user = UserContext.current();
         if (user.allUnits()) {
             return;
@@ -54,7 +66,8 @@ public final class ScopeGuard {
                 return;
             }
         }
-        throw new BizException(BizError.FORBIDDEN, "无权访问该系统的发布窗口",
+        String target = objectName == null || objectName.isBlank() ? "发布窗口" : objectName;
+        throw new BizException(BizError.FORBIDDEN, "无权访问该系统的" + target,
             Map.of("subsystemId", subsystemId));
     }
 }
