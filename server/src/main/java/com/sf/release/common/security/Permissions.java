@@ -25,13 +25,14 @@ public final class Permissions {
     public static final String LOCK_FORCE_RELEASE = "lock:force-release";
     public static final String SETTING_MANAGE = "setting:manage";
     /**
-     * Maintains the dictionary entries ({@code app_dict}, V35). Granted to ADMIN as a
-     * transitional seed until the duty matrix maps OPS_MASTER onto it.
+     * Maintains the dictionary entries ({@code app_dict}, V35). Held by the duty matrix's
+     * OPS_MASTER role; since V39 ADMIN holds only {@code setting:manage}.
      */
     public static final String DICT_MANAGE = "dict:manage";
     /**
-     * Maintains the release windows (subsystem and unit saves). Same transitional ADMIN seed as
-     * {@link #DICT_MANAGE}; the final gate is the duty matrix's OPS_MASTER role.
+     * Maintains the release windows (subsystem and unit saves). Held by the duty matrix's
+     * OPS_MASTER role, like {@link #DICT_MANAGE}; since V39 ADMIN holds only
+     * {@code setting:manage}.
      */
     public static final String WINDOW_MANAGE = "window:manage";
 

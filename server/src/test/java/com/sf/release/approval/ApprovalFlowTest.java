@@ -29,8 +29,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>The chain is built by a real {@code submit-prod}: no window row means "outside the window"
  * (运维部门经理), and a freeze in force adds 部门经理. The users hold their roles through
  * {@code user_role}, so the permissions come from the seeded {@code role_permission} mapping — an
- * {@code ADMIN} has {@code control:approve} but not the step's role, which is exactly the case the
- * design refuses.
+ * {@code ADMIN} no longer holds {@code control:approve} (V39: only {@code setting:manage}), so the
+ * permission point itself refuses it before the step's role is considered.
  *
  * <p>The package is {@code com.sf.release.approval}, not a {@code ..web..} package: the architecture
  * rule forbids {@code web} depending on {@code domain}/{@code infra}, and these tests need both.

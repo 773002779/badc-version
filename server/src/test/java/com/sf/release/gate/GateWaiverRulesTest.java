@@ -187,6 +187,52 @@ class GateWaiverRulesTest {
     }
 
     @Test
+    void an_admin_without_gate_waive_cannot_approve_a_waiver() {
+        asDev();
+        waiverService.request(itemId, "申请给管理员尝试审批", null,
+            Instant.now().plusSeconds(86_400));
+        long waiverId = latestWaiverId();
+
+        // V39: ADMIN only holds setting:manage; the permission point is the first gate.
+        TestUserContext.as("w-admin-less", Set.of("ADMIN"), Set.of());
+
+        assertThatThrownBy(() -> waiverService.approve(waiverId, "越权审批"))
+            .isInstanceOf(BizException.class)
+            .hasMessageContaining("gate:waive");
+        assertThat(waiverStatus()).isEqualTo("PENDING");
+    }
+
+    @Test
+    void an_ops_lead_of_another_unit_may_approve_a_waiver() {
+        // V39: 运维部门经理 (OPS_LEAD) is a global role. The matrix row sits on one unit, but the
+        // waiver decision is not narrowed to that unit's scope.
+        asDev();
+        waiverService.request(itemId, "跨单元审批", null, Instant.now().plusSeconds(86_400));
+        long waiverId = latestWaiverId();
+        long otherUnit = givenOtherUnit();
+
+        TestUserContext.scopedWithPerms(REVIEWER, SubsystemRole.OPS_LEAD.perms(), otherUnit);
+        waiverService.approve(waiverId, "跨系统同意");
+
+        assertThat(waiverStatus()).isEqualTo("APPROVED");
+        assertThat(gateService.decisionFor(itemId).conclusion()).isEqualTo(GateConclusion.WAIVED);
+    }
+
+    @Test
+    void an_ops_lead_of_another_unit_may_reject_a_waiver() {
+        asDev();
+        waiverService.request(itemId, "跨单元驳回", null, Instant.now().plusSeconds(86_400));
+        long waiverId = latestWaiverId();
+        long otherUnit = givenOtherUnit();
+
+        TestUserContext.scopedWithPerms(REVIEWER, SubsystemRole.OPS_LEAD.perms(), otherUnit);
+        waiverService.reject(waiverId, "跨系统驳回");
+
+        assertThat(waiverStatus()).isEqualTo("REJECTED");
+        assertThat(gateService.decisionFor(itemId).conclusion()).isEqualTo(GateConclusion.BLOCK);
+    }
+
+    @Test
     void a_rejected_waiver_leaves_the_gate_blocked() {
         asDev();
         waiverService.request(itemId, "申请一次", null, Instant.now().plusSeconds(86_400));
@@ -259,6 +305,18 @@ class GateWaiverRulesTest {
 
     private void asAdmin() {
         TestUserContext.as("w-admin", Set.of("ADMIN"), Set.of(Permissions.GATE_WAIVE));
+    }
+
+    /** A second unit on the same subsystem: evidence that the waiver decision ignores unit scope. */
+    private long givenOtherUnit() {
+        Long subsystemId = jdbc.queryForObject(
+            "SELECT subsystem_id FROM deploy_unit WHERE id = ?", Long.class, unitId);
+        jdbc.update("INSERT INTO deploy_unit (subsystem_id, name, type, owner_id, status,"
+                + " created_at, updated_at) VALUES (?, 'waiver-other', 'UNIT', ?, 'ACTIVE',"
+                + " NOW(3), NOW(3))", subsystemId, REVIEWER);
+        Long id = jdbc.queryForObject(
+            "SELECT id FROM deploy_unit WHERE name = 'waiver-other'", Long.class);
+        return id == null ? 0L : id;
     }
 
     private void givenCheck(String kind, String stage, String status, String severity, int issues) {

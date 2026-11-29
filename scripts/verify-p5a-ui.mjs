@@ -341,7 +341,7 @@ try {
       if (!denied.disabled) fails.push('denied button enabled for ops-lead')
       if (!denied.title.includes('release:daily')) fails.push(`denied title (${denied.title})`)
     }
-    await page.evaluate(() => localStorage.setItem('rp.userId', 'probe-dev-lead'))
+    await page.evaluate(() => localStorage.setItem('rp.userId', 'dev'))
 
     if (errors.length) fails.push(`console errors (${errors.length})`)
     if (fails.length) failures++

@@ -11,8 +11,9 @@
 --     a GATE_PENDING item that the probe closes through the UI before archiving. Re-running this
 --     script resets both tasks to ACTIVE.
 --
--- It also grants the OPS role to ops-lead idempotently: the UI probe needs a caller that has
--- control:execute-prod but not release:publish (design section 4). No existing demo order is
+-- The control-capable identity the probe uses now comes from the duty matrix's OPS_LEAD row
+-- (section 11 below): V38 trimmed every non-ADMIN global permission (except control:approve), so
+-- the global OPS role no longer carries the authority. No existing demo order is
 -- modified; in particular PO-20261121-5976BF is never touched.
 --
 -- The script is idempotent: it deletes exactly the rows of its own markers (children first) and
@@ -64,8 +65,8 @@ DELETE FROM release_item
 
 DELETE FROM release_task WHERE id IN (90001, 90002);
 
--- 2. The control-capable non-publisher identity the probe uses (idempotent; adds no permission
---    beyond OPS, which never carries release:publish).
+-- 2. A legacy global OPS row (kept for older demo data). V38 trimmed every non-ADMIN global
+--    permission, so the probe's control authority comes from the matrix OPS_LEAD row below.
 INSERT IGNORE INTO user_role (user_id, role) VALUES ('ops-lead', 'OPS');
 
 -- 3. The two archive demo tasks (light/dark probe runs).

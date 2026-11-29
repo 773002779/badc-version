@@ -811,7 +811,8 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
 - Ruling R145: 字典与系统属性（PART-08）：新增 `app_dict` 字典域（V35），`GET /api/v1/dicts?type=` 登录
   可读且只回启用项，`includeDisabled=true` 额外回停用项、需 `dict:manage`（否则 40009）；字典编辑时 code
   不可修改（改 code 40002），`PUT/DELETE /api/v1/dicts/{id}` 需 `dict:manage`。该权限在矩阵落地前作为过渡
-  种子授予 ADMIN，PART-11 起由矩阵 `OPS_MASTER` 经认证层自动获得（ADMIN 过渡种子保留）。`subsystem` 增
+  种子授予 ADMIN，PART-11 起由矩阵 `OPS_MASTER` 经认证层自动获得；V39 起 ADMIN 仅保留 `setting:manage`，
+  不再持有该权限。`subsystem` 增
   `deploy_envs`（CSV 多选）/`business_line`/`level`（L1–L3，默认 L3），`deploy_unit` 增 `level`（空=继承
   系统，读侧算 `effectiveLevel`）；保存逐 code 对照启用字典白名单（40000），CSV 超 256 前置拒绝；系统列表
   三列筛选（环境按 CSV 包含匹配、LIKE 元字符转义，业务线/级别精确 code）。级别仅展示/筛选，不参与门禁。
@@ -820,7 +821,8 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
   `CHECK (scope IN ('SUBSYSTEM','UNIT'))`；`WindowScope` 只剩 SUBSYSTEM/UNIT，`WindowService` 按「单元覆盖 →
   所属系统窗口（inherited=true）→ 未配置（恒在外）」解析，`check` 支持 `unitId`（优先）/`subsystemId`；
   `GET/PUT /api/v1/windows/unit/{unitId}` 新增，`PUT /api/v1/windows` body 改 `scopeId`（也接受 UNIT，推荐
-  走 unit 路径），两个 PUT 切 `window:manage`（ADMIN 过渡种子，PART-11 起 OPS_MASTER 自动获得），GET/check
+  走 unit 路径），两个 PUT 切 `window:manage`（V35 曾过渡种子给 ADMIN，PART-11 起 OPS_MASTER 自动获得；
+  V39 起 ADMIN 仅保留 `setting:manage`），GET/check
   登录可读；未知 unit 读/试算 40000（fail-closed），未知/未配置 subsystem 返回 `configured:false`；写入范围 =
   系统任一单元在调用者范围内（空单元系统 fail-closed）。UNIT 保存审计写 `scope_unit_id`。前端抽公共
   `WindowPanel.vue`，系统详情与单元详情各挂一块，ControlView 移除「发布窗口」tab。`f3bf55e` / `0c91e9a` / `bc1142e`
@@ -866,7 +868,10 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
   （`SubsystemRole.OPS_LEAD`）增加 `control:freeze`/`control:unfreeze`/`gate:waive`/`lock:force-release`
   （保留生产执行/回滚），运维组长（`OPS_MASTER`）不变、不含封板/豁免/审批；封板双签第二签仍为
   `DEPT_MANAGER`。紧急放行（J11）保持 ADMIN **角色**级 break-glass（平台应急阀，非日常操作，记为例外）。
-  测试 1171→1177 绿：`PermissionInterceptorTest` 断言 ADMIN 恰好只持 `setting:manage` 且每个权限点仍有
+  运维部门经理是**全局角色**：封板/解封板/豁免不受系统数据范围限制（服务只校验权限点），可声明全局封板；
+  矩阵中的 OPS_LEAD 行用于职责矩阵维护与人员管理，per-subsystem 范围语义只约束研发/测试/主备运维等
+  系统级角色（发布、门禁、生产执行仍按各自系统范围校验）；不存在「全局封板待平台角色定义」的残留。
+  测试 1171→1184 绿（PART-12 1171→1177，切片⑤审查修复再 +7）：`PermissionInterceptorTest` 断言 ADMIN 恰好只持 `setting:manage` 且每个权限点仍有
   持有人；`MatrixAuthTest` 覆盖 OPS_LEAD 封板/豁免/强制解锁与 OPS_MASTER 不可决策；`FreezeControllerTest`/
   `GateWaiverRulesTest`/`P2BoundaryEndToEndTest` 改为矩阵 OPS_LEAD 造数并新增拒绝用例。探针改用
   `probe-dev-lead`/`probe-ops-lead`/`probe-ops-master` 种子账号（绑定演示系统单元范围，finally 清理）。

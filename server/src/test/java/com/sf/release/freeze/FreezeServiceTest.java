@@ -7,6 +7,7 @@ import com.sf.release.application.FreezeView;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
 import com.sf.release.common.security.Permissions;
+import com.sf.release.domain.matrix.SubsystemRole;
 import com.sf.release.infra.security.TestUserContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -539,6 +540,77 @@ class FreezeServiceTest {
         assertBizError(() -> freezes.create("GLOBAL", subsystemA, "大促封板", null, null,
             Instant.now().plusSeconds(3600), ACTOR), BizError.PARAM_INVALID, "subsystemId");
         assertThat(freezeCount()).isZero();
+    }
+
+    // ------------------------------------------------------------------ OPS_LEAD is global
+
+    @Test
+    void an_ops_lead_of_another_system_may_freeze_and_release_it() {
+        // V39: 封板/解封板 belong to OPS_LEAD (运维部门经理), a global role. The matrix row may be
+        // assigned on one subsystem, but the authority is not narrowed to that subsystem's units:
+        // the freeze of another system is allowed (requirements: 运维部门经理 is platform-wide).
+        TestUserContext.scopedWithPerms("fz-b-lead", SubsystemRole.OPS_LEAD.perms(), unitA);
+        Instant end = Instant.now().plusSeconds(3600);
+
+        FreezeView view = freezes.create("SUBSYSTEM", subsystemB, "跨系统封板", null, null, end,
+            "fz-b-lead");
+
+        assertThat(view.scope()).isEqualTo("SUBSYSTEM");
+        assertThat(view.subsystemId()).isEqualTo(subsystemB);
+        assertThat(freezeStatus(view.id())).isEqualTo("ACTIVE");
+
+        FreezeView released = freezes.release(view.id(), "fz-b-lead", "跨系统解封");
+
+        assertThat(released.status()).isEqualTo("RELEASED");
+        assertThat(freezeStatus(view.id())).isEqualTo("RELEASED");
+    }
+
+    @Test
+    void an_ops_lead_may_declare_and_release_a_global_freeze_without_unit_scope() {
+        // The extremely-scoped caller has no unit at all; a global freeze is still theirs to declare
+        // because control:freeze is the whole gate (no allUnits requirement).
+        TestUserContext.scopedWithPerms("fz-global-lead", SubsystemRole.OPS_LEAD.perms());
+        Instant end = Instant.now().plusSeconds(3600);
+
+        FreezeView view = freezes.create("GLOBAL", null, "全局封板", null, null, end,
+            "fz-global-lead");
+
+        assertThat(view.scope()).isEqualTo("GLOBAL");
+        assertThat(view.subsystemId()).isNull();
+        assertThat(freezes.active(0, null)).extracting(FreezeView::id).containsExactly(view.id());
+
+        FreezeView released = freezes.release(view.id(), "fz-global-lead", "全局解封");
+
+        assertThat(released.status()).isEqualTo("RELEASED");
+    }
+
+    @Test
+    void an_ops_master_and_an_admin_without_the_permission_cannot_freeze() {
+        Instant end = Instant.now().plusSeconds(3600);
+        // V39: OPS_MASTER (运维组长) executes but does not decide a freeze.
+        TestUserContext.scopedWithPerms("fz-master", SubsystemRole.OPS_MASTER.perms(), unitA);
+        assertBizError(() -> freezes.create("SUBSYSTEM", subsystemB, "越权封板", null, null, end,
+            "fz-master"), BizError.FORBIDDEN, "perm");
+        // V39: ADMIN only holds setting:manage, so it has no control:freeze either.
+        TestUserContext.as("fz-admin", Set.of("ADMIN"), Set.of());
+        assertBizError(() -> freezes.create("GLOBAL", null, "越权全局封板", null, null, end,
+            "fz-admin"), BizError.FORBIDDEN, "perm");
+        assertThat(freezeCount()).isZero();
+    }
+
+    @Test
+    void an_ops_master_and_an_admin_without_the_permission_cannot_release() {
+        Instant end = Instant.now().plusSeconds(3600);
+        long freezeId = freezes.create("SUBSYSTEM", subsystemB, "B 系统封板", null, null, end,
+            ACTOR).id();
+
+        TestUserContext.scopedWithPerms("fz-master", SubsystemRole.OPS_MASTER.perms(), unitB);
+        assertBizError(() -> freezes.release(freezeId, "fz-master", "越权解封"),
+            BizError.FORBIDDEN, "perm");
+        TestUserContext.as("fz-admin", Set.of("ADMIN"), Set.of());
+        assertBizError(() -> freezes.release(freezeId, "fz-admin", "越权解封"),
+            BizError.FORBIDDEN, "perm");
+        assertThat(freezeStatus(freezeId)).isEqualTo("ACTIVE");
     }
 
     // ------------------------------------------------------------------ fixtures
