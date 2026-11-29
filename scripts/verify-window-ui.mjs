@@ -39,6 +39,9 @@ const SHOTS_FLAG = process.argv.indexOf('--shots')
 const SHOTS = SHOTS_FLAG > 0 ? resolve(process.argv[SHOTS_FLAG + 1]) : null
 
 const ADMIN = 'dev'
+// V39: the platform ADMIN keeps personnel/config only; window:manage comes from the duty matrix's
+// OPS_MASTER. The seed binds this probe account to the probe subsystem/unit.
+const WRITER = 'probe-ops-master'
 const READONLY_USER = 'window-viewer'
 const SUBSYSTEM = 93001
 const UNIT = 93002
@@ -105,9 +108,11 @@ function cleanup() {
       ") OR (scope = 'UNIT' AND scope_id = " + UNIT + "); " +
       "DELETE FROM deploy_unit WHERE id = " + UNIT + "; " +
       "DELETE FROM subsystem WHERE id = " + SUBSYSTEM + "; " +
+      "DELETE FROM subsystem_role WHERE subsystem_id = " + SUBSYSTEM + "; " +
       "DELETE FROM user_role WHERE user_id = 'window-viewer'; " +
       "DELETE FROM user_scope WHERE user_id = 'window-viewer'; " +
-      "DELETE FROM app_user WHERE id = 'window-viewer';",
+      "DELETE FROM app_user WHERE id = 'window-viewer'; " +
+      "DELETE FROM app_user WHERE id = 'probe-ops-master';",
     'cleanup'
   )
 }
@@ -310,7 +315,7 @@ try {
     }
 
     await resetUnitOverride()
-    await setUser(page, ADMIN)
+    await setUser(page, WRITER)
 
     // ------------------------------------ the system detail saves the SUBSYSTEM window
     // Runs once (light) so the light run writes the Thursday 09:00-10:00 rule and the dark run

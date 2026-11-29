@@ -7,6 +7,7 @@ import com.sf.release.common.security.DataScope;
 import com.sf.release.common.security.Permissions;
 import com.sf.release.common.security.Public;
 import com.sf.release.common.security.RequirePerm;
+import com.sf.release.domain.matrix.SubsystemRole;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +25,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.lang.reflect.Method;
+import java.util.HashSet;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -236,8 +239,11 @@ class PermissionInterceptorTest {
 
     @Test
     void explicit_all_units_marker_allows_any_unit() throws Exception {
-        // ADMIN role is the seeded unrestricted marker.
+        // ADMIN role is the seeded unrestricted marker; the operation permission (item:create)
+        // comes from the duty matrix since V39, so the probe user also holds DEV_LEAD on a
+        // unit-less subsystem.
         givenUser("u-admin", ACTIVE, "ADMIN");
+        givenMatrixRole("u-admin", "DEV_LEAD");
         mvc.perform(probe("/security-probe/unit", "u-admin").param("unitId", "42"))
            .andExpect(status().isOk())
            .andExpect(jsonPath("$.code").value(0))
@@ -281,14 +287,26 @@ class PermissionInterceptorTest {
     }
 
     @Test
-    void admin_role_holds_every_permission_point() {
+    void admin_role_holds_only_setting_manage() {
         assertThat(Permissions.ALL).hasSize(18);
-        for (String perm : Permissions.ALL) {
-            Integer granted = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM role_permission WHERE role = 'ADMIN' AND perm = ?",
-                Integer.class, perm);
-            assertThat(granted).as("ADMIN must hold %s", perm).isEqualTo(1);
+        // V39: the global ADMIN role is personnel/platform configuration only. Every business
+        // operation (release, gates, production control, freeze, waiver, rollback) comes from the
+        // duty matrix; a role_permission row for ADMIN would be a fail-open drift.
+        assertThat(jdbc.queryForList(
+            "SELECT perm FROM role_permission WHERE role = 'ADMIN'", String.class))
+            .containsExactly(Permissions.SETTING_MANAGE);
+    }
+
+    @Test
+    void every_permission_point_has_at_least_one_holder() {
+        Set<String> holders = new HashSet<>(jdbc.queryForList(
+            "SELECT DISTINCT perm FROM role_permission", String.class));
+        for (SubsystemRole role : SubsystemRole.values()) {
+            holders.addAll(role.perms());
         }
+        // control:approve is platform governance (the approval roster), not a matrix role; the
+        // remaining points are either matrix-granted or still on the global roster.
+        assertThat(holders).containsAll(Permissions.ALL);
     }
 
     private void givenUser(String userId, String status, String... roles) {

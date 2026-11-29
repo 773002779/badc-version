@@ -64,6 +64,10 @@ class WindowControllerTest {
         givenUser(DEV, "DEV");
         subsystemId = givenSubsystem("W-HTTP");
         unitId = givenUnit(subsystemId, "w-http-unit");
+        // window:manage is a duty-matrix point of OPS_MASTER (V39 removed the platform ADMIN
+        // grant); the ADMIN test user also holds the matrix role so the saves below still pass
+        // their permission gate.
+        givenMatrix(subsystemId, ADMIN, "OPS_MASTER");
     }
 
     @Test

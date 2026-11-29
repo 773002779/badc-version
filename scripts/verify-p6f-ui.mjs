@@ -38,6 +38,9 @@ const ITEM_DONE = 92104 // DONE: must not be selectable
 const CRID_OK = 'CR-DEMO-BATCH-1'
 const CRID_FAIL = 'CR-DEMO-BATCH-2'
 const ADMIN = 'dev'
+// V39: release:publish is a duty-matrix DEV_LEAD point; the seed binds this account to the demo
+// subsystems and the probe switches the page identity before publishing.
+const WRITER = 'probe-dev-lead'
 const SQL = join(process.cwd(), 'scripts', 'demo-batchpublish.sql')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -64,6 +67,25 @@ function reseed() {
     )
   }
   return res.stdout
+}
+
+/** Removes the probe's dedicated matrix identity (the demo rows stay re-seeded). */
+function dropWriter() {
+  const res = spawnSync('mysql', [
+    '--host=127.0.0.1',
+    '--user=root',
+    '--database=release_pipeline',
+    '--default-character-set=utf8mb4',
+    "--execute=DELETE FROM subsystem_role WHERE user_id = 'probe-dev-lead';" +
+      " DELETE FROM app_user WHERE id = 'probe-dev-lead';"
+  ], {
+    encoding: 'utf8',
+    timeout: 30000,
+    env: { ...process.env, MYSQL_PWD: 'root' }
+  })
+  if (res.error || res.status !== 0) {
+    throw new Error(`cannot drop ${WRITER}: ${res.error?.message ?? res.stderr}`)
+  }
 }
 
 async function api(path, init = {}) {
@@ -216,7 +238,7 @@ try {
     }
 
     await reseed()
-    await setUser(page, ADMIN)
+    await setUser(page, WRITER)
     await open(page, `/tasks/${TASK}`, theme)
     await waitTaskPage(page)
 
@@ -286,6 +308,9 @@ try {
     expect(failStatus === 'PENDING', `the refused item changed status (${failStatus})`)
 
     // ---------------------------------------- the waiver default field of the gate block
+    // The settings block needs setting:manage (the platform ADMIN keeps it); the publish identity
+    // above only carried the matrix DEV_LEAD point.
+    await setUser(page, ADMIN)
     await open(page, '/settings', theme)
     await page.waitForSelector('.settings-gate .waiver-days-input input', { timeout: 20000 })
     await sleep(400)
@@ -349,7 +374,8 @@ try {
   try {
     await restoreWaiverDefault()
     reseed()
-    lines.push('restored: WAIVER defaultDays=7; DEMO-BATCH re-seeded')
+    dropWriter()
+    lines.push('restored: WAIVER defaultDays=7; DEMO-BATCH re-seeded; probe-dev-lead removed')
   } catch (e) {
     failures++
     lines.push(`RESTORE FAILED: ${e.message}`)

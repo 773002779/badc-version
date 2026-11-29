@@ -17,11 +17,15 @@ import java.util.List;
 import java.util.Set;
 
 import static com.sf.release.common.security.Permissions.CONTROL_EXECUTE_PROD;
+import static com.sf.release.common.security.Permissions.CONTROL_FREEZE;
 import static com.sf.release.common.security.Permissions.CONTROL_SUBMIT_PROD;
+import static com.sf.release.common.security.Permissions.CONTROL_UNFREEZE;
 import static com.sf.release.common.security.Permissions.DICT_MANAGE;
 import static com.sf.release.common.security.Permissions.GATE_TEST_PASS;
 import static com.sf.release.common.security.Permissions.GATE_TEST_REVOKE;
+import static com.sf.release.common.security.Permissions.GATE_WAIVE;
 import static com.sf.release.common.security.Permissions.ITEM_CREATE;
+import static com.sf.release.common.security.Permissions.LOCK_FORCE_RELEASE;
 import static com.sf.release.common.security.Permissions.RELEASE_DAILY;
 import static com.sf.release.common.security.Permissions.RELEASE_PUBLISH;
 import static com.sf.release.common.security.Permissions.ROLLBACK_CREATE;
@@ -194,11 +198,18 @@ class SubsystemRoleMapperTest {
             .containsExactlyInAnyOrder(GATE_TEST_PASS, GATE_TEST_REVOKE);
 
         Set<String> ops = Set.of(CONTROL_EXECUTE_PROD, ROLLBACK_CREATE, ROLLBACK_EXECUTE);
-        assertThat(SubsystemRole.OPS_LEAD.perms()).containsExactlyInAnyOrderElementsOf(ops);
+        // OPS_LEAD (运维部门经理) owns the production control domain: execution, rollback and the
+        // freeze/waiver/force-release decisions; OPS_MASTER (运维组长) executes but does not decide.
+        assertThat(SubsystemRole.OPS_LEAD.perms()).containsExactlyInAnyOrder(
+            CONTROL_EXECUTE_PROD, ROLLBACK_CREATE, ROLLBACK_EXECUTE,
+            CONTROL_FREEZE, CONTROL_UNFREEZE, GATE_WAIVE, LOCK_FORCE_RELEASE);
         assertThat(SubsystemRole.PRIMARY_OPS.perms()).containsExactlyInAnyOrderElementsOf(ops);
         assertThat(SubsystemRole.BACKUP_OPS.perms()).containsExactlyInAnyOrderElementsOf(ops);
         assertThat(SubsystemRole.OPS_MASTER.perms()).containsExactlyInAnyOrder(
             CONTROL_EXECUTE_PROD, ROLLBACK_CREATE, ROLLBACK_EXECUTE, DICT_MANAGE, WINDOW_MANAGE);
+        assertThat(SubsystemRole.OPS_MASTER.perms())
+            .as("运维组长 never declares a freeze or approves a waiver")
+            .doesNotContain(CONTROL_FREEZE, CONTROL_UNFREEZE, GATE_WAIVE, LOCK_FORCE_RELEASE);
     }
 
     @Test

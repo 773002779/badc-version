@@ -7,11 +7,15 @@ import java.util.Locale;
 import java.util.Set;
 
 import static com.sf.release.common.security.Permissions.CONTROL_EXECUTE_PROD;
+import static com.sf.release.common.security.Permissions.CONTROL_FREEZE;
 import static com.sf.release.common.security.Permissions.CONTROL_SUBMIT_PROD;
+import static com.sf.release.common.security.Permissions.CONTROL_UNFREEZE;
 import static com.sf.release.common.security.Permissions.DICT_MANAGE;
 import static com.sf.release.common.security.Permissions.GATE_TEST_PASS;
 import static com.sf.release.common.security.Permissions.GATE_TEST_REVOKE;
+import static com.sf.release.common.security.Permissions.GATE_WAIVE;
 import static com.sf.release.common.security.Permissions.ITEM_CREATE;
+import static com.sf.release.common.security.Permissions.LOCK_FORCE_RELEASE;
 import static com.sf.release.common.security.Permissions.RELEASE_DAILY;
 import static com.sf.release.common.security.Permissions.RELEASE_PUBLISH;
 import static com.sf.release.common.security.Permissions.ROLLBACK_CREATE;
@@ -40,7 +44,9 @@ public enum SubsystemRole {
         TASK_CREATE, ITEM_CREATE, RELEASE_PUBLISH, RELEASE_DAILY, CONTROL_SUBMIT_PROD)),
     DEV("研发", Set.of()),
     TEST("测试", Set.of(GATE_TEST_PASS, GATE_TEST_REVOKE)),
-    OPS_LEAD("运维部门经理", Set.of(CONTROL_EXECUTE_PROD, ROLLBACK_CREATE, ROLLBACK_EXECUTE)),
+    OPS_LEAD("运维部门经理", Set.of(
+        CONTROL_EXECUTE_PROD, ROLLBACK_CREATE, ROLLBACK_EXECUTE,
+        CONTROL_FREEZE, CONTROL_UNFREEZE, GATE_WAIVE, LOCK_FORCE_RELEASE)),
     OPS_MASTER("运维组长", Set.of(
         CONTROL_EXECUTE_PROD, ROLLBACK_CREATE, ROLLBACK_EXECUTE, DICT_MANAGE, WINDOW_MANAGE)),
     PRIMARY_OPS("主运维", Set.of(CONTROL_EXECUTE_PROD, ROLLBACK_CREATE, ROLLBACK_EXECUTE)),

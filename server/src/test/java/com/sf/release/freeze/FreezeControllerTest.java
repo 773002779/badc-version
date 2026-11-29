@@ -23,9 +23,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * and the real test schema.
  *
  * <p>Pinned here: anybody logged in may <em>read</em> the freeze list (the banner is for everybody),
- * declaring needs {@code control:freeze} (部门经理) and lifting needs {@code control:unfreeze}
- * (运维部门经理); the declaring/lifting user comes from the request identity, not from the body; a
- * reversed range is 40000 with the offending field, and lifting twice is 40001.
+ * declaring and lifting need the duty-matrix role {@code OPS_LEAD} (运维部门经理) through
+ * {@code control:freeze}/{@code control:unfreeze}; the declaring/lifting user comes from the request
+ * identity, not from the body; a reversed range is 40000 with the offending field, and lifting twice
+ * is 40001. An ADMIN holds no business operation (V39), and 运维组长 does not declare freezes.
  *
  * <p>The test lives in {@code com.sf.release.freeze}, not in a {@code ..web..} package: the
  * architecture rule forbids {@code web} depending on {@code domain}/{@code infra}, and a test in
@@ -41,6 +42,7 @@ class FreezeControllerTest {
     private static final String LEAD = "fc-lead";
     private static final String TESTER = "fc-tester";
     private static final String ADMIN = "fc-admin";
+    private static final String OPS_MASTER = "fc-ops-master";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -62,18 +64,19 @@ class FreezeControllerTest {
         jdbc.update("DELETE FROM user_role");
         jdbc.update("DELETE FROM app_user");
 
-        givenUser(MANAGER, "DEPT_MANAGER");
+        givenUser(MANAGER, "OPS_LEAD");
         givenUser(LEAD, "OPS_LEAD");
         givenUser(TESTER, "TEST");
         givenUser(ADMIN, "ADMIN");
+        givenUser(OPS_MASTER, "OPS_MASTER");
 
-        // 封板/解封 are platform-level governance by global role (部门经理 / 运维部门经理), not one of
-        // the nine matrix roles, so V38's operation-grant trim removed their seed. The mapping is
-        // configurable data; re-grant it here so the endpoint gate is still exercised by its role.
-        jdbc.update("INSERT IGNORE INTO role_permission (role, perm)"
-            + " VALUES ('DEPT_MANAGER', 'control:freeze')");
-        jdbc.update("INSERT IGNORE INTO role_permission (role, perm)"
-            + " VALUES ('OPS_LEAD', 'control:unfreeze')");
+        // Freeze/unfreeze are decisions of the duty matrix's 运维部门经理 (OPS_LEAD), not a global
+        // role permission (V38 trimmed the platform-level grants, V39 fixes ADMIN to personnel
+        // administration). The matrix row sits on a subsystem with no units: the endpoint's
+        // permission gate is what this test exercises, and the freeze itself is global.
+        givenMatrixRole(MANAGER, "OPS_LEAD");
+        givenMatrixRole(LEAD, "OPS_LEAD");
+        givenMatrixRole(OPS_MASTER, "OPS_MASTER");
     }
 
     @Test
@@ -88,7 +91,29 @@ class FreezeControllerTest {
     }
 
     @Test
-    void a_department_manager_declares_an_active_freeze() throws Exception {
+    void a_platform_admin_holds_no_freeze_operation() throws Exception {
+        mvc.perform(post("/api/v1/freezes")
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(freezeBody("GLOBAL", null)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40009))
+            .andExpect(jsonPath("$.data.perm").value("control:freeze"));
+    }
+
+    @Test
+    void an_ops_master_cannot_declare_a_freeze() throws Exception {
+        mvc.perform(post("/api/v1/freezes")
+                .header(USER_HEADER, OPS_MASTER)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(freezeBody("GLOBAL", null)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40009))
+            .andExpect(jsonPath("$.data.perm").value("control:freeze"));
+    }
+
+    @Test
+    void an_operations_lead_declares_an_active_freeze() throws Exception {
         mvc.perform(post("/api/v1/freezes")
                 .header(USER_HEADER, MANAGER)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -277,5 +302,16 @@ class FreezeControllerTest {
         for (String role : roles) {
             jdbc.update("INSERT INTO user_role (user_id, role) VALUES (?, ?)", userId, role);
         }
+    }
+
+    /** Grants a matrix role on a subsystem with no units (permissions only, no extra scope). */
+    private void givenMatrixRole(String userId, String role) {
+        String name = "FC-MX-" + userId;
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, userId);
+        Long matrixSystem = jdbc.queryForObject(
+            "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            matrixSystem, userId, role);
     }
 }

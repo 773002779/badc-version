@@ -13,6 +13,7 @@
 //   copy scripts/verify-p4-ui.mjs %TEMP%\rp-shot-tools\
 //   cd %TEMP%\rp-shot-tools && node verify-p4-ui.mjs http://127.0.0.1:5173 --shots <abs shots dir>
 import puppeteer from 'puppeteer-core'
+import { spawnSync } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
@@ -21,6 +22,47 @@ const BASE = process.argv[2] ?? 'http://127.0.0.1:5173'
 const SHOTS_FLAG = process.argv.indexOf('--shots')
 const SHOTS = SHOTS_FLAG > 0 ? resolve(process.argv[SHOTS_FLAG + 1]) : null
 const RELEASE = '/releases/PO-20261121-5976BF'
+// V39: the rollback door needs rollback:execute, a duty-matrix OPS_LEAD point. The release is on
+// unit 2 of subsystem 2, so this probe seeds the dedicated account with a matrix row there.
+const WRITER = 'probe-ops-lead'
+
+function mysql(statements) {
+  return spawnSync('mysql', [
+    '--host=127.0.0.1',
+    '--user=root',
+    '--database=release_pipeline',
+    '--default-character-set=utf8mb4',
+    `--execute=${statements}`
+  ], {
+    encoding: 'utf8',
+    timeout: 30000,
+    env: { ...process.env, MYSQL_PWD: 'root' }
+  })
+}
+
+function seedWriter() {
+  const res = mysql(
+    "DELETE FROM subsystem_role WHERE user_id = 'probe-ops-lead'; " +
+      "DELETE FROM app_user WHERE id = 'probe-ops-lead'; " +
+      "INSERT INTO app_user (id, name, status, created_at)" +
+      " VALUES ('probe-ops-lead', 'Probe Ops Lead', 'ACTIVE', NOW(3)); " +
+      "INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)" +
+      " VALUES (2, 'probe-ops-lead', 'OPS_LEAD', NOW(3));"
+  )
+  if (res.error || res.status !== 0) {
+    throw new Error(`cannot seed ${WRITER}: ${res.error?.message ?? res.stderr}`)
+  }
+}
+
+function dropWriter() {
+  const res = mysql(
+    "DELETE FROM subsystem_role WHERE user_id = 'probe-ops-lead'; " +
+      "DELETE FROM app_user WHERE id = 'probe-ops-lead';"
+  )
+  if (res.error || res.status !== 0) {
+    throw new Error(`cannot drop ${WRITER}: ${res.error?.message ?? res.stderr}`)
+  }
+}
 
 const targets = [
   {
@@ -72,6 +114,7 @@ const appendTheme = (path, theme) =>
   `${path}${path.includes('?') ? '&' : '?'}theme=${theme}`
 
 if (SHOTS) await mkdir(SHOTS, { recursive: true })
+seedWriter()
 
 const browser = await puppeteer.launch({
   executablePath: EDGE,
@@ -85,6 +128,8 @@ try {
     for (const t of targets) {
       const page = await browser.newPage()
       await page.setViewport({ width: 1440, height: 900 })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 30000 })
+      await page.evaluate((id) => localStorage.setItem('rp.userId', id), WRITER)
       const errors = []
       page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
       page.on('pageerror', (e) => errors.push(e.message))
@@ -147,6 +192,12 @@ try {
     }
   }
 } finally {
+  try {
+    dropWriter()
+  } catch (e) {
+    failures++
+    console.log(`CLEANUP FAILED: ${e.message}`)
+  }
   await browser.close()
 }
 process.exit(failures ? 1 : 0)

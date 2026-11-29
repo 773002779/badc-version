@@ -46,6 +46,7 @@ class PublishAutoStartTest {
 
     @BeforeEach
     void resetFixtures() {
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM pipeline_item_failure");
         jdbc.update("DELETE FROM node_task");
         jdbc.update("DELETE FROM pipeline_node");
@@ -72,6 +73,10 @@ class PublishAutoStartTest {
         long subsystemId = insertAndGetId(
             "INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
                 + " VALUES ('SCC-AUTOSTART', ?, 'ACTIVE', NOW(3), NOW(3))", USER);
+        // V39: ADMIN is personnel-only; creating and publishing an item needs the duty matrix's
+        // DEV_LEAD (the global ADMIN still supplies the unrestricted unit scope above).
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role)"
+            + " VALUES (?, ?, 'DEV_LEAD')", subsystemId, USER);
         unitId = insertAndGetId(
             "INSERT INTO deploy_unit (subsystem_id, name, type, owner_id, framework_template,"
                 + " branch_mode, status, module_path, created_at, updated_at)"

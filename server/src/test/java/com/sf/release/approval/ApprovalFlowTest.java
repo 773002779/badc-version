@@ -152,13 +152,15 @@ class ApprovalFlowTest {
             .andExpect(jsonPath("$.data.requiredRole").value("OPS_LEAD"))
             .andExpect(jsonPath("$.data.role").value("OPS_LEAD"));
 
-        // ADMIN has control:approve but no 运维部门经理 role: a platform admin is not a signature.
+        // V39: the platform ADMIN holds no operation point, so it cannot even reach the role
+        // check: a platform admin is not a signature. (DEPT_MANAGER above already pins the
+        // "has control:approve but wrong role" case.)
         mvc.perform(post("/api/v1/releases/{publishNo}/approve", PUBLISH_NO)
                 .header(USER_HEADER, ADMIN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}"))
             .andExpect(jsonPath("$.code").value(40009))
-            .andExpect(jsonPath("$.data.requiredRole").value("OPS_LEAD"));
+            .andExpect(jsonPath("$.data.perm").value("control:approve"));
 
         assertStep(1, "OPS_LEAD", "PENDING", null);
         assertThatStatuses("PENDING_APPROVAL", "PENDING_APPROVAL");

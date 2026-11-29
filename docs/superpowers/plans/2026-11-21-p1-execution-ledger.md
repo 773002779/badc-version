@@ -859,3 +859,16 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
   第二签）。单元窗口新增 `DELETE /api/v1/windows/unit/{unitId}` 恢复继承；审计 before/after 记到 userId
   （换人可追溯）；字典 code 禁逗号、dictType 不可改；task:create/addMembers 加系统数据范围；by-user 上限 200；
   完备性门只认 ACTIVE 持有人。`c35889d`
+
+- Ruling R151: 管理员人员化 + 封板/豁免归属裁决（PART-12，2026-11-29）：V39
+  `DELETE FROM role_permission WHERE role = 'ADMIN' AND perm <> 'setting:manage'`，ADMIN 只保留人员/平台配置
+  （`setting:manage`）与全局可见性（`allUnits` 仍来自 ADMIN 角色或 ALL scope）。运维部门经理
+  （`SubsystemRole.OPS_LEAD`）增加 `control:freeze`/`control:unfreeze`/`gate:waive`/`lock:force-release`
+  （保留生产执行/回滚），运维组长（`OPS_MASTER`）不变、不含封板/豁免/审批；封板双签第二签仍为
+  `DEPT_MANAGER`。紧急放行（J11）保持 ADMIN **角色**级 break-glass（平台应急阀，非日常操作，记为例外）。
+  测试 1171→1177 绿：`PermissionInterceptorTest` 断言 ADMIN 恰好只持 `setting:manage` 且每个权限点仍有
+  持有人；`MatrixAuthTest` 覆盖 OPS_LEAD 封板/豁免/强制解锁与 OPS_MASTER 不可决策；`FreezeControllerTest`/
+  `GateWaiverRulesTest`/`P2BoundaryEndToEndTest` 改为矩阵 OPS_LEAD 造数并新增拒绝用例。探针改用
+  `probe-dev-lead`/`probe-ops-lead`/`probe-ops-master` 种子账号（绑定演示系统单元范围，finally 清理）。
+  升级提示：V39 与 V38 一样删历史授权，升级前备份 ADMIN 的 `role_permission` 行；回补方式是录矩阵。
+  技术方案 §8.27 / §11 / §12.2.21、前端设计、未实现清单 PART-11/12 同期提交。

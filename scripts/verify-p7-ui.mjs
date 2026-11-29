@@ -23,6 +23,9 @@ const SHOTS = SHOTS_FLAG > 0 ? resolve(process.argv[SHOTS_FLAG + 1]) : null
 
 const ORDER = 'PO-DEMO-REDEPLOY' // seeded by scripts/demo-redeploy.sql (unit 2)
 const ADMIN = 'dev'
+// V39: opening the rollback door needs rollback:execute, a duty-matrix OPS_LEAD point; the seed
+// binds this probe account to subsystem 2 (unit 2).
+const WRITER = 'probe-ops-lead'
 const SQL = join(process.cwd(), 'scripts', 'demo-redeploy.sql')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -117,6 +120,8 @@ try {
   for (const theme of ['light', 'dark']) {
     const page = await browser.newPage()
     await page.setViewport({ width: 1440, height: 900 })
+    await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    await page.evaluate((id) => localStorage.setItem('rp.userId', id), WRITER)
     const errors = []
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
     page.on('pageerror', (e) => errors.push(e.message))
@@ -191,7 +196,15 @@ try {
   try {
     setBranchMode('STANDARD')
     reseed()
-    lines.push('restored: unit 2 back on STANDARD; PO-DEMO-REDEPLOY re-seeded')
+    mysql([
+      '--host=127.0.0.1',
+      '--user=root',
+      '--database=release_pipeline',
+      '--default-character-set=utf8mb4',
+      "--execute=DELETE FROM subsystem_role WHERE user_id = 'probe-ops-lead';" +
+        " DELETE FROM app_user WHERE id = 'probe-ops-lead';"
+    ])
+    lines.push('restored: unit 2 back on STANDARD; PO-DEMO-REDEPLOY re-seeded; probe-ops-lead removed')
   } catch (e) {
     failures++
     lines.push(`RESTORE FAILED: ${e.message}`)

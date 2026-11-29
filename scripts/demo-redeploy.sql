@@ -66,7 +66,12 @@ DELETE FROM release_task WHERE id = @task OR name = 'DEMO-REDEPLOY';
 -- The seed's own second PROD DE (batch 2); re-created below so a re-run stays deterministic.
 DELETE FROM env_de WHERE unit_id = 2 AND de_name = 'demo-prod-b';
 
--- 2. The identities the probe switches between (idempotent).
+DELETE FROM subsystem_role WHERE user_id = 'probe-ops-lead';
+DELETE FROM app_user WHERE id = 'probe-ops-lead';
+
+-- 2. The identities the probe switches between (idempotent). V39: the platform ADMIN keeps only
+--    personnel/config; the production actions (redeploy, rollback) run as a duty-matrix OPS_LEAD
+--    bound to subsystem 2 (unit 2).
 INSERT IGNORE INTO app_user (id, name, status, created_at) VALUES
   ('dev', 'Dev User', 'ACTIVE', UTC_TIMESTAMP(3)),
   ('ops-lead', 'Ops Lead', 'ACTIVE', UTC_TIMESTAMP(3)),
@@ -82,6 +87,11 @@ INSERT IGNORE INTO user_scope (user_id, scope_type, scope_id) VALUES
   ('dev', 'ALL', 0),
   ('ops-lead', 'ALL', 0),
   ('p6g-viewer', 'ALL', 0);
+
+INSERT INTO app_user (id, name, status, created_at)
+VALUES ('probe-ops-lead', 'Probe Ops Lead', 'ACTIVE', UTC_TIMESTAMP(3));
+INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)
+VALUES (2, 'probe-ops-lead', 'OPS_LEAD', UTC_TIMESTAMP(3));
 
 -- 3. The batch-2 production DE the failed task row points at (batch 1 uses the existing one).
 SET @de1 := COALESCE(

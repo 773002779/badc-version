@@ -30,9 +30,9 @@ const savingFreeze = ref(false)
 
 /**
  * The page lists every ACTIVE freeze, not only the ones in force: a scheduled freeze is recorded
- * immediately (`FreezeService.create`), and an admin who mis-set its start time must still be able
- * to lift it (independent review M3). The history rows are shown last, capped, so the list stays
- * readable.
+ * immediately (`FreezeService.create`), and the 运维部门经理 (OPS_LEAD) who mis-set its start time
+ * must still be able to lift it (independent review M3). The history rows are shown last, capped, so
+ * the list stays readable.
  */
 const inForceFreezes = computed(() => freezes.value.filter((f) => f.status === 'ACTIVE' && f.active))
 const scheduledFreezes = computed(

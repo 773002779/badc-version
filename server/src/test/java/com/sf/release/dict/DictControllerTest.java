@@ -21,8 +21,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * HTTP seam of the dictionary endpoints (tech design slice 4-1): any logged-in employee reads
  * the picker list (a release form needs the vendor options before any permission question),
- * while the write endpoints ({@code PUT}, {@code DELETE}) require {@code dict:manage} — an
- * ADMIN grant seeded by V35 until the duty matrix lands.
+ * while the write endpoints ({@code PUT}, {@code DELETE}) require {@code dict:manage}, granted by
+ * the duty matrix's 运维组长 (OPS_MASTER) — the platform ADMIN holds no business operation (V39).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -40,10 +40,15 @@ class DictControllerTest {
     void setUp() {
         jdbc.update("DELETE FROM audit_log");
         DictAppServiceTest.cleanDicts(jdbc);
+        jdbc.update("DELETE FROM subsystem_role");
+        jdbc.update("DELETE FROM subsystem WHERE name = ?", "DICT-MX-SYS");
         jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?)", ADMIN, DEV);
         jdbc.update("DELETE FROM app_user WHERE id IN (?, ?)", ADMIN, DEV);
         givenUser(ADMIN, "ADMIN");
         givenUser(DEV, "DEV");
+        // dict:manage comes from the duty matrix's OPS_MASTER; the ADMIN role alone no longer
+        // opens the write endpoint (V39).
+        givenMatrixRole(ADMIN, "OPS_MASTER");
         DictAppServiceTest.insertDict(jdbc, "DEPLOY_ENV", "AWS", "亚马逊云", 4, 1);
         DictAppServiceTest.insertDict(jdbc, "DEPLOY_ENV", "PRIVATE", "私有云", 6, 0);
         DictAppServiceTest.insertDict(jdbc, "BUSINESS_LINE", "BANK", "银行", 1, 1);
@@ -52,6 +57,8 @@ class DictControllerTest {
     @AfterEach
     void tearDown() {
         jdbc.update("DELETE FROM audit_log");
+        jdbc.update("DELETE FROM subsystem_role");
+        jdbc.update("DELETE FROM subsystem WHERE name = ?", "DICT-MX-SYS");
         jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?)", ADMIN, DEV);
         jdbc.update("DELETE FROM app_user WHERE id IN (?, ?)", ADMIN, DEV);
         DictAppServiceTest.resetDicts(jdbc);
@@ -176,5 +183,15 @@ class DictControllerTest {
         for (String role : roles) {
             jdbc.update("INSERT INTO user_role (user_id, role) VALUES (?, ?)", userId, role);
         }
+    }
+
+    /** Grants a matrix role on a unit-less subsystem: permissions only, no data scope needed. */
+    private void givenMatrixRole(String userId, String role) {
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES ('DICT-MX-SYS', ?, 'ACTIVE', NOW(3), NOW(3))", userId);
+        Long matrixSystem = jdbc.queryForObject(
+            "SELECT id FROM subsystem WHERE name = 'DICT-MX-SYS'", Long.class);
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            matrixSystem, userId, role);
     }
 }

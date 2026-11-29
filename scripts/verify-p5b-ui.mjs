@@ -26,6 +26,7 @@
 //   copy scripts\verify-p5b-ui.mjs %TEMP%\rp-shot-tools\
 //   node %TEMP%\rp-shot-tools\verify-p5b-ui.mjs http://127.0.0.1:5173 --shots docs/design/shots
 import puppeteer from 'puppeteer-core'
+import { spawnSync } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
@@ -33,6 +34,30 @@ const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
 const BASE = process.argv[2] ?? 'http://127.0.0.1:5173'
 const SHOTS_FLAG = process.argv.indexOf('--shots')
 const SHOTS = SHOTS_FLAG > 0 ? resolve(process.argv[SHOTS_FLAG + 1]) : null
+
+// V39: the platform ADMIN keeps personnel/config only. The stop/exit door runs as a duty-matrix
+// OPS_LEAD and the close/archive door as a duty-matrix DEV_LEAD; scripts/demo-control.sql binds
+// both probe accounts to subsystem 2.
+const OPS_LEAD = 'probe-ops-lead'
+const DEV_LEAD = 'probe-dev-lead'
+
+function dropProbeRoles() {
+  const res = spawnSync('mysql', [
+    '--host=127.0.0.1',
+    '--user=root',
+    '--database=release_pipeline',
+    '--default-character-set=utf8mb4',
+    "--execute=DELETE FROM subsystem_role WHERE user_id IN ('probe-ops-lead', 'probe-dev-lead');" +
+      " DELETE FROM app_user WHERE id IN ('probe-ops-lead', 'probe-dev-lead');"
+  ], {
+    encoding: 'utf8',
+    timeout: 30000,
+    env: { ...process.env, MYSQL_PWD: 'root' }
+  })
+  if (res.error || res.status !== 0) {
+    throw new Error(`cannot drop probe roles: ${res.error?.message ?? res.stderr}`)
+  }
+}
 
 /** The stop demo of scripts/demo-control.sql. */
 const STOP_PUBLISH = 'PO-DEMO-CTL-STOP'
@@ -269,7 +294,9 @@ try {
     page.on('pageerror', (e) => errors.push(e.message))
     const fails = []
 
-    // ---------------------------------------------------------------- release: dev
+    // ---------------------------------------------------------------- release: ops lead
+    await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    await setUser(page, OPS_LEAD)
     await page.goto(appendTheme(`${BASE}/releases/${STOP_PUBLISH}`, theme), {
       waitUntil: 'networkidle2',
       timeout: 30000
@@ -342,7 +369,7 @@ try {
     await waitNoReasonDialog(page)
 
     // 3. Permission door: control:execute-prod without release:publish can stop and exit.
-    await setUser(page, 'ops-lead')
+    await setUser(page, OPS_LEAD)
     await page.goto(appendTheme(`${BASE}/releases/${STOP_PUBLISH}`, theme), {
       waitUntil: 'networkidle2',
       timeout: 30000
@@ -376,8 +403,8 @@ try {
       fails.push(`dept-manager exit title (${managerExit.title})`)
     }
 
-    // ------------------------------------------------------------- task: dev
-    await setUser(page, 'dev')
+    // ------------------------------------------------------------- task: dev lead
+    await setUser(page, DEV_LEAD)
     await page.goto(appendTheme(`${BASE}/tasks/${task.id}`, theme), {
       waitUntil: 'networkidle2',
       timeout: 30000
@@ -385,8 +412,8 @@ try {
     await page.waitForSelector('.items-block .el-table__row', { visible: true, timeout: 20000 })
     await sleep(400)
 
-    // 5. Without task:create (ops-lead) 归档 is disabled; without release:publish 关闭 is too.
-    await setUser(page, 'ops-lead')
+    // 5. Without task:create (ops lead) 归档 is disabled; without release:publish 关闭 is too.
+    await setUser(page, OPS_LEAD)
     await page.goto(appendTheme(`${BASE}/tasks/${task.id}`, theme), {
       waitUntil: 'networkidle2',
       timeout: 30000
@@ -411,7 +438,7 @@ try {
     }
 
     // --------------------------------------------------------- task: close item
-    await setUser(page, 'dev')
+    await setUser(page, DEV_LEAD)
     await page.goto(appendTheme(`${BASE}/tasks/${task.id}`, theme), {
       waitUntil: 'networkidle2',
       timeout: 30000
@@ -538,6 +565,12 @@ try {
     await page.close()
   }
 } finally {
+  try {
+    dropProbeRoles()
+  } catch (e) {
+    failures++
+    lines.push(`CLEANUP FAILED: ${e.message}`)
+  }
   await browser.close()
 }
 

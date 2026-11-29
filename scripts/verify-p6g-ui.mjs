@@ -39,6 +39,8 @@ const SHOTS = SHOTS_FLAG > 0 ? resolve(process.argv[SHOTS_FLAG + 1]) : null
 
 const ORDER = 'PO-DEMO-REDEPLOY' // seeded by scripts/demo-redeploy.sql
 const ADMIN = 'dev'
+// V39: control:execute-prod is a duty-matrix OPS_LEAD point; the seed binds it to subsystem 2.
+const WRITER = 'probe-ops-lead'
 const VIEWER = 'p6g-viewer' // TEST role: no control:execute-prod
 const SQL = join(process.cwd(), 'scripts', 'demo-redeploy.sql')
 
@@ -64,6 +66,25 @@ function reseed() {
     throw new Error(
       `cannot re-seed ${SQL}: ${res.error?.message ?? (res.stderr || `exit ${res.status}`)}`
     )
+  }
+}
+
+/** Removes the probe's dedicated matrix identity (the demo rows stay re-seeded). */
+function dropWriter() {
+  const res = spawnSync('mysql', [
+    '--host=127.0.0.1',
+    '--user=root',
+    '--database=release_pipeline',
+    '--default-character-set=utf8mb4',
+    "--execute=DELETE FROM subsystem_role WHERE user_id = 'probe-ops-lead';" +
+      " DELETE FROM app_user WHERE id = 'probe-ops-lead';"
+  ], {
+    encoding: 'utf8',
+    timeout: 30000,
+    env: { ...process.env, MYSQL_PWD: 'root' }
+  })
+  if (res.error || res.status !== 0) {
+    throw new Error(`cannot drop ${WRITER}: ${res.error?.message ?? res.stderr}`)
   }
   return res.stdout
 }
@@ -234,7 +255,7 @@ try {
     }
 
     await reseed()
-    await setUser(page, ADMIN)
+    await setUser(page, WRITER)
     await open(page, `/releases/${ORDER}`, theme)
     await waitRelease(page)
     await waitRedeployReady(page)
@@ -287,7 +308,7 @@ try {
     )
 
     // ------------------------------------------- the real redeploy as the permitted admin
-    await setUser(page, ADMIN)
+    await setUser(page, WRITER)
     await open(page, `/releases/${ORDER}`, theme)
     await waitRelease(page)
     await waitRedeployReady(page)
@@ -370,7 +391,8 @@ try {
   // other slices keep seeing the pre-redeploy order.
   try {
     reseed()
-    lines.push('re-seeded: PO-DEMO-REDEPLOY failed at production batch 2')
+    dropWriter()
+    lines.push('re-seeded: PO-DEMO-REDEPLOY failed at production batch 2; probe-ops-lead removed')
   } catch (e) {
     failures++
     lines.push(`RE-SEED FAILED: ${e.message}`)

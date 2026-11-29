@@ -105,3 +105,13 @@ VALUES
 
 SELECT @item AS demo_item, @unit AS demo_unit, @de AS demo_de,
        @doneNo AS done_pipeline, @failNo AS failed_pipeline;
+
+-- 6. The probe's write identity (V39): release:daily is a duty-matrix DEV_LEAD point, not a
+--    platform ADMIN point. The matrix row binds it to the demo item's subsystem (and its unit).
+SET @subsys := (SELECT subsystem_id FROM deploy_unit WHERE id = @unit);
+DELETE FROM subsystem_role WHERE user_id = 'probe-dev-lead';
+DELETE FROM app_user WHERE id = 'probe-dev-lead';
+INSERT INTO app_user (id, name, status, created_at)
+VALUES ('probe-dev-lead', 'Probe Dev Lead', 'ACTIVE', UTC_TIMESTAMP(3));
+INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)
+VALUES (@subsys, 'probe-dev-lead', 'DEV_LEAD', UTC_TIMESTAMP(3));

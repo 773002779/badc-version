@@ -118,6 +118,10 @@ INSERT INTO release_task_member (task_id, user_id, role, created_at, updated_at)
    UTC_TIMESTAMP(3) - INTERVAL 4 HOUR),
   (90004, 'ops-lead', 'OPS', UTC_TIMESTAMP(3) - INTERVAL 3 HOUR,
    UTC_TIMESTAMP(3) - INTERVAL 3 HOUR),
+  -- V39: dev no longer holds control:execute-prod (ADMIN is personnel-only), so the execute queue
+  -- reaches dev through task membership, exactly as it already did for ops-lead.
+  (90004, 'dev', 'OPS', UTC_TIMESTAMP(3) - INTERVAL 3 HOUR,
+   UTC_TIMESTAMP(3) - INTERVAL 3 HOUR),
   (90005, 'dev', 'DEV', UTC_TIMESTAMP(3) - INTERVAL 3 HOUR, UTC_TIMESTAMP(3) - INTERVAL 3 HOUR),
   (90007, 'dev', 'DEV', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3));
 

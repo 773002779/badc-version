@@ -29,9 +29,10 @@ import java.util.List;
  *       history; any logged-in user, because everybody needs to know that production is frozen. With
  *       {@code plannedAt} the list answers "which freezes govern a release planned for that time"
  *       (a freeze declared for later included); without it, "which are in force now";</li>
- *   <li>{@code POST /api/v1/freezes} — declare a freeze ({@code control:freeze}; V38 起该权限仅 ADMIN);</li>
+ *   <li>{@code POST /api/v1/freezes} — declare a freeze ({@code control:freeze}; duty-matrix
+ *       运维部门经理 OPS_LEAD, V39);</li>
  *   <li>{@code POST /api/v1/freezes/{id}/release} — lift one ({@code control:unfreeze};
- *       V38 起该权限仅 ADMIN), body {@code {reason}}.</li>
+ *       duty-matrix 运维部门经理 OPS_LEAD, V39), body {@code {reason}}.</li>
  * </ul>
  *
  * <p>The declaring/lifting user comes from the request identity, not from the body: an audit trail

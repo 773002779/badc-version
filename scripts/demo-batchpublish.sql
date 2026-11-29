@@ -32,12 +32,24 @@ DELETE FROM release_task_member WHERE task_id = @task;
 
 DELETE FROM release_task WHERE id = @task OR name = 'DEMO-BATCH';
 
--- 2. The caller the probe runs as (idempotent; ADMIN has release:publish).
+DELETE FROM subsystem_role WHERE user_id = 'probe-dev-lead';
+DELETE FROM app_user WHERE id = 'probe-dev-lead';
+
+-- 2. The identities: dev stays the read-only ADMIN (V39: personnel/config only). The publish
+--    action runs as a duty-matrix DEV_LEAD bound to both demo subsystems (unit 1 lives on
+--    subsystem 1, the unbound unit 91002 on subsystem 2, so the refusal stays a binding refusal
+--    and not a scope refusal).
 INSERT IGNORE INTO app_user (id, name, status, created_at) VALUES
   ('dev', 'Dev User', 'ACTIVE', UTC_TIMESTAMP(3));
 
 INSERT IGNORE INTO user_role (user_id, role) VALUES ('dev', 'ADMIN');
 INSERT IGNORE INTO user_scope (user_id, scope_type, scope_id) VALUES ('dev', 'ALL', 0);
+
+INSERT INTO app_user (id, name, status, created_at)
+VALUES ('probe-dev-lead', 'Probe Dev Lead', 'ACTIVE', UTC_TIMESTAMP(3));
+INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at) VALUES
+  (1, 'probe-dev-lead', 'DEV_LEAD', UTC_TIMESTAMP(3)),
+  (2, 'probe-dev-lead', 'DEV_LEAD', UTC_TIMESTAMP(3));
 
 -- 3. The demo task on subsystem 1 (the fixture the earlier seeds use).
 INSERT INTO release_task

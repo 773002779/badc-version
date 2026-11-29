@@ -6,6 +6,7 @@ import com.sf.release.application.GateService;
 import com.sf.release.application.GateWaiverService;
 import com.sf.release.common.security.Permissions;
 import com.sf.release.domain.gate.GateConclusion;
+import com.sf.release.domain.matrix.SubsystemRole;
 import com.sf.release.domain.task.TestStatus;
 import com.sf.release.infra.security.TestUserContext;
 import org.junit.jupiter.api.AfterEach;
@@ -166,6 +167,23 @@ class GateWaiverRulesTest {
         asReviewer();
         waiverService.approve(waiverId, "另一个人同意");
         assertThat(waiverStatus()).isEqualTo("APPROVED");
+    }
+
+    @Test
+    void an_ops_master_cannot_approve_a_waiver() {
+        asDev();
+        waiverService.request(itemId, "申请给组长尝试审批", null,
+            Instant.now().plusSeconds(86_400));
+        long waiverId = latestWaiverId();
+
+        // V39: 豁免 is an OPS_LEAD decision; 运维组长 (OPS_MASTER) executes but does not decide.
+        TestUserContext.as("w-ops-master", Set.of("OPS_MASTER"),
+            SubsystemRole.OPS_MASTER.perms());
+
+        assertThatThrownBy(() -> waiverService.approve(waiverId, "越权审批"))
+            .isInstanceOf(BizException.class)
+            .hasMessageContaining("gate:waive");
+        assertThat(waiverStatus()).isEqualTo("PENDING");
     }
 
     @Test

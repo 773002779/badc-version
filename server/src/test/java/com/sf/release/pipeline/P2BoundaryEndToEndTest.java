@@ -147,10 +147,9 @@ class P2BoundaryEndToEndTest {
         givenMatrixRole(DEV, "DEV_LEAD");
         givenMatrixRole(TESTER, "TEST");
         givenMatrixRole(OUTSIDER, "TEST");
-        // gate:waive belongs to the platform-level 安全审核人 (OPS_LEAD) and has no matrix role,
-        // so V38 trimmed its seed; re-grant the configurable mapping for this scenario.
-        jdbc.update("INSERT IGNORE INTO role_permission (role, perm)"
-            + " VALUES ('OPS_LEAD', 'gate:waive')");
+        // gate:waive is a decision of the duty matrix's 运维部门经理 (OPS_LEAD): V38 trimmed the
+        // platform-level grant and V39 fixed ADMIN to personnel administration.
+        givenMatrixRole(REVIEWER, "OPS_LEAD");
 
         long subsystemId = givenSubsystem("SCC-P2-E2E");
         taskId = givenTask(subsystemId, "202611-P2-E2E");

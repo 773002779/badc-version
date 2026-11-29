@@ -1,0 +1,18 @@
+-- V39 (slice 5): ADMIN = personnel/platform config only; business operations come from the duty
+-- matrix; emergency release stays a role-level break-glass.
+--
+-- V38 trimmed every non-ADMIN operation grant but deliberately left ADMIN as the superuser, so a
+-- global ADMIN still opened every operation gate without a duty-matrix row. The requirement now
+-- fixes the ADMIN role to personnel/platform configuration: the only surviving point is
+-- setting:manage (user/personnel, duty matrix and platform settings).
+--
+-- Every business operation is authorised by the nine-role duty matrix (subsystem_role):
+--   release / gates / production execution / rollback  -> matrix roles (DEV_LEAD, TEST, OPS_*)
+--   freeze / unfreeze / waiver / force-release         -> matrix OPS_LEAD (运维部门经理)
+-- control:approve is intentionally untouched: the platform approval roster still resolves from the
+-- user_role rows (OPS_LEAD / DEPT_MANAGER) and is not one of the nine matrix roles.
+--
+-- The emergency release (J11) does NOT use a permission point: EmergencyReleaseService checks the
+-- ADMIN *role* directly. It is a platform break-glass valve, not a daily operation, and stays a
+-- role-level exception (documented in tech design §8.27 / not-implemented list PART-11).
+DELETE FROM role_permission WHERE role = 'ADMIN' AND perm <> 'setting:manage';

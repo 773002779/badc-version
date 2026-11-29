@@ -31,11 +31,13 @@ DELETE FROM window_exception
  WHERE window_id IN (SELECT id FROM release_window WHERE scope = 'UNIT' AND scope_id = @unit);
 DELETE FROM release_window
  WHERE (scope = 'SUBSYSTEM' AND scope_id = @subsys) OR (scope = 'UNIT' AND scope_id = @unit);
+DELETE FROM subsystem_role WHERE subsystem_id = @subsys;
 DELETE FROM deploy_unit WHERE id = @unit;
 DELETE FROM subsystem WHERE id = @subsys;
 DELETE FROM user_role WHERE user_id = 'window-viewer';
 DELETE FROM user_scope WHERE user_id = 'window-viewer';
 DELETE FROM app_user WHERE id = 'window-viewer';
+DELETE FROM app_user WHERE id = 'probe-ops-master';
 
 -- 2. The probe subsystem and its unit (the unit has no override on purpose).
 INSERT INTO subsystem
@@ -71,5 +73,12 @@ INSERT INTO app_user (id, name, status, created_at)
 VALUES ('window-viewer', '窗口只读用户', 'ACTIVE', @now);
 INSERT INTO user_role (user_id, role) VALUES ('window-viewer', 'DEV');
 INSERT INTO user_scope (user_id, scope_type, scope_id) VALUES ('window-viewer', 'ALL', 0);
+
+-- 5. The probe's write identity (V39): window:manage is a duty-matrix point of OPS_MASTER, not a
+--    platform ADMIN point. The matrix row binds it to this probe subsystem (and therefore unit).
+INSERT INTO app_user (id, name, status, created_at)
+VALUES ('probe-ops-master', 'Probe Ops Master', 'ACTIVE', @now);
+INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)
+VALUES (@subsys, 'probe-ops-master', 'OPS_MASTER', @now);
 
 SELECT @subsys AS subsystem, @unit AS unit, @window AS window_id;

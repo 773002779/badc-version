@@ -112,9 +112,11 @@ async function fetchMatrix() {
 }
 
 async function submitProd() {
+  // V39: control:submit-prod is a duty-matrix DEV_LEAD point. The seed's mx-dev-lead holds it on
+  // the demo subsystem (and its unit), so the completeness gate is what refuses the submission.
   const res = await fetch(`${BASE}/api/v1/releases/${PUBLISH}/submit-prod`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-User-Id': ADMIN },
+    headers: { 'Content-Type': 'application/json', 'X-User-Id': 'mx-dev-lead' },
     body: JSON.stringify({
       plannedReleaseTime: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
       oaTicketNo: 'OA-DEMO-MATRIX'

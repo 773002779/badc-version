@@ -70,6 +70,35 @@ class MatrixAuthTest {
     }
 
     @Test
+    void an_ops_lead_matrix_row_grants_the_freeze_and_waiver_decisions() {
+        long system = givenSubsystem("MX-OPS-LEAD");
+        givenUser("mx-ops-lead");
+        givenMatrix(system, "mx-ops-lead", "OPS_LEAD");
+
+        CurrentUser user = provider.authenticate("mx-ops-lead").orElseThrow();
+
+        assertThat(user.perms()).contains(
+            Permissions.CONTROL_EXECUTE_PROD, Permissions.ROLLBACK_CREATE,
+            Permissions.ROLLBACK_EXECUTE, Permissions.CONTROL_FREEZE,
+            Permissions.CONTROL_UNFREEZE, Permissions.GATE_WAIVE,
+            Permissions.LOCK_FORCE_RELEASE);
+    }
+
+    @Test
+    void an_ops_master_matrix_row_does_not_grant_freeze_or_waiver() {
+        long system = givenSubsystem("MX-OPS-MASTER-NO-DECIDE");
+        givenUser("mx-ops-master-no-decide");
+        givenMatrix(system, "mx-ops-master-no-decide", "OPS_MASTER");
+
+        CurrentUser user = provider.authenticate("mx-ops-master-no-decide").orElseThrow();
+
+        assertThat(user.perms())
+            .as("运维组长 executes but does not declare freezes or approve waivers")
+            .doesNotContain(Permissions.CONTROL_FREEZE, Permissions.CONTROL_UNFREEZE,
+                Permissions.GATE_WAIVE, Permissions.LOCK_FORCE_RELEASE);
+    }
+
+    @Test
     void a_matrix_row_activates_the_subsystem_units_as_scope() {
         long system = givenSubsystem("MX-SCOPE");
         long alpha = givenUnit(system, "mx-scope-alpha");
@@ -95,6 +124,9 @@ class MatrixAuthTest {
 
         assertThat(user.allUnits()).isTrue();
         assertThat(user.hasRole("ADMIN")).isTrue();
+        assertThat(user.perms())
+            .as("V39: the platform admin keeps personnel/config only, never a business operation")
+            .containsExactly(Permissions.SETTING_MANAGE);
     }
 
     @Test

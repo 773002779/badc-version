@@ -21,6 +21,7 @@
 //   copy scripts\verify-p5a-ui.mjs %TEMP%\rp-shot-tools\
 //   node %TEMP%\rp-shot-tools\verify-p5a-ui.mjs http://127.0.0.1:5173 --shots docs/design/shots
 import puppeteer from 'puppeteer-core'
+import { spawnSync } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
@@ -33,6 +34,47 @@ const SHOTS = SHOTS_FLAG > 0 ? resolve(process.argv[SHOTS_FLAG + 1]) : null
 const TASK_ID = 2
 const DEMO_CRID = 'CR-DEMO-RB-NEW'
 const DEMO_VERSION = 'V0.0.9-demo'
+// V39: release:daily is a duty-matrix DEV_LEAD point; the seed binds this probe account to the
+// demo item's subsystem (unit 2).
+const WRITER = 'probe-dev-lead'
+
+function mysql(statements) {
+  return spawnSync('mysql', [
+    '--host=127.0.0.1',
+    '--user=root',
+    '--database=release_pipeline',
+    '--default-character-set=utf8mb4',
+    `--execute=${statements}`
+  ], {
+    encoding: 'utf8',
+    timeout: 30000,
+    env: { ...process.env, MYSQL_PWD: 'root' }
+  })
+}
+
+function seedWriter() {
+  const res = mysql(
+    "DELETE FROM subsystem_role WHERE user_id = 'probe-dev-lead'; " +
+      "DELETE FROM app_user WHERE id = 'probe-dev-lead'; " +
+      "INSERT INTO app_user (id, name, status, created_at)" +
+      " VALUES ('probe-dev-lead', 'Probe Dev Lead', 'ACTIVE', NOW(3)); " +
+      "INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)" +
+      " VALUES (2, 'probe-dev-lead', 'DEV_LEAD', NOW(3));"
+  )
+  if (res.error || res.status !== 0) {
+    throw new Error(`cannot seed ${WRITER}: ${res.error?.message ?? res.stderr}`)
+  }
+}
+
+function dropWriter() {
+  const res = mysql(
+    "DELETE FROM subsystem_role WHERE user_id = 'probe-dev-lead'; " +
+      "DELETE FROM app_user WHERE id = 'probe-dev-lead';"
+  )
+  if (res.error || res.status !== 0) {
+    throw new Error(`cannot drop ${WRITER}: ${res.error?.message ?? res.stderr}`)
+  }
+}
 const DONE_NO = 'PL-DEMO-DAILY-DONE'
 const FAIL_NO = 'PL-DEMO-DAILY-FAIL'
 const DAILY_COLUMNS = ['流水线', '时间', '执行人', '分支', 'commit', '结果', '日志']
@@ -42,6 +84,30 @@ const TASK_LABELS = ['代码检查', '打包构建', '镜像构建', '部署']
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const appendTheme = (path, theme) => `${path}${path.includes('?') ? '&' : '?'}theme=${theme}`
+
+/** Chooses the demo change item in the daily block's item select (no-op when only one exists). */
+async function selectDailyItem(page, crid) {
+  const opened = await page.evaluate(() => {
+    const wrapper = document.querySelector('.daily-item-select .el-select__wrapper')
+    if (!wrapper) return false
+    wrapper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return true
+  })
+  if (!opened) return true // only one UNIT item: it is already selected
+  await sleep(350)
+  return page.evaluate((wanted) => {
+    const item = Array.from(document.querySelectorAll('.el-select-dropdown__item')).find(
+      (li) => li.getBoundingClientRect().width > 0 && (li.textContent ?? '').includes(wanted)
+    )
+    if (!item) return false
+    item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    item.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    item.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return true
+  }, crid)
+}
 
 /** The `日常` button of the 变更项 row identified by its CRID. */
 function dailyButton(page, crid) {
@@ -112,6 +178,7 @@ function rowTexts(page, scope) {
 }
 
 if (SHOTS) await mkdir(SHOTS, { recursive: true })
+seedWriter()
 
 const browser = await puppeteer.launch({
   executablePath: EDGE,
@@ -130,12 +197,19 @@ try {
     page.on('pageerror', (e) => errors.push(e.message))
     const fails = []
 
-    // 1. The 变更项 row carries an enabled 「日常」 action for dev (release:daily).
+    // 1. The 变更项 row carries an enabled 「日常」 action for the DEV_LEAD identity.
+    await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    await page.evaluate((id) => localStorage.setItem('rp.userId', id), WRITER)
     await page.goto(appendTheme(`${BASE}/tasks/${TASK_ID}`, theme), {
       waitUntil: 'networkidle2',
       timeout: 30000
     })
     await page.waitForSelector('.items-block .el-table__row', { visible: true, timeout: 20000 })
+    // The task may carry more than one UNIT item (other demo seeds add some); choose the one the
+    // seeded daily records belong to before waiting for its rows.
+    if (!(await selectDailyItem(page, DEMO_CRID))) {
+      fails.push('daily item select did not offer the demo crid')
+    }
     await page.waitForSelector('.daily-block .daily-table .el-table__row', {
       visible: true,
       timeout: 20000
@@ -267,7 +341,7 @@ try {
       if (!denied.disabled) fails.push('denied button enabled for ops-lead')
       if (!denied.title.includes('release:daily')) fails.push(`denied title (${denied.title})`)
     }
-    await page.evaluate(() => localStorage.setItem('rp.userId', 'dev'))
+    await page.evaluate(() => localStorage.setItem('rp.userId', 'probe-dev-lead'))
 
     if (errors.length) fails.push(`console errors (${errors.length})`)
     if (fails.length) failures++
@@ -283,6 +357,12 @@ try {
     await page.close()
   }
 } finally {
+  try {
+    dropWriter()
+  } catch (e) {
+    failures++
+    lines.push(`CLEANUP FAILED: ${e.message}`)
+  }
   await browser.close()
 }
 

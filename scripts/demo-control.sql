@@ -72,10 +72,10 @@ INSERT IGNORE INTO user_role (user_id, role) VALUES ('ops-lead', 'OPS');
 INSERT INTO release_task
   (id, subsystem_id, name, creator, purpose, plan_finish_date, status, created_at, updated_at)
 VALUES
-  (90001, 2, 'DEMO-CTL-ARCHIVE-A', 'dev',
+  (90001, 2, 'DEMO-CTL-ARCHIVE-A', 'probe-dev-lead',
    'Demo task for the P5-B archive probe (light theme)', CURDATE() + INTERVAL 7 DAY, 'ACTIVE',
    UTC_TIMESTAMP(3), UTC_TIMESTAMP(3)),
-  (90002, 2, 'DEMO-CTL-ARCHIVE-B', 'dev',
+  (90002, 2, 'DEMO-CTL-ARCHIVE-B', 'probe-dev-lead',
    'Demo task for the P5-B archive probe (dark theme)', CURDATE() + INTERVAL 7 DAY, 'ACTIVE',
    UTC_TIMESTAMP(3), UTC_TIMESTAMP(3));
 
@@ -233,3 +233,15 @@ ON DUPLICATE KEY UPDATE instance_id = VALUES(instance_id), acquired_at = VALUES(
 SELECT @stopPublish AS stop_publish, @stopPipeline AS stop_pipeline,
        @archAPublish AS archive_a, @archBPublish AS archive_b,
        90001 AS archive_task_a, 90002 AS archive_task_b, @de AS demo_de;
+
+-- 11. The probe's dedicated matrix identities (V39): stop/exit need control:execute-prod
+--     (OPS_LEAD) and close/archive need release:publish + task:create (DEV_LEAD). Both rows are
+--     bound to subsystem 2, the demo unit's subsystem.
+DELETE FROM subsystem_role WHERE user_id IN ('probe-ops-lead', 'probe-dev-lead');
+DELETE FROM app_user WHERE id IN ('probe-ops-lead', 'probe-dev-lead');
+INSERT INTO app_user (id, name, status, created_at) VALUES
+  ('probe-ops-lead', 'Probe Ops Lead', 'ACTIVE', UTC_TIMESTAMP(3)),
+  ('probe-dev-lead', 'Probe Dev Lead', 'ACTIVE', UTC_TIMESTAMP(3));
+INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at) VALUES
+  (2, 'probe-ops-lead', 'OPS_LEAD', UTC_TIMESTAMP(3)),
+  (2, 'probe-dev-lead', 'DEV_LEAD', UTC_TIMESTAMP(3));
