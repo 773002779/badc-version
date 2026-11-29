@@ -191,14 +191,16 @@ public class SubsystemAppService {
                 "每页条数必须在 1 到 " + MAX_PAGE_SIZE + " 之间", Map.of("pageSize", query.pageSize()));
         }
         String keyword = trimToNull(query.keyword());
-        // The three attribute filters are codes, not free text: trim + upper-case them and reject
-        // anything outside [A-Z0-9_] so a `%` or `_` can never turn the env LIKE into a wildcard.
-        String env = normalizeCodeFilter(query.env(), "env", "部署环境");
-        String businessLine = normalizeCodeFilter(query.businessLine(), "businessLine", "业务线");
+        // env/businessLine are dictionary codes (trimmed, not pattern-validated): the env CSV
+        // containment escapes LIKE metacharacters so `%`/`_` match literally, and the business
+        // line is an exact code match. level stays the closed L1/L2/L3 vocabulary.
+        String env = trimToNull(query.env());
+        String envPattern = env == null ? null : escapeLike(env);
+        String businessLine = trimToNull(query.businessLine());
         String level = normalizeLevelFilter(query.level());
         LambdaQueryWrapper<SubsystemPO> wrapper = Wrappers.<SubsystemPO>lambdaQuery()
             .like(keyword != null, SubsystemPO::getName, keyword)
-            .like(env != null, SubsystemPO::getDeployEnvs, env)
+            .apply(env != null, "deploy_envs LIKE CONCAT('%', {0}, '%') ESCAPE '\\\\'", envPattern)
             .eq(businessLine != null, SubsystemPO::getBusinessLine, businessLine)
             .eq(level != null, SubsystemPO::getLevel, level)
             .orderByAsc(SubsystemPO::getName)
@@ -385,19 +387,13 @@ public class SubsystemAppService {
         return normalized;
     }
 
-    /** A blank filter means "no filter"; a code is upper-cased and must be [A-Z0-9_]. */
-    private static String normalizeCodeFilter(String raw, String field, String label) {
-        String value = trimToNull(raw);
-        if (value == null) {
-            return null;
-        }
-        String normalized = value.toUpperCase(Locale.ROOT);
-        if (!normalized.matches("^[A-Z0-9_]+$")) {
-            throw new BizException(BizError.PARAM_INVALID,
-                label + "筛选取值不合法（只允许字母、数字与下划线）：" + value,
-                Map.of(field, value));
-        }
-        return normalized;
+    /**
+     * Escapes the LIKE metacharacters of a user-supplied code so the containment query matches
+     * them literally: backslash first, then {@code %} and {@code _}. The SQL uses
+     * {@code ESCAPE '\\'}, i.e. a single backslash under the default MySQL sql_mode.
+     */
+    private static String escapeLike(String value) {
+        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     /** A blank level filter means "no filter"; otherwise it must be exactly L1/L2/L3. */

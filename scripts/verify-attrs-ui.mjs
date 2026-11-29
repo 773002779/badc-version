@@ -3,7 +3,8 @@
 // and deleted again in the finally block, so it is safe to re-run):
 //
 //   * the settings page renders the 「部署环境 / 业务线」 dictionary block, lists the
-//     migration-seeded 华为云 entry and the seeded 电商 business line;
+//     migration-seeded 华为云 entry, the seeded 电商 business line and the disabled 遗留业务线
+//     entry (with the 「已停用」 marker, because the settings block reads includeDisabled);
 //   * the subsystem list renders the three new filter dropdowns (环境/业务线/级别) and the
 //     seeded DEMO-ATTRS-SYS row shows its ALI/TENCENT envs, empty business line and L2 level;
 //   * filtering by env ALI keeps the demo row (and the API round-trip of the filter);
@@ -37,13 +38,11 @@ const SHOTS_FLAG = process.argv.indexOf('--shots')
 const SHOTS = SHOTS_FLAG > 0 ? resolve(process.argv[SHOTS_FLAG + 1]) : null
 
 const ADMIN = 'dev'
-const SUBSYS = 92001
 const UNIT = 92001
 const PROBE_PREFIX = 'PROBE-ATTRS-'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const appendTheme = (path, theme) => `${path}${path.includes('?') ? '&' : '?'}theme=${theme}`
-const flat = (text) => (text ?? '').replace(/\s+/g, ' ').trim()
 
 // ---------------------------------------------------------------- mysql helpers
 
@@ -92,7 +91,7 @@ function cleanup() {
     'DELETE FROM deploy_unit WHERE id = 92001; ' +
     'DELETE FROM subsystem WHERE id = 92001; ' +
     "DELETE FROM subsystem WHERE name LIKE 'PROBE-ATTRS-%'; " +
-    "DELETE FROM app_dict WHERE dict_type = 'BUSINESS_LINE' AND code = 'SHOPPING';")
+    "DELETE FROM app_dict WHERE dict_type = 'BUSINESS_LINE' AND code IN ('SHOPPING', 'LEGACY');")
   if (res.error || res.status !== 0) {
     throw new Error(`cleanup failed: ${res.stderr || res.error?.message}`)
   }
@@ -256,7 +255,7 @@ let failures = 0
 const lines = []
 try {
   seed()
-  console.log(`seeded: DEMO-ATTRS-SYS (L2) + unit own L1 + 电商 dict entry`)
+  console.log(`seeded: DEMO-ATTRS-SYS (L2) + unit own L1 + 电商/遗留业务线 dict entries`)
 
   for (const theme of ['light', 'dark']) {
     const page = await browser.newPage()
@@ -302,6 +301,13 @@ try {
     expect(
       dicts.lineRows.some((row) => row.includes('SHOPPING') && row.includes('电商')),
       `the seeded 电商 business line missing (${JSON.stringify(dicts.lineRows)})`
+    )
+    // includeDisabled=true keeps the disabled entry visible, so the settings page must render
+    // it with the 「已停用」 marker instead of hiding it.
+    expect(
+      dicts.lineRows.some(
+        (row) => row.includes('LEGACY') && row.includes('遗留业务线') && row.includes('已停用')),
+      `the disabled LEGACY business line is not listed with 已停用 (${JSON.stringify(dicts.lineRows)})`
     )
 
     // ------------------------------------------ subsystem list row + filter dropdowns

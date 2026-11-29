@@ -156,18 +156,15 @@ class SubsystemAttrsTest {
         service.create(new CreateCmd("SCC-ALI", OWNER, null, null, null, null,
             List.of("ALI"), "ALI", "L1"));
 
-        // Upper-case normalisation: a lower-case code still matches.
-        assertThat(service.page(new PageQuery(1, 10, null, "ali", null, null)).total()).isEqualTo(1);
-        assertThat(service.page(new PageQuery(1, 10, null, null, "ali", "l1")).total()).isEqualTo(1);
+        // LIKE metacharacters are escaped, so `%` and `_` are literal characters: such a code
+        // is a valid filter that simply matches no row (no 40000, no wildcard scan).
+        assertThat(service.page(new PageQuery(1, 10, null, "%", null, null)).total()).isZero();
+        assertThat(service.page(new PageQuery(1, 10, null, "ALI_", null, null)).total()).isZero();
 
-        for (PageQuery query : List.of(
-            new PageQuery(1, 10, null, "%", null, null),
-            new PageQuery(1, 10, null, "ALI,TENCENT", null, null),
-            new PageQuery(1, 10, null, null, "SHOPP%", null),
-            new PageQuery(1, 10, null, null, "SHOPPING-LINE", null),
-            new PageQuery(1, 10, null, null, null, "L4"),
-            new PageQuery(1, 10, null, null, null, "L1%"))) {
-            assertThatThrownBy(() -> service.page(query))
+        // The level filter is still the closed vocabulary, normalised to upper case.
+        assertThat(service.page(new PageQuery(1, 10, null, null, null, "l1")).total()).isEqualTo(1);
+        for (String bad : List.of("L4", "l1x")) {
+            assertThatThrownBy(() -> service.page(new PageQuery(1, 10, null, null, null, bad)))
                 .isInstanceOf(BizException.class)
                 .extracting("error").isEqualTo(BizError.PARAM_INVALID)
                 .satisfies(error -> assertThat(((BizError) error).getCode())
