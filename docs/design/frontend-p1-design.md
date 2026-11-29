@@ -1638,16 +1638,16 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   「占用锁」（占用中 chip，tooltip 带实例号/到期；空 `—`）两列。数据来自新端点
   `GET /units/{id}/release-summary`，前端对当前页单元逐行 best-effort 并发读取（`Promise.allSettled`，
   失败行显示 `—`）。
-- **系统详情**（`/subsystems/{id}`）：右列新增「发布记录」块（`listReleases({systemId,size:10})`：发布单
-  链接、变更项 CRID/版本、部署单元、状态、创建时间；`#actions` 放「查看全部」跳记录页带系统过滤）；页头新增
-  「管控配置」按钮（`/control`；自切片① 起不再带系统参数，发布窗口已移至系统/单元详情页）。变更明细由
-  发布记录行承接，不做按系统列变更项的新端点。**切片 ④ 起已被工作台取代**（见 §32）：发布记录并入概览的
-  「发版信息」（最近 5 条 + 查看全部），页头不再有「管控配置」按钮，右侧改为左侧分区导航。
+- **系统详情**（`/subsystems/{id}`）：自切片 ⑥ 起为系统工作台（见 §32），发布记录并入概览的「发版信息」
+  （最近 5 条 + 查看全部），右侧改为左侧分区导航，页头没有「管控配置」按钮（生产管控走顶部导航
+  `/control`，不带系统参数）。变更明细由发布记录行承接，不做按系统列变更项的新端点。
+  （历史：PART-01 交付时右列有独立「发布记录」块（`listReleases({systemId,size:10})`）、页头有
+  「管控配置」按钮跳 `/control`。）
 - **生产管控页**（`/control`）：只保留封板；自切片① 起不再读取 `route.query.subsystemId`（发布窗口已
   移到系统工作台的职责矩阵分区与单元详情页）。
 - **单元详情「消息通知」块降级不做**（已接受残留，见未实现清单 §6）。
-- 探针：`scripts/verify-p1b-ui.mjs`（复用 `demo-redeploy.sql` + 插入锁行验证占用态 + 管控入口跳转
-  `/control` 并渲染封板块、无「发布窗口」tab）双主题绿、0 console error；截图
+- 探针：`scripts/verify-p1b-ui.mjs`（复用 `demo-redeploy.sql` + 插入锁行验证占用态 + 导航「生产管控」入口
+  跳转 `/control` 并渲染封板块、无「发布窗口」tab）双主题绿、0 console error；截图
   `unit-summary-{light,dark}.png`、`subsystem-records-{light,dark}.png`。
 
 
@@ -1660,7 +1660,7 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   「保存覆盖」按钮与「全局 → 系统覆盖」解析说明；`setting:manage` 才可读写，
   无权限显示提示；未配置块态为「未配置（走全局连接）」`configured:false`。凭证只显 `tokenHint`，留空沿用。
   （块内用原生 input 是 vue-tsc 对同文件多个 reactive 对象的 el-input v-model 泛型推断污染的规避。）
-  **切片 ④ 起该块位于工作台「研发协同源」分区，权限与内容不变**（见 §32）。
+  **切片 ⑥ 起该块位于工作台「研发协同源」分区，权限与内容不变**（见 §32）。
 - **单元详情页 DE 添加表单**：新增「CODING 部署目标」输入（`env_de.coding_deploy_target`，留空用 DE 名称）。
 - **设置页全局连接块**：不变；系统覆盖只在系统详情页维护。
 - 探针：`scripts/verify-p05-ui.mjs`（断言覆盖块恰 3 个输入且无「项目」标签/占位 → 保存真实覆盖行
@@ -1682,9 +1682,9 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   `el-select multiple collapse-tags`、业务线 clearable 单选、级别单选默认 L3；提交全量携带。筛选值先
   trim（level 另做大小写归一）；level 仅 L1/L2/L3（否则 40000），env/businessLine 不做字符集校验，
   环境 LIKE 通配符已转义（`%`/`_` 按字面匹配），业务线按 code 精确匹配）。
-- **系统详情/编辑**：编辑表单同样三字段（全替换语义：清空即清空）。**切片 ④ 起级别不再随编辑表单提交**：
-  编辑对话框只有环境/业务线（CODING 项目、Git、描述等基础字段），级别改在工作台的职责矩阵分区由运维组长维护；
-  新建系统表单仍可设级别（默认 L3）。
+- **系统详情/编辑**：编辑对话框只有环境/业务线（全替换语义：清空即清空）以及 CODING 项目、Git、描述等
+  基础字段，**不含级别**——切片 ⑥ 起 `PUT /subsystems/{id}` 不再接受 `level`，级别改在工作台的职责矩阵
+  分区由运维组长维护；新建系统表单仍可设级别（默认 L3）。（历史：PART-08 交付时编辑表单含级别。）
 - **单元详情（`/units/{id}`）**：编辑对话框新增「级别（留空继承系统）」clearable 单选；详情头部展示
   「生效级别」——有自身级别显示级别，空显示系统级别 + 「单元未单独设置，继承所属系统的级别」说明；
   所属系统不存在（无法继承）时显示「—」与「所属系统不存在，无法继承级别」。
@@ -1709,7 +1709,7 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   删除覆盖（含规则/例外）并重新加载，成功后回到「沿用所属系统窗口」。
 - **系统详情（`/subsystems/{id}`）**：「发版窗口」块挂 `scope=SUBSYSTEM`，读写该系统自身窗口
   （`GET/PUT /api/v1/windows?subsystemId=`，保存体 `scopeId`）。「管控配置」入口只跳封板页，不再预选系统。
-  **切片 ④ 起**：系统窗口块移入工作台的「职责矩阵」分区（`MatrixPanel` 内，仍挂 `scope=SUBSYSTEM`，见 §32），
+  **切片 ⑥ 起**：系统窗口块移入工作台的「职责矩阵」分区（`MatrixPanel` 内，仍挂 `scope=SUBSYSTEM`，见 §32），
   由 `caps.canEditWindow` 控制编辑；本系统运维组长即使系统没有单元也可保存。
 - **单元详情（`/units/{id}`）**：「发版窗口」块挂 `scope=UNIT`，头部固定提示「未设置时沿用所属系统窗口」；
   「当前生效」来自 `GET /api/v1/windows/unit/{id}`——单元没有覆盖时显示系统窗口并标「来源：所属系统窗口
@@ -1718,8 +1718,8 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
 - **生产管控（`/control`）**：删除「发布窗口」集中 tab 及其加载/保存/试算状态；只保留封板 tab（封板选择
   系统仍复用系统列表）。
 - 探针：`scripts/verify-window-ui.mjs`（`demo-window.sql` 种子：系统 93001 周二 22:00–23:00、单元
-  93002 无覆盖、无 `window:manage` 用户 `window-viewer` → 系统详情页 UI 保存（加周四 09:00–10:00）并经
-  `GET /windows?subsystemId=93001` 回读 → 单元详情显示「未设置 · 沿用所属系统窗口」与继承规则 →
+  93002 无覆盖、无 `window:manage` 用户 `window-viewer` → 系统工作台 `?section=matrix` 的窗口块 UI 保存
+  （加周四 09:00–10:00）并经 `GET /windows?subsystemId=93001` 回读 → 单元详情显示「未设置 · 沿用所属系统窗口」与继承规则 →
   通过 UI 加周三 10:00–11:00 规则并保存、`GET /windows/unit/93002` 回 `scope=UNIT` →
   试算周三 10:30 窗口内、周二 22:30 窗口外（覆盖屏蔽系统）→ 只读用户无保存/加行按钮）双主题绿、
   0 console error；截图 `window-unit-{light,dark}.png`。
@@ -1754,34 +1754,32 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
 对应 PART-11 / 切片 ③；契约 `docs/superpowers/specs/2026-11-29-subsystem-attrs-windows-matrix-design.md`
 「切片 ③：职责矩阵」。
 
-> **切片 ④（2026-11-30）更新**：`/matrix` 按系统 Tab 改为复用 `MatrixPanel`（按 capabilities 三态、逐角色
+> **切片 ⑥（2026-11-30）更新**：`/matrix` 按系统 Tab 改为复用 `MatrixPanel`（按 capabilities 三态、逐角色
 > 保存、运维主/备合并），不再有整体「保存矩阵」与 `setting:manage` 编辑门槛；系统详情只读矩阵块被工作台
-> 「职责矩阵」分区取代。下文保留 PART-11 交付时的描述，当前结构见 §32。
+> 「职责矩阵」分区取代。下文为 PART-11 的交付说明，已按切片 ⑥ 更新到当前行为；当前结构见 §32。
 
 - **侧栏**：平台组新增「职责矩阵」（`UserFilled` 图标，`/matrix`）。
 - **`/matrix` 页**（`MatrixView.vue`）：页头说明「研发负责人：提流水线/测试开发发布；测试：门禁；
   运维角色：生产发布/回滚；其余只读」。
-  - **按系统 tab**：系统远程检索下拉（`listSubsystems({keyword})`）＋选中后加载
-    `GET /api/v1/matrix?subsystemId=`；表格固定九行（项管/产品/研发负责人/研发/测试/运维部门经理/
-    运维组长/主运维/备运维），每行成员 chips（姓名 + 工号），空角色显示「未设置」。管理员
-    （`/me` 含 `setting:manage`）才出现 chips 删除、行内「工号或姓名检索」远程用户选择（`GET /api/v1/users`，
-    选项显示 `工号 姓名`）与「保存矩阵」；保存是对九行全体成员的 `PUT` 整体替换，成功后重新 GET 回读
-    并 toast；40002 直接把后端 message（含「主运维」）用 `ElMessage.error` 展示。只读用户看到提示
-    「维护职责矩阵需要 setting:manage 权限」。
+  - **按系统 tab**：系统远程检索下拉（`listSubsystems({keyword})`）＋选中后加载 capabilities 与
+    `GET /api/v1/matrix?subsystemId=`，复用工作台同一 `MatrixPanel`；表格固定九行（项管/产品/研发负责人/研发/测试/
+    运维部门经理/运维组长/主运维/备运维），每行成员 chips（姓名 + 工号），空角色显示「未设置」。按 capabilities
+    渲染 FULL/SELF/READ：FULL 可删 chips、行内远程用户检索（`GET /api/v1/users`，选项显示 `工号 姓名`）并逐角色
+    保存；SELF 只能移交；READ 显示上级维护提示。保存按角色调 `PUT /matrix/{id}/roles/{role}`，成功后重新 GET
+    回读并 toast，40002 等业务错误用 `ElMessage.error` 展示；不再有整体「保存矩阵」与 `setting:manage` 门槛。
   - **按人 tab**：关键词（工号/姓名）+ 可选角色下拉 → `GET /api/v1/matrix/by-user`；表格列
     系统（名称链接 `/subsystems/{id}`，副行 `#id`）/ 角色（中文 + code）/ 工号 / 姓名；空结果显示空态。
   - **预选**：`/matrix?subsystemId=` 时直接加载该系统的矩阵；仅当该系统不在系统检索返回的前 50 条里时，
-    才调 `getSubsystem` 补进下拉，供系统详情「维护矩阵」链接使用。
-- **系统详情（`/subsystems/{id}`）**：「发版窗口」块之后新增只读「职责矩阵」块（`.duty-matrix`）：
-  九角色 × 成员 chips（姓名 + 工号），空角色「未设置」，块头副标题显示矩阵条数；块头 `#actions`
-  在 `setting:manage` 时显示「维护矩阵」链接到 `/matrix?subsystemId={id}`，否则仅展示。数据源与
-  `/matrix` 相同（`GET /api/v1/matrix?subsystemId=`），读取失败显示服务端 message。
-  **切片 ④ 起已被 §32 的 `MatrixPanel` 取代**：工作台「职责矩阵」分区按 capabilities 渲染
-  FULL/SELF/READ 三态，逐角色保存，运维主/备合并；不再有「维护矩阵」链接与 `setting:manage` 门槛。
+    才调 `getSubsystem` 补进下拉，供工作台「去维护职责矩阵」链接与 `SUBSYSTEM` 通知点击使用。
+- **系统详情（`/subsystems/{id}`）**：自切片 ⑥ 起系统详情为工作台，不再有独立只读矩阵块；「职责矩阵」分区挂
+  `MatrixPanel`（数据源 `GET /api/v1/matrix?subsystemId=`，读取失败显示服务端 message），按 capabilities 渲染
+  FULL/SELF/READ 三态、逐角色保存、运维主/备合并；不再有「维护矩阵」链接与 `setting:manage` 门槛。
+  （历史：PART-11 交付时「发版窗口」块之后有只读 `.duty-matrix` 块——九角色 × 成员 chips、空角色「未设置」、
+  块头副标题显示矩阵条数，`#actions` 在 `setting:manage` 时显示「维护矩阵」链接到 `/matrix?subsystemId={id}`。）
 - **探针**：`scripts/verify-matrix-ui.mjs` + `scripts/demo-matrix.sql`（系统 95001 八角色、备运维留空、
   主运维 1 人、最小发布单 `PO-DEMO-MATRIX` 门禁 PASS）——九行顺序/八成员 → UI 添加 `mx-dev-2` 并保存、
   API 回读 → 第二主运维保存 40002 且库中仍 1 人 → 按人 `mx-test` 命中演示系统 → 只读用户
-  `mx-viewer` 的系统详情块可见且无「维护矩阵」链接 → `submit-prod` 40000 message/`missing` 含「备运维」→
+  `mx-viewer` 的系统工作台「职责矩阵」分区（`?section=matrix`）可见、九行均为 read 且无编辑/移交控件 → `submit-prod` 40000 message/`missing` 含「备运维」→
   0 console error；双主题截图 `matrix-{light,dark}.png`。
 
 ## 32. 切片 ⑥ · 系统工作台与职责矩阵人员权限（2026-11-30）
@@ -1817,12 +1815,13 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   同步，分区链接可直接分享。
 - 左上系统切换器：`filterable remote` 调 `listSubsystems({keyword,pageSize:100})`，当前系统始终保留在选项里；
   切换时 `router.replace` 只改路径并保留 `?section=`，页面标题随新系统刷新。
-- 页头右侧显示负责人 / 授权代理 / 级别徽标（只读，`title="在职责矩阵中配置"`）与刷新按钮；级别不在页头编辑。
+- 页头右侧显示负责人 / 代理 / 级别徽标（只读，`title="在职责矩阵中配置"`）与刷新按钮；级别不在页头编辑；
+  概览摘要中的同一字段写作「授权代理」。
 - **概览**：
   - 系统摘要：ID、负责人、代理、部署环境/业务线（字典 label）、级别、状态、CODING 项目、Git、描述。
   - 发版信息：`POST /api/v1/windows/check {subsystemId}` 的结论——「未配置（视为窗口外）」/「限制已关闭
     （视为窗口内）」/「窗口内 · 免审批」/「窗口外 · 需运维部门经理审批」，并显示下一个窗口；当前生效封板
-    （全局或本系统，tooltip 带封板结束时间）；最近 5 条 `GET /releases?systemId=&size=5`（发布单链接、单元、CRID、
+    （全局或本系统，内联「（至 …）」标注封板结束时间）；最近 5 条 `GET /releases?systemId=&size=5`（发布单链接、单元、CRID、
     版本、状态、时间）与「查看全部」跳 `/records?systemId=`。
   - 矩阵缺位：`GET /matrix?subsystemId=` 对照九角色列出空角色（主/备分别判断），附「去维护职责矩阵」
     链接到 `/matrix?subsystemId={id}`；九角色齐全时显示「九角色均已配置」。
@@ -1837,7 +1836,8 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
 ### 32.3 `MatrixPanel` 组件（工作台与 `/matrix` 共用）
 
 - Props `{ subsystemId, caps, compact? }`；`caps` 来自 `GET /subsystems/{id}/capabilities`。组件加载
-  `GET /matrix?subsystemId=`；**矩阵未成功加载前不渲染任何可保存的编辑控件**，失败显示服务端 message + 重试。
+  `GET /matrix?subsystemId=`；**矩阵未成功加载前不渲染矩阵角色编辑/移交控件**（级别选择与系统窗口
+  `WindowPanel` 独立于矩阵加载，仍按 `caps` 可编辑），失败显示服务端 message + 重试。
 - 顶部「系统发布配置」块：级别 `el-select` + 保存（`caps.canEditLevel`，仅运维组长；否则只读 tag +
   「需要运维组长（OPS_MASTER）维护」）；发版窗口复用 `WindowPanel scope="SUBSYSTEM"`，`caps.canEditWindow`
   控制可编辑（`WindowPanel` 的 `canEdit` 未传时仍回落到 `/me` 探测，单元页不受影响）。
@@ -1850,8 +1850,8 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
     确认文案「变更立即生效，并将通知该角色的当前成员」。
   - `READ`：chips + 「需要<上级角色>维护」（`MANAGER_OF` 与后端 `SubsystemAuthority.MANAGERS` 保持一致）。
 - 保存按角色立即生效；若保存会移除现有成员，先弹二次确认。成功后重新 GET 矩阵与 capabilities 并
-  `emit('changed')`，工作台据此刷新页头级别、概览窗口与缺位。业务拒绝（40009/40000/40002）在行内提示，
-  不影响其他角色继续编辑。
+  `emit('changed')`，工作台据此刷新页头级别、概览窗口与缺位。业务拒绝（40009/40000/40002）以
+  `ElMessage` 错误提示，不影响其他角色继续编辑。
 
 ### 32.4 `/matrix` 复用
 

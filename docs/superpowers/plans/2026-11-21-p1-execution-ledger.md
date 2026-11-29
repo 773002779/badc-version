@@ -888,7 +888,7 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
   C20）。代价：初始角色只覆盖四类，其余角色必须后续由上级维护；这是刻意收窄，避免创建弹窗变成全矩阵编辑器。
 
 - Ruling R153: `SubsystemAuthority` 作为按系统权限的单一来源（`330cc76`、`c62899f`、`37bcd48`）。`MANAGERS`
-  是代码常量（主运维→项管/研发负责人/运维经理，运维经理→运维组长，运维组长→主/备运维，研发负责人→
+  是代码常量（主运维→项管/研发负责人/运维部门经理，运维部门经理→运维组长，运维组长→主/备运维，研发负责人→
   产品/研发/测试），与 `SubsystemRole` 权限映射一样随发布变更，不提供前端编辑。`FULL`/`SELF`/`READ`
   三态中 `FULL` 优先；ADMIN 对九个角色全量 `FULL`，但**基础信息与级别不认 ADMIN**（管理员只做人员兜底）。
   读取改为「全量 / 任一矩阵角色 / 任一单元在范围内」，解决无单元新系统连主运维都读不到自己矩阵的问题。
@@ -914,7 +914,8 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
   `POST /windows/check` + `GET /freezes?active=true` + `GET /releases?systemId=&size=5` + 矩阵缺位；研发协同源
   保留 CODING 覆盖块并去掉级别字段；部署状态逐单元 summary（并发 4）。`MatrixPanel` 由工作台与 `/matrix`
   共用，按 capabilities 渲染 FULL/SELF/READ，九角色按「前七 + 运维（主/备）」分组，保存按角色调用新端点，
-  矩阵未加载成功前不提供可保存控件（`9e3167a`）。`WindowPanel.canEdit` 用 `undefined` 区分「未传=回落
+  矩阵未加载成功前不提供矩阵角色编辑/移交控件（级别与系统窗口 `WindowPanel` 独立于矩阵加载，
+  仍按 `caps` 可编辑；`9e3167a`）。`WindowPanel.canEdit` 用 `undefined` 区分「未传=回落
   `/me` 探测」与「false=显式只读」（`b26d61b`），单元页行为不变。列表「新建系统」按 `system:create` 显示，
   创建弹窗四项初始角色，成功后直接进工作台；`SUBSYSTEM` 通知点击跳 `?section=matrix`。证据：新增 64 测试
   （`SystemCreateTest` 7、`SubsystemAuthorityTest` 21、`MatrixRoleSaveTest` 20、`SubsystemLevelTest` 8、
