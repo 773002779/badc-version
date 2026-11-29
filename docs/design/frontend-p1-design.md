@@ -1636,12 +1636,14 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   失败行显示 `—`）。
 - **系统详情**（`/subsystems/{id}`）：右列新增「发布记录」块（`listReleases({systemId,size:10})`：发布单
   链接、变更项 CRID/版本、部署单元、状态、创建时间；`#actions` 放「查看全部」跳记录页带系统过滤）；页头新增
-  「管控配置」按钮（`/control?subsystemId=`）。变更明细由发布记录行承接，不做按系统列变更项的新端点。
-- **生产管控页**（`/control`）：`onMounted` 读取 `route.query.subsystemId`，正数即预选
-  `targetSubsystem`（窗口与检查按它过滤；未知 id 只回显 `#id` 不报错）。
+  「管控配置」按钮（`/control`；自切片① 起不再带系统参数，发布窗口已移至系统/单元详情页）。变更明细由
+  发布记录行承接，不做按系统列变更项的新端点。
+- **生产管控页**（`/control`）：只保留封板；自切片① 起不再读取 `route.query.subsystemId`（发布窗口已
+  移到系统详情与单元详情页）。
 - **单元详情「消息通知」块降级不做**（已接受残留，见未实现清单 §6）。
-- 探针：`scripts/verify-p1b-ui.mjs`（复用 `demo-redeploy.sql` + 插入锁行验证占用态 + 管控入口跳转预选）
-  双主题绿、0 console error；截图 `unit-summary-{light,dark}.png`、`subsystem-records-{light,dark}.png`。
+- 探针：`scripts/verify-p1b-ui.mjs`（复用 `demo-redeploy.sql` + 插入锁行验证占用态 + 管控入口跳转
+  `/control` 并渲染封板块、无「发布窗口」tab）双主题绿、0 console error；截图
+  `unit-summary-{light,dark}.png`、`subsystem-records-{light,dark}.png`。
 
 
 ## 27. PART-05 · CODING 连接覆盖与部署目标映射（2026-11-27）
@@ -1684,7 +1686,7 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
 
 对应 PART-09 / 切片 ①；契约 `docs/superpowers/specs/2026-11-29-subsystem-attrs-windows-matrix-design.md`。
 
-- **公共组件 `WindowPanel.vue`**：props `{ scope: 'SUBSYSTEM'|'UNIT', scopeId, inheritedFrom? }`。
+- **公共组件 `WindowPanel.vue`**：props `{ scope: 'SUBSYSTEM'|'UNIT', scopeId }`。
   内容依次为：当前生效窗口摘要（规则按「周二 22:00–23:00」拼接；`inherited` 时标「来源：所属系统窗口
   #id」）、启用开关、星期规则表（`el-select` 1–7 + 两个 `el-time-picker`，跨午夜合法）、日期例外表
   （日期 + OPEN/CLOSED + OPEN 时可空起止时间）、保存、窗口试算（`el-date-picker type="datetime"` + 试算
@@ -1699,8 +1701,9 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
 - **生产管控（`/control`）**：删除「发布窗口」集中 tab 及其加载/保存/试算状态；只保留封板 tab（封板选择
   系统仍复用系统列表）。
 - 探针：`scripts/verify-window-ui.mjs`（`demo-window.sql` 种子：系统 93001 周二 22:00–23:00、单元
-  93002 无覆盖、无 `window:manage` 用户 `window-viewer` → 单元详情显示「未设置 · 沿用所属系统窗口」与
-  继承规则 → 通过 UI 加周三 10:00–11:00 规则并保存、`GET /windows/unit/93002` 回 `scope=UNIT` →
+  93002 无覆盖、无 `window:manage` 用户 `window-viewer` → 系统详情页 UI 保存（加周四 09:00–10:00）并经
+  `GET /windows?subsystemId=93001` 回读 → 单元详情显示「未设置 · 沿用所属系统窗口」与继承规则 →
+  通过 UI 加周三 10:00–11:00 规则并保存、`GET /windows/unit/93002` 回 `scope=UNIT` →
   试算周三 10:30 窗口内、周二 22:30 窗口外（覆盖屏蔽系统）→ 只读用户无保存/加行按钮）双主题绿、
   0 console error；截图 `window-unit-{light,dark}.png`。
 

@@ -263,7 +263,7 @@ onMounted(async () => {
         <el-form-item label="影响说明">
           <el-input v-model="freezeForm.impact" type="textarea" :rows="2" maxlength="1024" />
         </el-form-item>
-        <div class="grid-2">
+        <div class="grid grid-2">
           <el-form-item label="开始时间">
             <el-date-picker v-model="freezeForm.startAt" type="datetime" format="YYYY-MM-DD HH:mm" style="width: 100%" />
           </el-form-item>

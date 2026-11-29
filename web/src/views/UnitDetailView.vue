@@ -937,7 +937,6 @@ async function submitDe() {
       class="unit-window"
       scope="UNIT"
       :scope-id="id"
-      inherited-from="SUBSYSTEM"
       style="margin-bottom: 16px"
     />
 

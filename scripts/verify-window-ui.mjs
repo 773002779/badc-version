@@ -6,10 +6,15 @@
 //     window shows the inherited Tuesday 22:00–23:00 rule (source: system);
 //   * a real UI save creates the unit's own override (Wednesday 10:00–11:00); the API read-back
 //     answers scope=UNIT / inherited=false and the page switches to 「本单元窗口」;
+//   * a second real UI save on the seeded system detail page adds a Thursday 09:00–10:00 rule to
+//     its SUBSYSTEM window; GET /windows?subsystemId reads it back;
 //   * the window试算 puts Wednesday 10:30 inside (the override) and Tuesday 22:30 outside —
 //     proving the override shadows the system window;
 //   * a user without window:manage sees the panel read-only (no save/add buttons);
 //   * 0 console errors.
+//
+// The browser runs with an emulated Asia/Shanghai timezone so the checks do not depend on the
+// machine clock's zone.
 //
 //   node scripts/verify-window-ui.mjs http://127.0.0.1:5173
 //   node scripts/verify-window-ui.mjs http://127.0.0.1:5173 --shots docs/design/shots
@@ -161,13 +166,6 @@ async function clickButton(page, text) {
   }, text)
 }
 
-async function panelText(page) {
-  return page.evaluate(() => {
-    const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-    return clean(document.querySelector('.window-panel')?.textContent)
-  })
-}
-
 async function panelSubtitle(page) {
   return page.evaluate(() => {
     const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
@@ -227,6 +225,32 @@ async function typeInto(page, selector, value) {
   return true
 }
 
+/** Same as typeInto, but for an Element handle already located (e.g. the last rule row). */
+async function typeIntoHandle(page, handle, value) {
+  if (!handle) return false
+  await handle.click({ clickCount: 3 })
+  await page.keyboard.down('Control')
+  await page.keyboard.press('KeyA')
+  await page.keyboard.up('Control')
+  await page.keyboard.type(value)
+  await page.keyboard.press('Enter')
+  await sleep(250)
+  return true
+}
+
+/** Opens the weekday select of the last rule row (the one 加一条规则 just appended). */
+async function openLastRuleDay(page) {
+  return page.evaluate(() => {
+    const rows = Array.from(document.querySelectorAll('.window-rule-row'))
+    const wrapper = rows[rows.length - 1]?.querySelector('.window-rule-day .el-select__wrapper')
+    if (!wrapper) return false
+    wrapper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    wrapper.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return true
+  })
+}
+
 async function setCheckTime(page, value) {
   const typed = await typeInto(page, '.window-check-input input', value)
   await sleep(250)
@@ -275,6 +299,7 @@ try {
 
   for (const theme of ['light', 'dark']) {
     const page = await browser.newPage()
+    await page.emulateTimezone('Asia/Shanghai')
     await page.setViewport({ width: 1440, height: 900 })
     const errors = []
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
@@ -286,6 +311,53 @@ try {
 
     await resetUnitOverride()
     await setUser(page, ADMIN)
+
+    // ------------------------------------ the system detail saves the SUBSYSTEM window
+    // Runs once (light) so the dark run still starts from the single seeded Tuesday rule; the
+    // finally-block cleanup removes the whole probe window either way.
+    let systemSaved = null
+    if (theme === 'light') {
+      await open(page, `/subsystems/${SUBSYSTEM}`, theme)
+      await page.waitForSelector('.system-window.window-panel', { timeout: 20000 })
+      const addedSystem = await clickButton(page, '加一条规则')
+      await sleep(300)
+      const openedSystemDay = await openLastRuleDay(page)
+      await sleep(350)
+      const pickedSystemDay = await clickSelectOption(page, '周四', 'exact')
+      await sleep(250)
+      const startHandles = await page.$$('.window-rule-row .window-rule-start input')
+      const endHandles = await page.$$('.window-rule-row .window-rule-end input')
+      const startTypedSystem = await typeIntoHandle(
+        page, startHandles[startHandles.length - 1], '09:00'
+      )
+      const endTypedSystem = await typeIntoHandle(
+        page, endHandles[endHandles.length - 1], '10:00'
+      )
+      await sleep(250)
+      const systemClicked = await page.evaluate(() => {
+        const button = document.querySelector('.system-window .window-save')
+        if (!button) return false
+        button.click()
+        return true
+      })
+      const systemToast = systemClicked ? await waitMessage(page, '发版窗口已保存') : false
+      await sleep(500)
+      try {
+        systemSaved = await fetchJson(`/api/v1/windows?subsystemId=${SUBSYSTEM}`)
+      } catch {
+        systemSaved = null
+      }
+      const thursday = systemSaved?.rules?.find((rule) => rule.dayOfWeek === 4)
+      expect(
+        addedSystem && openedSystemDay && pickedSystemDay && startTypedSystem && endTypedSystem &&
+          systemClicked && systemToast && systemSaved?.scope === 'SUBSYSTEM' &&
+          String(thursday?.start).startsWith('09:00') && String(thursday?.end).startsWith('10:00'),
+        `could not save the SUBSYSTEM window through the UI ` +
+          `(add=${addedSystem} day=${openedSystemDay}/${pickedSystemDay} ` +
+          `start=${startTypedSystem} end=${endTypedSystem} save=${systemClicked} ` +
+          `toast=${systemToast} scope=${systemSaved?.scope} thursday=${JSON.stringify(thursday)})`
+      )
+    }
 
     // ------------------------------------ the unit inherits the subsystem window
     await open(page, `/units/${UNIT}`, theme)
@@ -429,6 +501,7 @@ try {
       `window-${theme}: inherited=${subtitleBefore.includes('沿用所属系统窗口')} ` +
         `effective=${effectiveBefore.slice(0, 36)} save=${unitWindow?.scope}/${savedRule?.dayOfWeek} ` +
         `inside=${insideOk} outside=${outsideOk} readonly=${readonly.save === 0}/${readonly.addRule === 0} ` +
+        (theme === 'light' ? `systemSave=${systemSaved?.scope}/${systemSaved?.rules?.length} ` : '') +
         `errors=${errors.length}`
     )
     if (fails.length) lines.push('   FAIL ' + fails.join('; '))

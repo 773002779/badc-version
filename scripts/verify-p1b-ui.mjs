@@ -6,8 +6,8 @@
 //     inserted);
 //   * the system detail page renders the 发布记录 block (the demo order row with its CRID) and
 //     the 管控配置 entry;
-//   * the 管控配置 entry navigates to /control?subsystemId=2 and the control page preselects that
-//     subsystem;
+//   * the 管控配置 entry navigates to /control (no system query param since the release window
+//     moved to the detail pages) and the page renders the 生产管控 封板 block, with no 发布窗口 tab;
 //   * 0 console errors.
 //
 //   node scripts/verify-p1b-ui.mjs http://127.0.0.1:5173
@@ -184,7 +184,7 @@ try {
         records: flat(block?.textContent).slice(0, 300),
         controlEntry: Array.from(document.querySelectorAll('a')).some(
           (a) => a.getAttribute('href')?.includes('/control') &&
-            a.getAttribute('href')?.includes('subsystemId=2') &&
+            !/subsystemId=/.test(a.getAttribute('href') ?? '') &&
             flat(a.textContent).includes('管控配置')
         )
       }
@@ -201,7 +201,7 @@ try {
       await page.screenshot({ path: join(SHOTS, `subsystem-records-${theme}.png`) })
     }
 
-    // ------------------------------------ the entry navigates and preselects the system
+    // ---------------------------- the entry navigates to the 生产管控 page (封板 only)
     await page.evaluate(() => {
       const flat = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
       const link = Array.from(document.querySelectorAll('a')).find(
@@ -211,30 +211,34 @@ try {
       link?.click()
     })
     await page.waitForFunction(
-      () => window.location.search.includes('subsystemId=2') &&
-        document.querySelector('.el-select') !== null,
+      () => window.location.pathname === '/control' &&
+        (document.querySelector('.page-title')?.textContent ?? '').includes('生产管控'),
       { timeout: 20000 }
     )
     await sleep(800)
-    const preselected = await page.evaluate(() => {
+    const controlPage = await page.evaluate(() => {
       const flat = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-      // The window tab's subsystem select is the first el-select; Element Plus renders the
-      // selected label into the placeholder slot.
-      const select = document.querySelector('.el-select')
-      const label = flat(
-        select?.querySelector('.el-select__placeholder, .el-select__selected-item')?.textContent
-      )
-      return { value: label || flat(select?.textContent).slice(0, 40) }
+      return {
+        path: window.location.pathname,
+        search: window.location.search,
+        title: flat(document.querySelector('.page-title')?.textContent),
+        freezeBlock: document.body.innerText.includes('生效中的封板'),
+        windowTab: Array.from(document.querySelectorAll('.el-tabs__item')).some((n) =>
+          flat(n.textContent).includes('发布窗口')
+        )
+      }
     })
     expect(
-      page.url().includes('subsystemId=2'),
-      `the control page did not carry subsystemId=2 (${page.url()})`
+      controlPage.path === '/control',
+      `the control entry did not land on /control (${controlPage.path})`
     )
-    // The preselected option renders the subsystem's own name, not the placeholder 全局默认.
     expect(
-      preselected.value && preselected.value !== '全局默认',
-      `the control page did not preselect subsystem 2 (${preselected.value})`
+      !/subsystemId=/.test(controlPage.search),
+      `the control entry should not carry a system param (${controlPage.search})`
     )
+    expect(controlPage.title.includes('生产管控'), `the control page title is missing (${controlPage.title})`)
+    expect(controlPage.freezeBlock, 'the control page did not render the 封板 block')
+    expect(!controlPage.windowTab, 'the control page still shows the 发布窗口 tab')
 
     await sleep(250)
     if (errors.length) fails.push(`console errors (${errors.length})`)
@@ -242,7 +246,9 @@ try {
 
     lines.push(
       `p1b-${theme}: unitRow=digest+order lock=占用中 records=${systemPage.records.includes(CRID)} ` +
-        `controlEntry=${systemPage.controlEntry} preselect=${preselected.value} summaryReads=${summaryGets.length} errors=${errors.length}`
+        `controlEntry=${systemPage.controlEntry} control=${controlPage.path}` +
+        `(freeze=${controlPage.freezeBlock}, windowTab=${controlPage.windowTab}) ` +
+        `summaryReads=${summaryGets.length} errors=${errors.length}`
     )
     if (fails.length) lines.push('   FAIL ' + fails.join('; '))
     errors.slice(0, 5).forEach((e) => lines.push('   ' + e))

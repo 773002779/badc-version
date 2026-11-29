@@ -29,8 +29,6 @@ import KeyValue from './KeyValue.vue'
 const props = defineProps<{
   scope: 'SUBSYSTEM' | 'UNIT'
   scopeId: number
-  /** Present on the unit block: the level the effective window may come from. */
-  inheritedFrom?: 'SUBSYSTEM' | null
 }>()
 
 const DAYS = [
@@ -78,11 +76,12 @@ const subtitle = computed(() => {
   if (loading.value) return '读取中…'
   const current = view.value
   if (!ownWindow.value) {
-    return props.scope === 'UNIT'
-      ? '未设置 · 沿用所属系统窗口'
-      : current?.configured
-        ? '已配置（系统窗口）'
-        : '未配置'
+    if (props.scope === 'UNIT') {
+      return current?.configured
+        ? '未设置 · 沿用所属系统窗口'
+        : '未配置（所属系统也未配置窗口，发布需审批）'
+    }
+    return '未配置'
   }
   return current?.enabled ? '已配置' : '已配置 · 限制已关闭'
 })
@@ -92,13 +91,19 @@ const effectiveSummary = computed(() => {
   if (!current || !current.configured) {
     return '未配置：任何时间都在窗口外，提交需要审批'
   }
+  const prefix = current.inherited
+    ? `沿用所属系统窗口（系统 #${current.scopeId}）：`
+    : `本${props.scope === 'UNIT' ? '单元' : '系统'}窗口：`
+  if (!current.enabled) {
+    return `${prefix}限制已关闭 · 恒在窗口内`
+  }
   const rules = current.rules.length
     ? current.rules.map((rule) => ruleText(rule)).join('、')
     : '没有星期规则（任何时间都在窗口外）'
-  if (current.inherited) {
-    return `沿用所属系统窗口（系统 #${current.scopeId}）：${rules}`
-  }
-  return `本${props.scope === 'UNIT' ? '单元' : '系统'}窗口：${rules}`
+  const exceptions = current.exceptions.length
+    ? `；${current.exceptions.length} 条例外`
+    : ''
+  return `${prefix}${rules}${exceptions}`
 })
 
 const enabledHint = computed(() =>
@@ -146,6 +151,7 @@ function fillDraft(window: WindowView | null) {
 async function load() {
   loading.value = true
   error.value = null
+  warnings.value = []
   try {
     const current =
       props.scope === 'UNIT' ? await getUnitWindow(props.scopeId) : await getWindow(props.scopeId)
@@ -153,6 +159,9 @@ async function load() {
     fillDraft(current)
     await runCheck()
   } catch (e) {
+    // Drop the previous window so the block does not show stale rules/reminders after a failed read.
+    view.value = null
+    checkResult.value = null
     error.value = e instanceof ApiError ? e.message : '读取发版窗口失败'
   } finally {
     loading.value = false
