@@ -492,7 +492,7 @@ class WindowServiceTest {
             .thenThrow(new DuplicateKeyException("simulated concurrent save"));
 
         WindowService racing = new WindowService(windowMapper, ruleMapper, exceptionMapper,
-            subsystemMapper, unitMapper);
+            subsystemMapper, unitMapper, mock(com.sf.release.application.SubsystemAuthority.class));
         SaveResult result = racing.save(new SaveCommand("SUBSYSTEM", owner, true, null,
             List.of(new RuleInput(MON, NINE, EIGHTEEN)), List.of()));
 

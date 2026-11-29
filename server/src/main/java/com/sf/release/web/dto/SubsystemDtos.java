@@ -61,7 +61,7 @@ public final class SubsystemDtos {
         String userId) {
     }
 
-    /** Edit form: the same fields plus the lifecycle status. */
+    /** Edit form: the same fields plus the lifecycle status. The level has its own endpoint. */
     public record UpdateSubsystemRequest(
         @NotBlank(message = "名称不能为空")
         @Size(max = 128, message = "名称长度不能超过 128")
@@ -90,8 +90,12 @@ public final class SubsystemDtos {
         List<String> deployEnvs,
 
         @Size(max = 64, message = "业务线长度不能超过 64")
-        String businessLine,
+        String businessLine) {
+    }
 
+    /** Level form ({@code PUT /subsystems/{id}/level}): the closed L1/L2/L3 vocabulary. */
+    public record UpdateLevelRequest(
+        @NotBlank(message = "系统等级不能为空")
         @Size(max = 8, message = "系统等级长度不能超过 8")
         String level) {
     }

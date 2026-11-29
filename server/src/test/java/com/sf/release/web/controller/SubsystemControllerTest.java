@@ -39,6 +39,7 @@ class SubsystemControllerTest {
 
     @BeforeEach
     void resetFixtures() {
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM subsystem");
         jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?, ?)", ADMIN, DEV, OPS_LEAD);
         jdbc.update("DELETE FROM app_user WHERE id IN (?, ?, ?, ?)", ADMIN, DEV, OPS_LEAD, OWNER);
@@ -54,7 +55,8 @@ class SubsystemControllerTest {
 
     @Test
     void create_read_update_and_page_through_http() throws Exception {
-        // Creation is an ops responsibility (system:create); ADMIN only edits (setting:manage).
+        // Creation is an ops responsibility (system:create); the creator becomes the new
+        // system's PRIMARY_OPS, who is the caller allowed to edit its base info (ADMIN is not).
         MvcResult created = mvc.perform(post("/subsystems")
                 .header(USER_HEADER, OPS_LEAD)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -76,7 +78,7 @@ class SubsystemControllerTest {
             .andExpect(jsonPath("$.data.description").value("核心门户"));
 
         mvc.perform(put("/subsystems/{id}", id)
-                .header(USER_HEADER, ADMIN)
+                .header(USER_HEADER, OPS_LEAD)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"SCC-PORTAL-CORE-OS-V2\",\"ownerId\":\"" + OWNER + "\","
                     + "\"status\":\"INACTIVE\",\"description\":\"新版\"}"))

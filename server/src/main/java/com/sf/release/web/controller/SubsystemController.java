@@ -14,6 +14,7 @@ import com.sf.release.common.security.Permissions;
 import com.sf.release.common.security.RequirePerm;
 import com.sf.release.web.dto.SubsystemDtos.CreateSubsystemRequest;
 import com.sf.release.web.dto.SubsystemDtos.InitialRoleRequest;
+import com.sf.release.web.dto.SubsystemDtos.UpdateLevelRequest;
 import com.sf.release.web.dto.SubsystemDtos.UpdateSubsystemRequest;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,10 +31,12 @@ import java.util.List;
 /**
  * 系统管理 endpoints. Every handler is authenticated by {@code PermissionInterceptor};
  * creation requires {@code system:create} (V40: OPS / OPS_LEAD) because the creator becomes the
- * new system's {@code PRIMARY_OPS}, while editing requires {@code setting:manage}. Read
- * endpoints are open to any authenticated employee. The workspace's
- * {@code /subsystems/{id}/capabilities} endpoint is open to every authenticated caller as well:
- * an unrelated employee simply sees an all-read, all-false answer.
+ * new system's {@code PRIMARY_OPS}, while editing base info is guarded by the per-subsystem
+ * matrix ({@link SubsystemAuthority#assertCanEditBaseInfo}) instead of a platform permission.
+ * Changing the level has its own endpoint and its own guard
+ * ({@link SubsystemAuthority#assertCanEditLevel}). Read endpoints are open to any authenticated
+ * employee. The workspace's {@code /subsystems/{id}/capabilities} endpoint is open to every
+ * authenticated caller as well: an unrelated employee simply sees an all-read, all-false answer.
  */
 @RestController
 @RequestMapping("/subsystems")
@@ -90,10 +93,10 @@ public class SubsystemController {
             : requests.stream().map(r -> new InitialRole(r.role(), r.userId())).toList();
     }
 
-    @RequirePerm(Permissions.SETTING_MANAGE)
     @PutMapping("/{id}")
     public ApiResponse<Void> update(@PathVariable long id,
                                     @Valid @RequestBody UpdateSubsystemRequest request) {
+        authority.assertCanEditBaseInfo(id);
         subsystemAppService.update(id, new UpdateCmd(
             request.name(),
             request.ownerId(),
@@ -103,8 +106,15 @@ public class SubsystemController {
             request.gitUrl(),
             request.codingProject(),
             request.deployEnvs(),
-            request.businessLine(),
-            request.level()));
+            request.businessLine()));
+        return ApiResponse.ok(null);
+    }
+
+    @PutMapping("/{id}/level")
+    public ApiResponse<Void> updateLevel(@PathVariable long id,
+                                         @Valid @RequestBody UpdateLevelRequest request) {
+        authority.assertCanEditLevel(id);
+        subsystemAppService.updateLevel(id, request.level());
         return ApiResponse.ok(null);
     }
 }

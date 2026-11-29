@@ -106,6 +106,7 @@ public class WindowService {
     private final WindowExceptionMapper exceptionMapper;
     private final SubsystemMapper subsystemMapper;
     private final DeployUnitMapper unitMapper;
+    private final SubsystemAuthority authority;
     private final AuditService audit;
 
     /**
@@ -118,12 +119,14 @@ public class WindowService {
                          WindowExceptionMapper exceptionMapper,
                          SubsystemMapper subsystemMapper,
                          DeployUnitMapper unitMapper,
+                         SubsystemAuthority authority,
                          AuditService audit) {
         this.windowMapper = windowMapper;
         this.ruleMapper = ruleMapper;
         this.exceptionMapper = exceptionMapper;
         this.subsystemMapper = subsystemMapper;
         this.unitMapper = unitMapper;
+        this.authority = authority;
         this.audit = audit;
     }
 
@@ -132,8 +135,10 @@ public class WindowService {
                          WindowRuleMapper ruleMapper,
                          WindowExceptionMapper exceptionMapper,
                          SubsystemMapper subsystemMapper,
-                         DeployUnitMapper unitMapper) {
-        this(windowMapper, ruleMapper, exceptionMapper, subsystemMapper, unitMapper, null);
+                         DeployUnitMapper unitMapper,
+                         SubsystemAuthority authority) {
+        this(windowMapper, ruleMapper, exceptionMapper, subsystemMapper, unitMapper, authority,
+            null);
     }
 
     /** One weekly slot of the save form. */
@@ -451,12 +456,17 @@ public class WindowService {
 
     /**
      * Enforces the write-side data scope after the target is known: a UNIT save must name a unit
-     * in the caller's scope; a SUBSYSTEM save must touch at least one unit of that subsystem,
-     * because a subsystem is reachable only through its units ({@link ScopeGuard} → 40009).
+     * in the caller's scope; a SUBSYSTEM save is allowed for that subsystem's {@code OPS_MASTER}
+     * (the matrix itself is the authority, even before the first deployment unit exists),
+     * otherwise it must touch at least one unit of that subsystem, because a subsystem is
+     * reachable through its units ({@link ScopeGuard} → 40009).
      */
     private void assertSaveInScope(WindowScope scope, long scopeId) {
         if (scope == WindowScope.UNIT) {
             ScopeGuard.assertUnitInScope(scopeId);
+            return;
+        }
+        if (authority.isOpsMaster(scopeId)) {
             return;
         }
         ScopeGuard.assertSubsystemInScope(scopeId, unitIdsOfSubsystem(scopeId));

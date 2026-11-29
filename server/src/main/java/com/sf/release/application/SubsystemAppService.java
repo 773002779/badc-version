@@ -98,12 +98,13 @@ public class SubsystemAppService {
         String gitUrl = requireMaxLength(cmd.gitUrl(), GIT_URL_MAX_LENGTH, "gitUrl", "Git 仓库地址");
         String codingProject = requireMaxLength(
             cmd.codingProject(), CODING_PROJECT_MAX_LENGTH, "codingProject", "CODING 项目");
-        Attrs attrs = validateAttrs(cmd.deployEnvs(), cmd.businessLine(), cmd.level());
+        Attrs attrs = validateAttrs(cmd.deployEnvs(), cmd.businessLine());
+        String level = normalizeLevel(cmd.level());
 
         Instant now = Instant.now();
         Subsystem subsystem = new Subsystem(null, name, ownerId, agentId, SubsystemStatus.ACTIVE,
             description, gitUrl, codingProject, attrs.deployEnvs(), attrs.businessLine(),
-            attrs.level(), now, now);
+            level, now, now);
         SubsystemPO po = SubsystemPO.of(subsystem);
         try {
             subsystemMapper.insert(po);
@@ -148,8 +149,10 @@ public class SubsystemAppService {
     }
 
     /**
-     * Full replacement of the editable fields. A blank {@code status} keeps the current
-     * lifecycle value; the nullable text fields are replaced, so a null clears them.
+     * Full replacement of the editable base-info fields. A blank {@code status} keeps the current
+     * lifecycle value; the nullable text fields are replaced, so a null clears them. The level is
+     * deliberately <em>not</em> editable here: it has its own endpoint and guard
+     * ({@link #updateLevel(long, String)}), so a base-info save can never move it.
      */
     @Transactional
     public void update(long id, UpdateCmd cmd) {
@@ -169,7 +172,7 @@ public class SubsystemAppService {
         String gitUrl = requireMaxLength(cmd.gitUrl(), GIT_URL_MAX_LENGTH, "gitUrl", "Git 仓库地址");
         String codingProject = requireMaxLength(
             cmd.codingProject(), CODING_PROJECT_MAX_LENGTH, "codingProject", "CODING 项目");
-        Attrs attrs = validateAttrs(cmd.deployEnvs(), cmd.businessLine(), cmd.level());
+        Attrs attrs = validateAttrs(cmd.deployEnvs(), cmd.businessLine());
 
         int rows;
         try {
@@ -184,7 +187,6 @@ public class SubsystemAppService {
                 .set(SubsystemPO::getCodingProject, codingProject)
                 .set(SubsystemPO::getDeployEnvs, csv(attrs.deployEnvs()))
                 .set(SubsystemPO::getBusinessLine, attrs.businessLine())
-                .set(SubsystemPO::getLevel, attrs.level())
                 .set(SubsystemPO::getUpdatedAt, Instant.now()));
         } catch (DuplicateKeyException ex) {
             // Concurrent rename won the unique-key race after our pre-check.
@@ -200,7 +202,6 @@ public class SubsystemAppService {
         before.put("status", existing.status().name());
         before.put("deployEnvs", existing.deployEnvs());
         before.put("businessLine", existing.businessLine());
-        before.put("level", existing.level());
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("name", name);
         after.put("ownerId", ownerId);
@@ -208,9 +209,38 @@ public class SubsystemAppService {
         after.put("status", status.name());
         after.put("deployEnvs", attrs.deployEnvs());
         after.put("businessLine", attrs.businessLine());
-        after.put("level", attrs.level());
         audit.record(AuditCommand.of(AuditAction.RESOURCE_UPDATE, String.valueOf(id), name,
                 "修改系统：" + name)
+            .before(before)
+            .after(after)
+            .scopeSubsystemId(id)
+            .build());
+    }
+
+    /**
+     * Changes one subsystem's level (L1/L2/L3). This is the only write path of the field, so the
+     * base-info update cannot touch it. Setting the current level is a no-op: no update statement,
+     * no audit row. An actual change writes a before/after {@code RESOURCE_UPDATE} row.
+     *
+     * @throws BizException 40000 for a blank or unknown level, 40000 when the subsystem is missing
+     */
+    @Transactional
+    public void updateLevel(long id, String level) {
+        Subsystem existing = load(id);
+        String normalized = requireLevel(level);
+        if (normalized.equals(existing.level())) {
+            return;
+        }
+        subsystemMapper.update(null, Wrappers.<SubsystemPO>lambdaUpdate()
+            .eq(SubsystemPO::getId, id)
+            .set(SubsystemPO::getLevel, normalized)
+            .set(SubsystemPO::getUpdatedAt, Instant.now()));
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("level", existing.level());
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("level", normalized);
+        audit.record(AuditCommand.of(AuditAction.RESOURCE_UPDATE, String.valueOf(id),
+                existing.name(), "修改系统级别：" + existing.name())
             .before(before)
             .after(after)
             .scopeSubsystemId(id)
@@ -370,22 +400,21 @@ public class SubsystemAppService {
     }
 
     /**
-     * Validates the three subsystem attributes (slice 4-2). {@code level} accepts the closed
-     * {@code L1/L2/L3} vocabulary and defaults to {@code L3} when blank; {@code deployEnvs} and
-     * {@code businessLine} are checked code by code against the enabled entries of the
-     * dictionary domain ({@link DictAppService#list} is the whitelist, so a disabled entry is
-     * rejected at the same moment it disappears from the picker). An empty env list is stored
-     * as {@code null} CSV.
+     * Validates the two base-info attributes (slice 4-2). {@code level} is not part of a
+     * base-info save any more: creation defaults it and {@link #updateLevel(long, String)} owns
+     * it. {@code deployEnvs} and {@code businessLine} are checked code by code against the
+     * enabled entries of the dictionary domain ({@link DictAppService#list} is the whitelist, so
+     * a disabled entry is rejected at the same moment it disappears from the picker). An empty
+     * env list is stored as {@code null} CSV.
      */
-    private Attrs validateAttrs(List<String> deployEnvs, String businessLine, String level) {
-        String normalizedLevel = normalizeLevel(level);
+    private Attrs validateAttrs(List<String> deployEnvs, String businessLine) {
         List<String> envs = validateDeployEnvs(deployEnvs);
         String line = trimToNull(businessLine);
         if (line != null && !dictCodes(AppDict.TYPE_BUSINESS_LINE).contains(line)) {
             throw new BizException(BizError.PARAM_INVALID, "业务线不在字典中：" + line,
                 Map.of("businessLine", line));
         }
-        return new Attrs(envs, line, normalizedLevel);
+        return new Attrs(envs, line);
     }
 
     private List<String> validateDeployEnvs(List<String> raw) {
@@ -418,15 +447,22 @@ public class SubsystemAppService {
         return List.copyOf(codes);
     }
 
+    /** The creation default of the level when the request leaves it blank. */
     private static String normalizeLevel(String raw) {
         String level = trimToNull(raw);
         if (level == null) {
             return DEFAULT_LEVEL;
         }
-        String normalized = level.toUpperCase(Locale.ROOT);
-        if (!LEVELS.contains(normalized)) {
-            throw new BizException(BizError.PARAM_INVALID, "系统等级只能是 L1/L2/L3：" + level,
-                Map.of("level", level));
+        return requireLevel(level);
+    }
+
+    /** The closed level vocabulary of a level change; blank is a parameter error, not a default. */
+    private static String requireLevel(String raw) {
+        String level = trimToNull(raw);
+        String normalized = level == null ? null : level.toUpperCase(Locale.ROOT);
+        if (normalized == null || !LEVELS.contains(normalized)) {
+            throw new BizException(BizError.PARAM_INVALID, "系统等级只能是 L1/L2/L3：" + raw,
+                Map.of("level", raw == null ? "" : raw));
         }
         return normalized;
     }
@@ -466,8 +502,8 @@ public class SubsystemAppService {
         return codes == null || codes.isEmpty() ? null : String.join(",", codes);
     }
 
-    /** The validated attribute triple shared by create and update. */
-    private record Attrs(List<String> deployEnvs, String businessLine, String level) {
+    /** The validated attribute pair shared by create and update. */
+    private record Attrs(List<String> deployEnvs, String businessLine) {
     }
 
     /**
@@ -512,10 +548,10 @@ public class SubsystemAppService {
     }
 
     /**
-     * Update command: full replacement of the editable fields. A null or blank
-     * {@code status} keeps the current status; a null nullable text field clears it; the
-     * three attributes are replaced as a whole (a null {@code businessLine} clears it, a
-     * null {@code level} resets it to {@code L3}).
+     * Update command: full replacement of the editable base-info fields. A null or blank
+     * {@code status} keeps the current status; a null nullable text field clears it; the two
+     * attributes are replaced as a whole (a null {@code businessLine} clears it). The level is
+     * absent on purpose: {@link #updateLevel(long, String)} is its only write path.
      */
     public record UpdateCmd(
         String name,
@@ -526,22 +562,20 @@ public class SubsystemAppService {
         String gitUrl,
         String codingProject,
         List<String> deployEnvs,
-        String businessLine,
-        String level) {
+        String businessLine) {
 
         public UpdateCmd(String name, String ownerId, String agentId) {
-            this(name, ownerId, agentId, null, null, null, null, null, null, null);
+            this(name, ownerId, agentId, null, null, null, null, null, null);
         }
 
         public UpdateCmd(String name, String ownerId, String agentId, String status) {
-            this(name, ownerId, agentId, status, null, null, null, null, null, null);
+            this(name, ownerId, agentId, status, null, null, null, null, null);
         }
 
-        /** The pre-V35 form: the three attributes are left empty (level resets to L3). */
+        /** The pre-V35 form: the two attributes are left empty. */
         public UpdateCmd(String name, String ownerId, String agentId, String status,
                          String description, String gitUrl, String codingProject) {
-            this(name, ownerId, agentId, status, description, gitUrl, codingProject,
-                null, null, null);
+            this(name, ownerId, agentId, status, description, gitUrl, codingProject, null, null);
         }
     }
 

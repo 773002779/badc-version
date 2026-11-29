@@ -120,17 +120,19 @@ class SubsystemAttrsTest {
     }
 
     @Test
-    void update_fully_replaces_the_three_attrs() {
+    void update_fully_replaces_the_base_info_attrs_and_keeps_the_level() {
         long id = service.create(new CreateCmd("SCC-ATTRS", OWNER, null, null, null, null,
             List.of("ALI", "PRIVATE"), "ALI", "L2"));
 
         service.update(id, new UpdateCmd("SCC-ATTRS", OWNER, null, null, null, null, null,
-            List.of("ALI"), null, "L1"));
+            List.of("ALI"), null));
 
         SubsystemView view = service.get(id);
         assertThat(view.deployEnvs()).containsExactly("ALI");
         assertThat(view.businessLine()).isNull();
-        assertThat(view.level()).isEqualTo("L1");
+        assertThat(view.level())
+            .as("level belongs to updateLevel, so a base-info save never moves it")
+            .isEqualTo("L2");
     }
 
     @Test
