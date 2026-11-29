@@ -30,7 +30,7 @@ const LEVELS = ['L1', 'L2', 'L3'] as const
 const INITIAL_ROLE_FIELDS = [
   { role: 'PM', label: '项管' },
   { role: 'DEV_LEAD', label: '研发负责人' },
-  { role: 'OPS_LEAD', label: '运维经理' },
+  { role: 'OPS_LEAD', label: '运维部门经理' },
   { role: 'OPS_MASTER', label: '运维组长' }
 ] as const
 type InitialRoleName = (typeof INITIAL_ROLE_FIELDS)[number]['role']
