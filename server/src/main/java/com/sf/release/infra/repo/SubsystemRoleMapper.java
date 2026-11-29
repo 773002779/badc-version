@@ -16,9 +16,14 @@ import java.util.List;
 @Mapper
 public interface SubsystemRoleMapper extends BaseMapper<SubsystemRolePO> {
 
-    /** Every assignment of one subsystem, grouped by role for the matrix page. */
+    /**
+     * Every assignment of one subsystem, in the nine-role order of the spec (PM → PRODUCT →
+     * DEV_LEAD → DEV → TEST → OPS_LEAD → OPS_MASTER → PRIMARY_OPS → BACKUP_OPS) so the matrix
+     * page groups roles the way the design lists them, then by user and id for a stable order.
+     */
     @Select("SELECT * FROM subsystem_role WHERE subsystem_id = #{subsystemId}"
-        + " ORDER BY role, user_id, id")
+        + " ORDER BY FIELD(role, 'PM', 'PRODUCT', 'DEV_LEAD', 'DEV', 'TEST', 'OPS_LEAD',"
+        + " 'OPS_MASTER', 'PRIMARY_OPS', 'BACKUP_OPS'), user_id, id")
     List<SubsystemRolePO> selectBySubsystem(@Param("subsystemId") long subsystemId);
 
     /** Every assignment of one user, grouped by subsystem for a stable read. */

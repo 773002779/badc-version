@@ -21,6 +21,7 @@ import com.sf.release.infra.repo.po.DeployUnitPO;
 import com.sf.release.infra.repo.po.ReleaseWindowPO;
 import com.sf.release.infra.repo.po.WindowExceptionPO;
 import com.sf.release.infra.repo.po.WindowRulePO;
+import com.sf.release.infra.security.ScopeGuard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -60,7 +61,11 @@ import java.util.Set;
  * looks for a global row, so a leftover one cannot silently exempt anything.
  *
  * <p><strong>Saving.</strong> A save replaces the rule and exception sets of one scope (they are
- * small, and diffing them would only create chances to drift). Validated:
+ * small, and diffing them would only create chances to drift). A save is a write, so it is data
+ * scoped in the application layer (a direct caller gets the same answer as HTTP): a UNIT save
+ * requires that unit, and a SUBSYSTEM save requires at least one of that subsystem's units, in
+ * the caller's scope ({@link ScopeGuard} → 40009). Reads ({@code effectiveWindow},
+ * {@code check}) stay open: every logged-in user may know when the window is. Validated:
  * <ul>
  *   <li>a rule with equal start and end is rejected (40000) — it can mean "zero length" or "all
  *       day", so guessing would be worse than asking;</li>
@@ -231,6 +236,7 @@ public class WindowService {
         }
         WindowScope scope = parseScope(command.scope());
         long scopeId = requireScopeId(scope, command.scopeId());
+        assertSaveInScope(scope, scopeId);
         boolean enabled = command.enabled() == null || command.enabled();
         ZoneId zone = parseZone(command.timezone());
         List<WindowRule> rules = parseRules(command.rules());
@@ -397,6 +403,28 @@ public class WindowService {
                 Map.of("subsystemId", scopeId));
         }
         return scopeId;
+    }
+
+    /**
+     * Enforces the write-side data scope after the target is known: a UNIT save must name a unit
+     * in the caller's scope; a SUBSYSTEM save must touch at least one unit of that subsystem,
+     * because a subsystem is reachable only through its units ({@link ScopeGuard} → 40009).
+     */
+    private void assertSaveInScope(WindowScope scope, long scopeId) {
+        if (scope == WindowScope.UNIT) {
+            ScopeGuard.assertUnitInScope(scopeId);
+            return;
+        }
+        ScopeGuard.assertSubsystemInScope(scopeId, unitIdsOfSubsystem(scopeId));
+    }
+
+    private List<Long> unitIdsOfSubsystem(long subsystemId) {
+        return unitMapper.selectList(Wrappers.<DeployUnitPO>lambdaQuery()
+                .select(DeployUnitPO::getId)
+                .eq(DeployUnitPO::getSubsystemId, subsystemId))
+            .stream()
+            .map(DeployUnitPO::getId)
+            .toList();
     }
 
     /**

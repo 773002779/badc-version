@@ -3,6 +3,7 @@ package com.sf.release.infra.security;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
 
+import java.util.Collection;
 import java.util.Map;
 
 /**
@@ -28,5 +29,32 @@ public final class ScopeGuard {
         if (!user.scopeUnitIds().contains(unitId)) {
             throw new BizException(BizError.FORBIDDEN, "无权访问该部署单元", Map.of("unitId", unitId));
         }
+    }
+
+    /**
+     * Asserts that the caller may write a subsystem-level object. A caller reaches a subsystem
+     * through its deployment units ({@link CurrentUser} carries unit ids, no subsystem ids), so
+     * the rule is: {@code allUnits} passes, otherwise at least one of the given units of the
+     * subsystem must be inside the caller's scope.
+     *
+     * <p><strong>Fail-closed:</strong> a subsystem with no units leaves every restricted caller
+     * outside, and an empty {@code unitIds} collection denies. Rejections use
+     * {@link BizError#FORBIDDEN} (40009) and name the offending {@code subsystemId}.
+     *
+     * @param subsystemId the target subsystem, echoed in the rejection payload
+     * @param unitIds     the deployment units belonging to that subsystem
+     */
+    public static void assertSubsystemInScope(long subsystemId, Collection<Long> unitIds) {
+        CurrentUser user = UserContext.current();
+        if (user.allUnits()) {
+            return;
+        }
+        for (Long unitId : unitIds) {
+            if (unitId != null && user.scopeUnitIds().contains(unitId)) {
+                return;
+            }
+        }
+        throw new BizException(BizError.FORBIDDEN, "无权访问该系统的发布窗口",
+            Map.of("subsystemId", subsystemId));
     }
 }

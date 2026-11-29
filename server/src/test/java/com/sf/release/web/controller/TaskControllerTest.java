@@ -67,7 +67,7 @@ class TaskControllerTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(40009));
 
-        // TEST holds no task:create (V2 seed), so the permission gate rejects it.
+        // TEST holds no task:create (矩阵无对应角色), so the permission gate rejects it.
         mvc.perform(post("/tasks")
                 .header(USER_HEADER, TESTER)
                 .contentType(MediaType.APPLICATION_JSON)

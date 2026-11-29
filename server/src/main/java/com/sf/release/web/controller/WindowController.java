@@ -49,6 +49,10 @@ import java.util.List;
  * {@code inherited:false}. "Nothing configured" is reported as {@code configured:false} and
  * {@code inWindow:false} — never "always exempt".
  *
+ * <p>A save also passes the write-side data scope in {@link WindowService}: holding
+ * {@code window:manage} is not enough when the target unit (or every unit of the target subsystem)
+ * is outside the caller's scope — that is 40009. Reads and {@code check} never test the scope.
+ *
  * <p>The controller only maps web DTOs to application commands; every rule (overlaps, start ==
  * end, subsystem/unit existence) is enforced by {@link WindowService} so the same validation
  * applies to the admission flow that does not come through HTTP.

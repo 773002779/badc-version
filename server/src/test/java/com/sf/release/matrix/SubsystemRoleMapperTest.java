@@ -68,11 +68,11 @@ class SubsystemRoleMapperTest {
         List<SubsystemRolePO> rows = roles.selectBySubsystem(alpha);
 
         assertThat(rows).extracting(SubsystemRolePO::getUserId)
-            .as("only the rows of the requested subsystem, grouped by role")
-            .containsExactly("u-dev", "u-pm");
+            .as("only the rows of the requested subsystem, in spec role order")
+            .containsExactly("u-pm", "u-dev");
         assertThat(rows).extracting(SubsystemRolePO::getRole)
-            .as("ORDER BY role makes the matrix page's aggregation deterministic")
-            .containsExactly("DEV", "PM");
+            .as("ORDER BY FIELD(role, ...) puts PM before DEV")
+            .containsExactly("PM", "DEV");
         assertThat(rows).extracting(SubsystemRolePO::getSubsystemId)
             .containsOnly(alpha);
         assertThat(rows.get(0).getId()).isNotNull();
@@ -80,21 +80,23 @@ class SubsystemRoleMapperTest {
     }
 
     @Test
-    void select_by_subsystem_orders_by_role_then_user() {
+    void select_by_subsystem_orders_by_the_nine_role_spec_then_user() {
         long alpha = givenSubsystem("M-ALPHA");
 
         roles.insert(SubsystemRolePO.of(alpha, "u-z", SubsystemRole.TEST));
         roles.insert(SubsystemRolePO.of(alpha, "u-b", SubsystemRole.DEV));
         roles.insert(SubsystemRolePO.of(alpha, "u-a", SubsystemRole.DEV));
         roles.insert(SubsystemRolePO.of(alpha, "u-c", SubsystemRole.OPS_MASTER));
+        roles.insert(SubsystemRolePO.of(alpha, "u-p", SubsystemRole.PM));
 
         assertThat(roles.selectBySubsystem(alpha))
             .extracting(SubsystemRolePO::getRole, SubsystemRolePO::getUserId)
             .containsExactly(
+                org.assertj.core.groups.Tuple.tuple("PM", "u-p"),
                 org.assertj.core.groups.Tuple.tuple("DEV", "u-a"),
                 org.assertj.core.groups.Tuple.tuple("DEV", "u-b"),
-                org.assertj.core.groups.Tuple.tuple("OPS_MASTER", "u-c"),
-                org.assertj.core.groups.Tuple.tuple("TEST", "u-z"));
+                org.assertj.core.groups.Tuple.tuple("TEST", "u-z"),
+                org.assertj.core.groups.Tuple.tuple("OPS_MASTER", "u-c"));
     }
 
     @Test
@@ -200,27 +202,23 @@ class SubsystemRoleMapperTest {
     }
 
     @Test
-    void permsOf_and_labelOf_resolve_a_persisted_role_name() {
-        assertThat(SubsystemRole.permsOf("TEST"))
+    void parse_and_labelOf_resolve_a_persisted_role_name() {
+        assertThat(SubsystemRole.parse("TEST").perms())
             .containsExactlyInAnyOrder(GATE_TEST_PASS, GATE_TEST_REVOKE);
-        assertThat(SubsystemRole.permsOf("OPS_MASTER")).contains(DICT_MANAGE, WINDOW_MANAGE);
+        assertThat(SubsystemRole.parse("OPS_MASTER").perms()).contains(DICT_MANAGE, WINDOW_MANAGE);
         assertThat(SubsystemRole.labelOf("DEV_LEAD")).isEqualTo("研发负责人");
         assertThat(SubsystemRole.labelOf(" pm ")).as("names are trimmed and case-insensitive")
             .isEqualTo("项管");
     }
 
     @Test
-    void permsOf_fails_closed_but_parse_and_labelOf_still_raise_40000() {
-        assertThat(SubsystemRole.permsOf("NOT_A_ROLE"))
-            .as("authentication skips a corrupt matrix row instead of failing the login")
-            .isEmpty();
-        assertThat(SubsystemRole.permsOf(null)).isEmpty();
-        assertThat(SubsystemRole.permsOf("  ")).isEmpty();
-
+    void parse_and_labelOf_raise_40000_for_an_unknown_or_blank_role() {
         assertThatThrownBy(() -> SubsystemRole.parse("NOT_A_ROLE"))
             .isInstanceOfSatisfying(BizException.class,
                 ex -> assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID));
         assertThatThrownBy(() -> SubsystemRole.parse(null))
+            .isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> SubsystemRole.parse("  "))
             .isInstanceOf(BizException.class);
         assertThatThrownBy(() -> SubsystemRole.labelOf("  "))
             .isInstanceOf(BizException.class);

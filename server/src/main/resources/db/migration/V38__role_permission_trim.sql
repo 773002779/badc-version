@@ -9,6 +9,8 @@
 -- platform-level user_role rows (OPS_LEAD / DEPT_MANAGER), which is platform governance and
 -- deliberately NOT one of the nine matrix roles (requirement ③; recorded as PART-11 in the
 -- not-implemented list). Keep the roles themselves in user_role so the roster still works.
+--
+-- 上线前置：矩阵录入后才能恢复非 ADMIN 操作权限。
 DELETE FROM role_permission WHERE role <> 'ADMIN' AND perm <> 'control:approve';
 
 -- subsystem_role.created_at had no database default (V37 is already applied; checksums are

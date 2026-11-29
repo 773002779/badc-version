@@ -41,6 +41,7 @@ class WindowControllerTest {
     private static final String USER_HEADER = "X-User-Id";
     private static final String ADMIN = "t21-admin";
     private static final String DEV = "t21-dev";
+    private static final String OPS = "t21-ops";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -55,8 +56,9 @@ class WindowControllerTest {
         jdbc.update("DELETE FROM release_window");
         jdbc.update("DELETE FROM deploy_unit");
         jdbc.update("DELETE FROM subsystem");
-        jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?)", ADMIN, DEV);
-        jdbc.update("DELETE FROM app_user WHERE id IN (?, ?)", ADMIN, DEV);
+        jdbc.update("DELETE FROM subsystem_role");
+        jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?, ?)", ADMIN, DEV, OPS);
+        jdbc.update("DELETE FROM app_user WHERE id IN (?, ?, ?)", ADMIN, DEV, OPS);
         givenUser(ADMIN, "ADMIN");
         givenUser(DEV, "DEV");
         subsystemId = givenSubsystem("W-HTTP");
@@ -237,6 +239,48 @@ class WindowControllerTest {
                 .content("{\"rules\":[]}"))
             .andExpect(jsonPath("$.code").value(40000))
             .andExpect(jsonPath("$.data.unitId").isNotEmpty());
+    }
+
+    @Test
+    void a_window_save_requires_the_target_system_in_scope() throws Exception {
+        long foreignSystem = givenSubsystem("W-HTTP-FOREIGN");
+        givenUser(OPS);
+        // OPS_MASTER on another subsystem grants window:manage (the permission gate passes) but
+        // only the units of that other subsystem, so this system stays out of scope.
+        givenMatrix(foreignSystem, OPS, "OPS_MASTER");
+
+        mvc.perform(put("/api/v1/windows")
+                .header(USER_HEADER, OPS)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"scope\":\"SUBSYSTEM\",\"scopeId\":" + subsystemId
+                    + ",\"rules\":[]}"))
+            .andExpect(jsonPath("$.code").value(40009))
+            .andExpect(jsonPath("$.data.subsystemId").value(subsystemId));
+
+        mvc.perform(put("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, OPS)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rules\":[]}"))
+            .andExpect(jsonPath("$.code").value(40009))
+            .andExpect(jsonPath("$.data.unitId").value(unitId));
+
+        // A matrix row on the target system activates its units: the same caller may now save.
+        givenMatrix(subsystemId, OPS, "DEV");
+
+        mvc.perform(put("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, OPS)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rules\":[{\"dayOfWeek\":2,\"start\":\"09:00\",\"end\":\"10:00\"}]}"))
+            .andExpect(jsonPath("$.code").value(0))
+            .andExpect(jsonPath("$.data.scope").value("UNIT"));
+
+        mvc.perform(put("/api/v1/windows")
+                .header(USER_HEADER, OPS)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"scope\":\"SUBSYSTEM\",\"scopeId\":" + subsystemId
+                    + ",\"rules\":[]}"))
+            .andExpect(jsonPath("$.code").value(0))
+            .andExpect(jsonPath("$.data.scopeId").value(subsystemId));
     }
 
     @Test
@@ -432,5 +476,10 @@ class WindowControllerTest {
         for (String role : roles) {
             jdbc.update("INSERT INTO user_role (user_id, role) VALUES (?, ?)", userId, role);
         }
+    }
+
+    private void givenMatrix(long subsystemId, String userId, String role) {
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            subsystemId, userId, role);
     }
 }

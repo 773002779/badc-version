@@ -34,6 +34,10 @@ class MatrixAuthTest {
         jdbc.update("DELETE FROM app_user WHERE id LIKE 'mx-%'");
         jdbc.update("DELETE FROM deploy_unit");
         jdbc.update("DELETE FROM subsystem");
+        // Endpoint tests that predate the matrix re-grant the platform permissions V38 removed
+        // (freeze/unfreeze, gate:waive) in their own setup. Restore the migrated baseline so the
+        // exact-set assertion below measures the merge, not a leftover row from another class.
+        jdbc.update("DELETE FROM role_permission WHERE role <> 'ADMIN' AND perm <> 'control:approve'");
     }
 
     @Test
@@ -115,11 +119,10 @@ class MatrixAuthTest {
 
         CurrentUser user = provider.authenticate("mx-union").orElseThrow();
 
-        assertThat(user.perms()).contains(
-            Permissions.CONTROL_APPROVE, // surviving global OPS_LEAD point (V38 exemption)
+        assertThat(user.perms()).containsExactlyInAnyOrder(
+            Permissions.CONTROL_APPROVE, // the only surviving global OPS_LEAD point (V38 exemption)
             Permissions.CONTROL_EXECUTE_PROD, Permissions.ROLLBACK_CREATE,
             Permissions.ROLLBACK_EXECUTE);
-        assertThat(user.perms()).doesNotHaveDuplicates();
     }
 
     @Test
@@ -128,15 +131,22 @@ class MatrixAuthTest {
         long unit = givenUnit(system, "mx-corrupt-unit");
         givenUser("mx-corrupt");
         givenMatrix(system, "mx-corrupt", "DEV_LEAD");
-        givenMatrix(system, "mx-corrupt", "NOT_A_ROLE");
         long other = givenSubsystem("MX-CORRUPT-OTHER");
         givenMatrix(other, "mx-corrupt", "OPS_MASTER");
+        // The corrupt row sits on its own subsystem with its own unit: dropping the row must drop
+        // its scope too, otherwise broken data would still widen what this user can see.
+        long badSystem = givenSubsystem("MX-CORRUPT-BAD");
+        long badUnit = givenUnit(badSystem, "mx-corrupt-bad-unit");
+        givenMatrix(badSystem, "mx-corrupt", "NOT_A_ROLE");
 
         CurrentUser user = provider.authenticate("mx-corrupt").orElseThrow();
 
         assertThat(user.perms()).contains(
             Permissions.RELEASE_PUBLISH, Permissions.DICT_MANAGE);
-        assertThat(user.scopeUnitIds()).contains(unit);
+        assertThat(user.scopeUnitIds())
+            .as("the bad row contributes neither permissions nor its subsystem's units")
+            .containsExactly(unit)
+            .doesNotContain(badUnit);
     }
 
     // ------------------------------------------------------------------ fixtures

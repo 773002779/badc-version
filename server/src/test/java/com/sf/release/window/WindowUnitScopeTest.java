@@ -8,6 +8,8 @@ import com.sf.release.application.WindowService.SaveResult;
 import com.sf.release.application.WindowView;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
+import com.sf.release.infra.security.TestUserContext;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,6 +60,14 @@ class WindowUnitScopeTest {
         jdbc.update("DELETE FROM release_window");
         jdbc.update("DELETE FROM deploy_unit");
         jdbc.update("DELETE FROM subsystem");
+        // Existing cases exercise resolution and validation; they save as an unrestricted caller.
+        // The write-scope rule has dedicated cases at the end of this class.
+        TestUserContext.allUnits("wu-admin");
+    }
+
+    @AfterEach
+    void clearUser() {
+        TestUserContext.clear();
     }
 
     // ------------------------------------------------------------------ resolution
@@ -198,6 +208,76 @@ class WindowUnitScopeTest {
         assertThat(windows.check(subsystemId, instant(MONDAY, 10, 0)).configured()).isFalse();
     }
 
+    // ------------------------------------------------------------------ write scope
+
+    @Test
+    void saving_a_unit_override_requires_the_unit_in_scope() {
+        long subsystemId = givenSubsystem("WU-SCOPE-UNIT");
+        long unitId = givenUnit(subsystemId, "wu-scope-unit");
+
+        TestUserContext.noUnits("wu-outsider");
+        assertForbidden(() -> windows.save(new SaveCommand("UNIT", unitId, true, null,
+            List.of(new RuleInput(MON, NINE, TEN)), List.of())), "unitId");
+        assertThat(windows.effectiveWindowForUnit(unitId)).isNull();
+
+        TestUserContext.scoped("wu-insider", unitId);
+        SaveResult saved = windows.save(new SaveCommand("UNIT", unitId, true, null,
+            List.of(new RuleInput(MON, NINE, TEN)), List.of()));
+
+        assertThat(saved.window().scope()).isEqualTo("UNIT");
+        assertThat(saved.window().scopeId()).isEqualTo(unitId);
+    }
+
+    @Test
+    void saving_a_subsystem_window_requires_at_least_one_unit_of_that_subsystem_in_scope() {
+        long ownSystem = givenSubsystem("WU-SCOPE-OWN");
+        long ownUnit = givenUnit(ownSystem, "wu-scope-own-unit");
+        long foreignSystem = givenSubsystem("WU-SCOPE-FOREIGN");
+        givenUnit(foreignSystem, "wu-scope-foreign-unit");
+        long emptySystem = givenSubsystem("WU-SCOPE-EMPTY");
+
+        TestUserContext.scoped("wu-scope-owner", ownUnit);
+
+        SaveResult saved = windows.save(new SaveCommand("SUBSYSTEM", ownSystem, true, null,
+            List.of(new RuleInput(MON, NINE, TEN)), List.of()));
+        assertThat(saved.window().scope()).isEqualTo("SUBSYSTEM");
+        assertThat(saved.window().scopeId()).isEqualTo(ownSystem);
+
+        assertForbidden(() -> windows.save(new SaveCommand("SUBSYSTEM", foreignSystem, true,
+            null, List.of(), List.of())), "subsystemId");
+        assertForbidden(() -> windows.save(new SaveCommand("SUBSYSTEM", emptySystem, true,
+            null, List.of(), List.of())), "subsystemId");
+        assertThat(windows.effectiveWindow(foreignSystem)).isNull();
+        assertThat(windows.effectiveWindow(emptySystem)).isNull();
+    }
+
+    @Test
+    void an_unrestricted_caller_saves_a_subsystem_without_any_unit() {
+        long emptySystem = givenSubsystem("WU-SCOPE-ADMIN");
+        TestUserContext.allUnits("wu-admin-2");
+
+        SaveResult saved = windows.save(new SaveCommand("SUBSYSTEM", emptySystem, true, null,
+            List.of(new RuleInput(MON, NINE, TEN)), List.of()));
+
+        assertThat(saved.window().scopeId()).isEqualTo(emptySystem);
+        assertThat(windows.effectiveWindow(emptySystem)).isNotNull();
+    }
+
+    @Test
+    void window_reads_and_checks_are_not_scope_guarded() {
+        long subsystemId = givenSubsystem("WU-SCOPE-READ");
+        long unitId = givenUnit(subsystemId, "wu-scope-read-unit");
+        windows.save(new SaveCommand("SUBSYSTEM", subsystemId, true, null,
+            List.of(new RuleInput(MON, NINE, TEN)), List.of()));
+
+        TestUserContext.noUnits("wu-reader");
+
+        assertThat(windows.effectiveWindow(subsystemId)).isNotNull();
+        assertThat(windows.effectiveWindowForUnit(unitId)).isNotNull();
+        assertThat(windows.check(subsystemId, instant(MONDAY, 9, 30)).configured()).isTrue();
+        assertThat(windows.checkForUnit(unitId, instant(MONDAY, 9, 30)).inWindow()).isTrue();
+    }
+
     // ------------------------------------------------------------------ fixtures
 
     private long givenSubsystem(String name) {
@@ -218,6 +298,16 @@ class WindowUnitScopeTest {
 
     private static Instant instant(LocalDate date, int hour, int minute) {
         return date.atTime(hour, minute).atZone(SHANGHAI).toInstant();
+    }
+
+    private static void assertForbidden(
+            org.assertj.core.api.ThrowableAssert.ThrowingCallable call, String field) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(BizException.class, ex -> {
+            assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN);
+            assertThat((Map<String, Object>) ex.getPayload())
+                .as("the payload names the offending scope")
+                .containsKey(field);
+        });
     }
 
     private static void assertParamInvalid(

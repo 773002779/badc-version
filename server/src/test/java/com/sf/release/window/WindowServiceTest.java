@@ -17,6 +17,8 @@ import com.sf.release.infra.repo.WindowRuleMapper;
 import com.sf.release.infra.repo.po.ReleaseWindowPO;
 import com.sf.release.infra.repo.po.SubsystemPO;
 import com.sf.release.infra.repo.po.WindowRulePO;
+import com.sf.release.infra.security.TestUserContext;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -93,6 +95,15 @@ class WindowServiceTest {
         jdbc.update("DELETE FROM release_window");
         jdbc.update("DELETE FROM subsystem");
         owner = givenSubsystem("W-SELF");
+        // Every save is data scoped now; this class exercises validation and persistence, so it
+        // writes as an unrestricted caller. The scope rules themselves are covered by
+        // WindowUnitScopeTest (service level) and WindowControllerTest (HTTP level).
+        TestUserContext.allUnits("w-service-test");
+    }
+
+    @AfterEach
+    void clearUser() {
+        TestUserContext.clear();
     }
 
     // ------------------------------------------------------------------ read model
