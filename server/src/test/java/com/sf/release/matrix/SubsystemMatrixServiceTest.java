@@ -315,7 +315,7 @@ class SubsystemMatrixServiceTest {
     }
 
     @Test
-    void save_writes_one_resource_update_audit_row_with_the_role_distribution() {
+    void save_writes_one_resource_update_audit_row_per_changed_role() {
         givenUser("u-old", "旧项管", "ACTIVE");
         givenUser("u-dev", "研发乙", "ACTIVE");
         givenUser("u-test", "测试丁", "ACTIVE");
@@ -325,23 +325,33 @@ class SubsystemMatrixServiceTest {
 
         List<Map<String, Object>> rows = jdbc.queryForList(
             "SELECT actor, action, object_type, object_id, object_label, before_json, after_json,"
-                + " scope_subsystem_id FROM audit_log WHERE action = 'RESOURCE_UPDATE'");
-        assertThat(rows).as("one save, one audit row").hasSize(1);
-        Map<String, Object> row = rows.get(0);
-        assertThat(row.get("actor")).isEqualTo(CALLER);
-        assertThat(row.get("object_type")).isEqualTo("SUBSYSTEM");
-        assertThat(row.get("object_id")).as("bare id, the same convention as subsystem updates")
-            .isEqualTo(String.valueOf(alpha));
-        assertThat(row.get("object_label")).isEqualTo("MX-ALPHA");
-        assertThat(((Number) row.get("scope_subsystem_id")).longValue()).isEqualTo(alpha);
-        assertThat((String) row.get("before_json"))
-            .as("the previous matrix records the person, not just a count")
-            .contains("\"rows\"").contains("\"assignments\"").contains("\"userIds\"")
-            .contains("\"PM\"").contains("\"u-old\"");
-        assertThat((String) row.get("after_json"))
-            .contains("\"rows\"").contains("\"assignments\"").contains("\"userIds\"")
-            .contains("\"DEV\"").contains("\"u-dev\"")
-            .contains("\"TEST\"").contains("\"u-test\"");
+                + " scope_subsystem_id FROM audit_log WHERE action = 'RESOURCE_UPDATE' ORDER BY id");
+        assertThat(rows).as("PM removed, DEV added, TEST added: one row per changed role")
+            .hasSize(3);
+        assertThat(rows).allSatisfy(row -> {
+            assertThat(row.get("actor")).isEqualTo(CALLER);
+            assertThat(row.get("object_type")).isEqualTo("SUBSYSTEM");
+            assertThat(row.get("object_id")).as("bare id, like subsystem updates")
+                .isEqualTo(String.valueOf(alpha));
+            assertThat(row.get("object_label")).isEqualTo("MX-ALPHA");
+            assertThat(((Number) row.get("scope_subsystem_id")).longValue()).isEqualTo(alpha);
+        });
+
+        List<String> changes = rows.stream()
+            .map(row -> row.get("before_json") + " -> " + row.get("after_json"))
+            .toList();
+        assertThat(changes).anySatisfy(change -> assertThat(change)
+            .as("the removed PM row records only PM")
+            .contains("\"PM\"").contains("u-old")
+            .doesNotContain("DEV").doesNotContain("TEST"));
+        assertThat(changes).anySatisfy(change -> assertThat(change)
+            .as("the added DEV row records only DEV")
+            .contains("\"DEV\"").contains("u-dev")
+            .doesNotContain("\"PM\"").doesNotContain("TEST"));
+        assertThat(changes).anySatisfy(change -> assertThat(change)
+            .as("the added TEST row records only TEST")
+            .contains("\"TEST\"").contains("u-test")
+            .doesNotContain("\"PM\"").doesNotContain("DEV"));
     }
 
     // ------------------------------------------------------------------ by-user

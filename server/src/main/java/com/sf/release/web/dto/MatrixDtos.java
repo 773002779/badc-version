@@ -22,4 +22,11 @@ public final class MatrixDtos {
      */
     public record SaveMatrixRequest(List<RowRequest> rows) {
     }
+
+    /**
+     * Members of one role after a per-role replacement ({@code PUT /api/v1/matrix/{id}/roles/{role}}).
+     * An omitted field is 40000; an explicit empty array clears the role.
+     */
+    public record SaveRoleRequest(List<String> userIds) {
+    }
 }

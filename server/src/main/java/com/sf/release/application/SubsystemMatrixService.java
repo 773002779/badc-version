@@ -3,10 +3,14 @@ package com.sf.release.application;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.sf.release.application.audit.AuditCommand;
 import com.sf.release.application.audit.AuditService;
+import com.sf.release.application.notification.NotificationAudiences;
+import com.sf.release.application.notification.NotificationCommand;
+import com.sf.release.application.notification.NotificationService;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
 import com.sf.release.domain.audit.AuditAction;
 import com.sf.release.domain.matrix.SubsystemRole;
+import com.sf.release.domain.notification.NotificationEventKey;
 import com.sf.release.infra.repo.AppUserRepository;
 import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.SubsystemMapper;
@@ -16,6 +20,7 @@ import com.sf.release.infra.repo.po.MatrixUserRow;
 import com.sf.release.infra.repo.po.SubsystemPO;
 import com.sf.release.infra.repo.po.SubsystemRolePO;
 import com.sf.release.infra.security.ScopeGuard;
+import com.sf.release.infra.security.UserContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -23,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,14 +37,19 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * 职责矩阵 use cases (slice ③): read a subsystem's nine-role matrix, replace it as a whole, and
- * answer "which systems does this person serve on".
+ * 职责矩阵 use cases (slice ③): read a subsystem's nine-role matrix, replace it (as a whole or one
+ * role at a time), and answer "which systems does this person serve on".
  *
- * <p><strong>Whole replacement.</strong> {@link #save} validates every row and then deletes all
- * rows of the subsystem and inserts the new set in one transaction; a re-save with another
- * {@code PRIMARY_OPS} is therefore "换人", not an append. The primary-ops rule ("至多 1 人") is the
- * one uniqueness business rule of the matrix and answers {@link BizError#CONFLICT} (40002), the same
- * code the dictionary duplicate uses.
+ * <p><strong>Whole replacement and per-role replacement.</strong> {@link #save} validates every row
+ * and then deletes all rows of the subsystem and inserts the new set in one transaction; a re-save
+ * with another {@code PRIMARY_OPS} is therefore "换人", not an append. {@link #saveRole} replaces
+ * only one role's rows, but validates the resulting <em>complete</em> matrix through
+ * {@link MatrixRules}, so the {@code PRIMARY_OPS} and C20 rules still see the other roles. A
+ * per-role caller is admitted by {@link SubsystemAuthority}: a manager/ADMIN may replace the role
+ * freely, while the holder may only hand it over (remove themselves, keep every other current
+ * holder, add newcomers). The primary-ops rule ("至多 1 人") is the one uniqueness business rule of
+ * the matrix and answers {@link BizError#CONFLICT} (40002), the same code the dictionary duplicate
+ * uses.
  *
  * <p><strong>Validation before any write.</strong> Roles go through {@link SubsystemRole#parse},
  * members through {@link AppUserRepository#existsActive}; an unknown role, an unknown/inactive user
@@ -61,11 +72,13 @@ import java.util.TreeSet;
  * the requirement is "按人查相关系统", a directory lookup, not an operation on a particular system;
  * it is open to every logged-in caller (the HTTP interceptor authenticates).
  *
- * <p><strong>Audit.</strong> A save writes one {@code RESOURCE_UPDATE} row with the bare subsystem
- * id as object id (the same convention as {@code SubsystemAppService}/{@code UnitAppService}, so the
- * audit page's object filter merges them) and the row count plus the <em>user ids per role</em>
- * before/after ({@code {rows, assignments:[{role, userIds:[...]}]}}), scoped to the subsystem so the
- * audit page shows the change next to the resource and a personnel swap stays traceable to a person.
+ * <p><strong>Audit and notification.</strong> Each changed role writes one {@code RESOURCE_UPDATE}
+ * row whose before/after are only that role ({@code {role, userIds}}) and one {@code MATRIX_CHANGED}
+ * notification to the union of the role's members before and after, minus the actor. A no-op (the
+ * requested set equals the current set) writes neither and returns the current matrix. The audit
+ * row uses the bare subsystem id as object id (the same convention as
+ * {@code SubsystemAppService}/{@code UnitAppService}, so the audit page's object filter merges them)
+ * and is scoped to the subsystem.
  */
 @Service
 public class SubsystemMatrixService {
@@ -78,16 +91,19 @@ public class SubsystemMatrixService {
     private final AppUserRepository users;
     private final AuditService audit;
     private final SubsystemAuthority authority;
+    private final NotificationService notifications;
 
     public SubsystemMatrixService(SubsystemMapper subsystemMapper, DeployUnitMapper unitMapper,
                                   SubsystemRoleMapper roleMapper, AppUserRepository users,
-                                  AuditService audit, SubsystemAuthority authority) {
+                                  AuditService audit, SubsystemAuthority authority,
+                                  NotificationService notifications) {
         this.subsystemMapper = subsystemMapper;
         this.unitMapper = unitMapper;
         this.roleMapper = roleMapper;
         this.users = users;
         this.audit = audit;
         this.authority = authority;
+        this.notifications = notifications;
     }
 
     /** One matrix row as the page shows it: persisted role name + Chinese label + member name. */
@@ -121,7 +137,10 @@ public class SubsystemMatrixService {
     }
 
     /**
-     * Replaces the whole matrix of one subsystem.
+     * Replaces the whole matrix of one subsystem (the ADMIN fallback entry point).
+     *
+     * <p>Each role whose members change writes one audit row and one {@code MATRIX_CHANGED}
+     * notification; unchanged roles write neither.
      *
      * @param rows the complete new assignment set; an <em>explicit</em> empty list clears the
      *             matrix, {@code null} is a 40000 (an omitted body must never wipe data)
@@ -137,8 +156,10 @@ public class SubsystemMatrixService {
         }
         SubsystemPO subsystem = requireSubsystem(subsystemId);
         assertInScope(subsystemId);
+        List<SubsystemRolePO> current = roleMapper.selectBySubsystem(subsystemId);
         List<SubsystemRolePO> replacements = validate(subsystemId, rows);
-        Map<String, Object> before = assignments(roleMapper.selectBySubsystem(subsystemId));
+        Map<SubsystemRole, Set<String>> before = byRole(current);
+        Map<SubsystemRole, Set<String>> after = byRole(replacements);
 
         roleMapper.delete(Wrappers.<SubsystemRolePO>lambdaQuery()
             .eq(SubsystemRolePO::getSubsystemId, subsystemId));
@@ -146,12 +167,103 @@ public class SubsystemMatrixService {
             roleMapper.insert(po);
         }
 
-        audit.record(AuditCommand.of(AuditAction.RESOURCE_UPDATE, String.valueOf(subsystemId),
-                subsystem.getName(), "更新职责矩阵：" + subsystem.getName())
-            .before(before)
-            .after(assignments(replacements))
-            .scopeSubsystemId(subsystemId)
-            .build());
+        recordChanges(subsystemId, subsystem, before, after);
+        return matrixRows(subsystemId);
+    }
+
+    /**
+     * Replaces the members of <strong>one</strong> role.
+     *
+     * <p>The caller's {@link SubsystemAuthority.RoleMode} decides the rule: {@code FULL} (a
+     * manager or ADMIN) may add/remove anybody, including the caller; {@code SELF} (the current
+     * holder) may only hand the role over — every other current holder must stay and the caller
+     * must leave the set; {@code READ} is a 40009. In every mode the resulting complete matrix is
+     * validated through {@link MatrixRules}, so {@code PRIMARY_OPS} and C20 see the other roles.
+     *
+     * <p>The before/after comparison is case-insensitive (the {@code uk_matrix} collation), while
+     * the caller's original casing is persisted. An unchanged set is a no-op: no audit, no
+     * notification, and the current matrix is returned.
+     *
+     * @param userIds the complete member set of the role; explicit empty clears it, {@code null} is
+     *                a 40000
+     * @return the complete saved matrix (same shape as {@link #view})
+     * @throws BizException 40000 a null set, a self-handover violation, an invalid/inactive/duplicate
+     *                      member; 40002 more than one {@code PRIMARY_OPS}; 40009 no authority for the
+     *                      role
+     */
+    @Transactional
+    public List<MatrixRow> saveRole(long subsystemId, SubsystemRole role, List<String> userIds) {
+        return doSaveRole(subsystemId, role, userIds);
+    }
+
+    /**
+     * The web entry point: parses the path role in the application layer, because the web package
+     * may not depend on the domain enum.
+     *
+     * @see #saveRole(long, SubsystemRole, List)
+     */
+    @Transactional
+    public List<MatrixRow> saveRole(long subsystemId, String role, List<String> userIds) {
+        return doSaveRole(subsystemId, SubsystemRole.parse(role), userIds);
+    }
+
+    private List<MatrixRow> doSaveRole(long subsystemId, SubsystemRole role,
+                                       List<String> userIds) {
+        SubsystemPO subsystem = requireSubsystem(subsystemId);
+        if (userIds == null) {
+            throw new BizException(BizError.PARAM_INVALID, "userIds 不能为空；如需清空请传空数组",
+                Map.of("subsystemId", subsystemId));
+        }
+        SubsystemAuthority.RoleMode mode = authority.mode(subsystemId, role);
+        if (mode == SubsystemAuthority.RoleMode.READ) {
+            throw forbiddenRole(subsystemId, role);
+        }
+
+        List<SubsystemRolePO> current = roleMapper.selectBySubsystem(subsystemId);
+        Set<String> before = userIdsOf(current, role);
+        Set<String> requested = normalize(userIds);
+        if (mode == SubsystemAuthority.RoleMode.SELF) {
+            String me = UserContext.current().userId();
+            if (!before.contains(me)) {
+                throw forbiddenRole(subsystemId, role);
+            }
+            Set<String> others = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            others.addAll(before);
+            others.remove(me);
+            if (!requested.containsAll(others)) {
+                throw new BizException(BizError.PARAM_INVALID,
+                    "本人移交只能移除自己，不能移除其他现任成员",
+                    Map.of("subsystemId", subsystemId, "role", role.name()));
+            }
+            if (requested.contains(me)) {
+                throw new BizException(BizError.PARAM_INVALID,
+                    "本人移交需将自己移出该角色",
+                    Map.of("subsystemId", subsystemId, "role", role.name()));
+            }
+        }
+
+        List<MatrixRules.Assignment> next = new ArrayList<>(current.size() + requested.size());
+        for (SubsystemRolePO po : current) {
+            if (!role.name().equalsIgnoreCase(po.getRole())) {
+                next.add(new MatrixRules.Assignment(SubsystemRole.parse(po.getRole()),
+                    po.getUserId()));
+            }
+        }
+        requested.forEach(userId -> next.add(new MatrixRules.Assignment(role, userId)));
+        List<SubsystemRolePO> replacements = MatrixRules.validate(subsystemId, next, users);
+
+        if (before.equals(requested)) {
+            return matrixRows(subsystemId);
+        }
+
+        roleMapper.delete(Wrappers.<SubsystemRolePO>lambdaQuery()
+            .eq(SubsystemRolePO::getSubsystemId, subsystemId)
+            .eq(SubsystemRolePO::getRole, role.name()));
+        replacements.stream()
+            .filter(po -> role.name().equalsIgnoreCase(po.getRole()))
+            .forEach(roleMapper::insert);
+
+        recordChange(subsystemId, subsystem, role, before, requested);
         return matrixRows(subsystemId);
     }
 
@@ -268,39 +380,134 @@ public class SubsystemMatrixService {
         return names;
     }
 
-    /**
-     * The audited shape of a matrix: the row count and, per staffed role, the <strong>user ids</strong>
-     * that hold it (only roles with at least one holder). Recording people rather than just counts is
-     * what makes a personnel swap ("换人") traceable to a person in the audit page. The nine-role
-     * order keeps the JSON readable.
-     */
-    private static Map<String, Object> assignments(List<SubsystemRolePO> rows) {
-        Map<String, Set<String>> usersByRole = new LinkedHashMap<>();
+    // ------------------------------------------------------------------ change recording
+
+    /** Writes one audit row and one notification for every role whose member set changed. */
+    private void recordChanges(long subsystemId, SubsystemPO subsystem,
+                               Map<SubsystemRole, Set<String>> before,
+                               Map<SubsystemRole, Set<String>> after) {
         for (SubsystemRole role : SubsystemRole.values()) {
-            usersByRole.put(role.name(), new TreeSet<>(String.CASE_INSENSITIVE_ORDER));
+            Set<String> previous = before.getOrDefault(role, Set.of());
+            Set<String> next = after.getOrDefault(role, Set.of());
+            if (!previous.equals(next)) {
+                recordChange(subsystemId, subsystem, role, previous, next);
+            }
+        }
+    }
+
+    /**
+     * One role change: the audit row keeps only that role ({@code {role, userIds}}), and the
+     * notification goes to {@code (before ∪ after) − actor} — the people who held the role before
+     * (they lost it) and the people who hold it after (they gained it), but never the actor.
+     */
+    private void recordChange(long subsystemId, SubsystemPO subsystem, SubsystemRole role,
+                              Set<String> before, Set<String> after) {
+        audit.record(AuditCommand.of(AuditAction.RESOURCE_UPDATE, String.valueOf(subsystemId),
+                subsystem.getName(), "更新职责矩阵：" + subsystem.getName() + " / " + role.label())
+            .before(Map.of("role", role.name(), "userIds", before))
+            .after(Map.of("role", role.name(), "userIds", after))
+            .scopeSubsystemId(subsystemId)
+            .build());
+        notifyRoleChange(subsystem, role, before, after);
+    }
+
+    private void notifyRoleChange(SubsystemPO subsystem, SubsystemRole role,
+                                  Set<String> before, Set<String> after) {
+        Set<String> recipients = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        recipients.addAll(before);
+        recipients.addAll(after);
+        recipients.removeIf(id -> id == null || id.isBlank());
+        recipients.remove(UserContext.current().userId());
+        if (recipients.isEmpty()) {
+            return;
+        }
+        String added = joinOrNone(difference(after, before));
+        String removed = joinOrNone(difference(before, after));
+        String actor = UserContext.current().userId();
+        String body = "系统「" + subsystem.getName() + "」的「" + role.label() + "」成员已调整；新增："
+            + added + "；移除：" + removed + "；操作人：" + actor;
+        notifications.notify(new NotificationCommand(
+            NotificationEventKey.MATRIX_CHANGED,
+            String.valueOf(subsystem.getId()),
+            subsystem.getName(),
+            "系统「" + subsystem.getName() + "」的「" + role.label() + "」成员已调整",
+            body,
+            role.name() + ":" + System.currentTimeMillis(),
+            NotificationAudiences.users(recipients)));
+    }
+
+    // ------------------------------------------------------------------ role sets
+
+    /**
+     * The members of one role of a persisted matrix, compared case-insensitively (the
+     * {@code uk_matrix} collation) while keeping a stable order.
+     */
+    private static Set<String> userIdsOf(List<SubsystemRolePO> rows, SubsystemRole role) {
+        Set<String> ids = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (SubsystemRolePO po : rows) {
+            String id = trimToNull(po.getUserId());
+            if (id != null && role.name().equalsIgnoreCase(po.getRole())) {
+                ids.add(id);
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * The requested member set: blanks are dropped, and the case-insensitive {@link TreeSet}
+     * dedupes {@code u-dev}/{@code U-DEV} while keeping the first caller-supplied casing.
+     */
+    private static Set<String> normalize(List<String> userIds) {
+        Set<String> ids = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (String userId : userIds) {
+            String id = trimToNull(userId);
+            if (id != null) {
+                ids.add(id);
+            }
+        }
+        return ids;
+    }
+
+    /** Every role's members of a matrix, case-insensitively, in the nine-role enum order. */
+    private static Map<SubsystemRole, Set<String>> byRole(List<SubsystemRolePO> rows) {
+        Map<SubsystemRole, Set<String>> byRole = new EnumMap<>(SubsystemRole.class);
+        for (SubsystemRole role : SubsystemRole.values()) {
+            byRole.put(role, new TreeSet<>(String.CASE_INSENSITIVE_ORDER));
         }
         for (SubsystemRolePO po : rows) {
             SubsystemRole role;
             try {
                 role = SubsystemRole.parse(po.getRole());
             } catch (BizException ex) {
+                // A corrupt row cannot name a role to notify; the save replaces the matrix anyway.
                 continue;
             }
-            usersByRole.get(role.name()).add(po.getUserId());
-        }
-        Map<String, Object> answer = new LinkedHashMap<>();
-        answer.put("rows", rows.size());
-        List<Map<String, Object>> assignments = new ArrayList<>();
-        usersByRole.forEach((role, userIds) -> {
-            if (!userIds.isEmpty()) {
-                Map<String, Object> assignment = new LinkedHashMap<>();
-                assignment.put("role", role);
-                assignment.put("userIds", List.copyOf(userIds));
-                assignments.add(assignment);
+            String id = trimToNull(po.getUserId());
+            if (id != null) {
+                byRole.get(role).add(id);
             }
-        });
-        answer.put("assignments", assignments);
+        }
+        return byRole;
+    }
+
+    /** The elements of {@code from} that are absent from {@code minus}, in the set's order. */
+    private static List<String> difference(Set<String> from, Set<String> minus) {
+        List<String> answer = new ArrayList<>();
+        for (String id : from) {
+            if (!minus.contains(id)) {
+                answer.add(id);
+            }
+        }
         return answer;
+    }
+
+    private static String joinOrNone(List<String> ids) {
+        return ids.isEmpty() ? "无" : String.join("、", ids);
+    }
+
+    private static BizException forbiddenRole(long subsystemId, SubsystemRole role) {
+        return new BizException(BizError.FORBIDDEN, "无权修改该系统的职责角色：" + role.label(),
+            Map.of("subsystemId", subsystemId, "role", role.name()));
     }
 
     // ------------------------------------------------------------------ guards

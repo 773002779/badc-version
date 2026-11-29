@@ -3,6 +3,7 @@ package com.sf.release.application.notification;
 import com.sf.release.domain.approval.ApprovalRole;
 import com.sf.release.domain.task.MemberRole;
 
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -86,5 +87,17 @@ public final class NotificationAudiences {
     public static NotificationAudience taskArchived(long taskId) {
         return (resolver, baseBody) -> resolver.taskArchivedRecipients(taskId).stream()
             .map(user -> new NotificationTarget(user, null)).toList();
+    }
+
+    /**
+     * An explicit list of user ids (system-workspace duty-matrix change): the trigger already knows
+     * who held the role before and after, so no resolver query is needed. Blanks are dropped and the
+     * same id is sent to one person only.
+     */
+    public static NotificationAudience users(Collection<String> userIds) {
+        List<String> ids = userIds == null ? List.of() : userIds.stream()
+            .filter(id -> id != null && !id.isBlank()).distinct().toList();
+        return (resolver, baseBody) -> ids.stream()
+            .map(id -> new NotificationTarget(id, null)).toList();
     }
 }

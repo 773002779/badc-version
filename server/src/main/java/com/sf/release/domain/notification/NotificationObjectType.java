@@ -14,5 +14,7 @@ public enum NotificationObjectType {
     WAIVER,
     INSTANCE,
     /** A 发布任务 (P5-B): the archive event is about the task, not about one of its releases. */
-    TASK
+    TASK,
+    /** A 系统 (system workspace): the duty-matrix personnel change points at the subsystem. */
+    SUBSYSTEM
 }

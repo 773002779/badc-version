@@ -11,7 +11,9 @@ import com.sf.release.common.security.Permissions;
 import com.sf.release.common.security.RequirePerm;
 import com.sf.release.web.dto.MatrixDtos.RowRequest;
 import com.sf.release.web.dto.MatrixDtos.SaveMatrixRequest;
+import com.sf.release.web.dto.MatrixDtos.SaveRoleRequest;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -21,21 +23,25 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 职责矩阵 endpoints (slice ③, requirement §「职责矩阵」).
+ * 职责矩阵 endpoints (slice ③, system workspace §「职责矩阵」).
  *
  * <ul>
  *   <li>{@code GET  /api/v1/matrix?subsystemId=} — the subsystem's matrix in the nine-role spec
- *       order; any logged-in caller inside the subsystem's data scope (40009 otherwise);</li>
+ *       order; readable by any matrix member, by an unrestricted caller, or by a caller with one of
+ *       the subsystem's units in scope (40009 otherwise);</li>
  *   <li>{@code PUT  /api/v1/matrix?subsystemId=} — whole replacement of the matrix
- *       ({@code setting:manage}); an omitted body or {@code rows: null} is 40000, only an explicit
- *       {@code rows: []} clears; {@code PRIMARY_OPS} at most one (40002), unknown role/user or a
- *       duplicate pair 40000; writes one {@code RESOURCE_UPDATE} audit row;</li>
+ *       ({@code setting:manage}, the ADMIN fallback); an omitted body or {@code rows: null} is
+ *       40000, only an explicit {@code rows: []} clears; per changed role it writes one audit row
+ *       and one {@code MATRIX_CHANGED} notification;</li>
+ *   <li>{@code PUT  /api/v1/matrix/{subsystemId}/roles/{role}} — replacement of one role's members;
+ *       no {@code @RequirePerm}: {@link com.sf.release.application.SubsystemAuthority} decides
+ *       between whole-role management and self handover, {@code userIds: null} is 40000;</li>
  *   <li>{@code GET  /api/v1/matrix/by-user?keyword=&role=} — the systems one person serves on,
  *       工号前缀/姓名模糊 plus an optional role filter; open to every logged-in caller.</li>
  * </ul>
  *
- * <p>The controller only maps web DTOs to application records; the scope guard, validation and
- * audit live in {@link SubsystemMatrixService} so the same rules apply to non-HTTP callers.
+ * <p>The controller only maps web DTOs to application records; the authority, validation, audit and
+ * notification live in {@link SubsystemMatrixService} so the same rules apply to non-HTTP callers.
  */
 @RestController
 @RequestMapping("/api/v1/matrix")
@@ -58,6 +64,23 @@ public class MatrixController {
             @RequestParam("subsystemId") long subsystemId,
             @RequestBody(required = false) SaveMatrixRequest request) {
         return ApiResponse.ok(matrixService.save(subsystemId, toRows(request)));
+    }
+
+    /**
+     * Replaces one role's members. The service's {@link
+     * com.sf.release.application.SubsystemAuthority} decides whether the caller may replace the whole
+     * role (a manager or ADMIN) or only hand over their own seat; the controller adds no permission
+     * point of its own.
+     */
+    @PutMapping("/{subsystemId}/roles/{role}")
+    public ApiResponse<List<MatrixRow>> saveRole(@PathVariable long subsystemId,
+                                                 @PathVariable String role,
+                                                 @RequestBody(required = false)
+                                                 SaveRoleRequest request) {
+        if (request == null || request.userIds() == null) {
+            throw new BizException(BizError.PARAM_INVALID, "userIds 不能为空");
+        }
+        return ApiResponse.ok(matrixService.saveRole(subsystemId, role, request.userIds()));
     }
 
     @GetMapping("/by-user")

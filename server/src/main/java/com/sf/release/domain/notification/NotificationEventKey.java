@@ -40,7 +40,11 @@ public enum NotificationEventKey {
     TASK_ARCHIVED("任务已归档", NotificationObjectType.TASK),
     // P6-D J11: an administrator forced a release that was still waiting for a signature. The
     // audience is the task's OPS/DEV members plus its creator; the body carries the reason.
-    EMERGENCY_RELEASE("紧急放行", NotificationObjectType.ORDER);
+    EMERGENCY_RELEASE("紧急放行", NotificationObjectType.ORDER),
+    // System workspace: one duty-matrix role changed. The audience is the union of the role's
+    // members before and after the change, minus the actor; the click target is the system's
+    // matrix section.
+    MATRIX_CHANGED("职责矩阵变更", NotificationObjectType.SUBSYSTEM);
 
     private final String label;
     private final NotificationObjectType objectType;
