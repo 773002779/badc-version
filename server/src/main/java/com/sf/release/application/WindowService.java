@@ -324,6 +324,50 @@ public class WindowService {
             .set(ReleaseWindowPO::getUpdatedAt, now));
     }
 
+    /**
+     * Removes a unit's {@code UNIT} override together with its rules and exceptions, so the
+     * subsystem window applies again ({@code inherited = true}). This is the undo of a unit save.
+     *
+     * <p>Deleting is a write, so it passes the same write-side data scope as {@link #save}
+     * ({@link ScopeGuard#assertUnitInScope} → 40009). A unit without an override is a 40000
+     * (fail-closed: the caller asked to remove something that is not there, and silently answering
+     * "done" would hide a stale id), matching the dictionary delete convention. The audit row is
+     * {@code WINDOW_UPDATE} scoped to the unit.
+     *
+     * @throws BizException 40000 an unknown/negative unit or no override on the unit; 40009 the unit
+     *                      is outside the caller's data scope
+     */
+    @Transactional
+    public void clearUnitOverride(long unitId) {
+        requireUnit(unitId);
+        ScopeGuard.assertUnitInScope(unitId);
+        ReleaseWindowPO stored = windowMapper.selectByScope(WindowScope.UNIT.name(), unitId);
+        if (stored == null) {
+            throw new BizException(BizError.PARAM_INVALID, "该部署单元未设置窗口覆盖",
+                Map.of("unitId", unitId));
+        }
+        long windowId = stored.getId();
+        int ruleCount = ruleMapper.selectByWindow(windowId).size();
+        int exceptionCount = exceptionMapper.selectByWindow(windowId).size();
+        ruleMapper.deleteByWindow(windowId);
+        exceptionMapper.deleteByWindow(windowId);
+        windowMapper.deleteById(windowId);
+        if (audit != null) {
+            Map<String, Object> before = new LinkedHashMap<>();
+            before.put("enabled", stored.getEnabled());
+            before.put("timezone", stored.getTimezone());
+            before.put("ruleCount", ruleCount);
+            before.put("exceptionCount", exceptionCount);
+            audit.record(AuditCommand.of(AuditAction.WINDOW_UPDATE,
+                    "WINDOW:UNIT:" + unitId, "发布窗口", "删除发布窗口：单元 " + unitId)
+                .before(before)
+                .scopeUnitId(unitId)
+                .build());
+        }
+        log.info("release window override cleared: unitId={}, windowId={}, rules={}, exceptions={}",
+            unitId, windowId, ruleCount, exceptionCount);
+    }
+
     // ------------------------------------------------------------------ effective window
 
     /**

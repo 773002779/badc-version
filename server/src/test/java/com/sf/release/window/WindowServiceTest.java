@@ -93,6 +93,7 @@ class WindowServiceTest {
         jdbc.update("DELETE FROM window_exception");
         jdbc.update("DELETE FROM window_rule");
         jdbc.update("DELETE FROM release_window");
+        jdbc.update("DELETE FROM deploy_unit");
         jdbc.update("DELETE FROM subsystem");
         owner = givenSubsystem("W-SELF");
         // Every save is data scoped now; this class exercises validation and persistence, so it
@@ -549,7 +550,47 @@ class WindowServiceTest {
         assertThat(holderFailure.get()).isNull();
     }
 
+    @Test
+    void clearing_a_unit_override_removes_its_children_and_writes_a_unit_scoped_audit_row() {
+        long unitId = givenUnit(owner, "w-clear-audit-unit");
+        windows.save(new SaveCommand("UNIT", unitId, true, null,
+            List.of(new RuleInput(MON, NINE, TEN)), List.of()));
+        jdbc.update("DELETE FROM audit_log");
+
+        windows.clearUnitOverride(unitId);
+
+        assertThat(windows.effectiveWindowForUnit(unitId))
+            .as("with no subsystem window the unit falls back to nothing")
+            .isNull();
+        assertThat(count("SELECT COUNT(*) FROM release_window")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM window_rule")).isZero();
+
+        Map<String, Object> row = jdbc.queryForMap(
+            "SELECT action, object_id, scope_unit_id, before_json FROM audit_log"
+                + " WHERE action = 'WINDOW_UPDATE'");
+        assertThat(row.get("object_id")).isEqualTo("WINDOW:UNIT:" + unitId);
+        assertThat(((Number) row.get("scope_unit_id")).longValue()).isEqualTo(unitId);
+        assertThat((String) row.get("before_json"))
+            .contains("\"ruleCount\": 1").contains("\"exceptionCount\": 0");
+    }
+
+    @Test
+    void clearing_a_unit_without_an_override_is_a_40000() {
+        long unitId = givenUnit(owner, "w-clear-empty-unit");
+
+        assertParamInvalid(() -> windows.clearUnitOverride(unitId), "unitId");
+    }
+
     // ------------------------------------------------------------------ fixtures
+
+    private long givenUnit(long subsystemId, String name) {
+        jdbc.update("INSERT INTO deploy_unit (subsystem_id, name, type, owner_id, status,"
+                + " created_at, updated_at) VALUES (?, ?, 'UNIT', 'w-owner', 'ACTIVE', NOW(3),"
+                + " NOW(3))", subsystemId, name);
+        Long id = jdbc.queryForObject("SELECT id FROM deploy_unit WHERE name = ?", Long.class,
+            name);
+        return id == null ? 0L : id;
+    }
 
     private SaveResult saveSubsystem(boolean enabled, List<RuleInput> rules,
                                   List<ExceptionInput> exceptions) {

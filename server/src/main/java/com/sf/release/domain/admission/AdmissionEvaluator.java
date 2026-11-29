@@ -65,10 +65,10 @@ public final class AdmissionEvaluator {
 
     /**
      * The chain the snapshot requires, in signature order: a freeze needs the <strong>two</strong>
-     * signatures of design 4.4 (运维组长 + 部门经理, in-window or not), an out-of-window plan needs
-     * the {@code OPS_LEAD} alone, and an in-window plan outside a freeze needs none. An unknown
-     * planned time cannot be inside a window, so no {@code OPS_LEAD} is added until the operator
-     * fills it in.
+     * signatures of design 4.4 (运维部门经理 + 部门经理, in-window or not), an out-of-window plan
+     * needs the {@code OPS_LEAD} alone, and an in-window plan outside a freeze needs none. An
+     * unknown planned time cannot be inside a window, so no {@code OPS_LEAD} is added until the
+     * operator fills it in.
      */
     private static List<ApprovalRole> requiredRoles(AdmissionFacts facts) {
         List<ApprovalRole> roles = new ArrayList<>(2);
@@ -139,17 +139,17 @@ public final class AdmissionEvaluator {
             return new AdmissionStep(AdmissionStep.Key.WINDOW, true,
                 facts.frozen()
                     ? "计划时间在发布窗口内，但封板生效中仍需审批"
-                    : "计划时间在发布窗口内，无需运维组长审批",
-                facts.frozen() ? "封板要求运维组长与部门经理双签" : null);
+                    : "计划时间在发布窗口内，无需运维部门经理审批",
+                facts.frozen() ? "封板要求运维部门经理与部门经理双签" : null);
         }
         return new AdmissionStep(AdmissionStep.Key.WINDOW, true,
-            "计划时间不在发布窗口内，需要运维组长（OPS_LEAD）审批", "提交后由 OPS_LEAD 审批");
+            "计划时间不在发布窗口内，需要运维部门经理（OPS_LEAD）审批", "提交后由 OPS_LEAD 审批");
     }
 
     private static AdmissionStep freezeStep(AdmissionFacts facts) {
         if (facts.frozen()) {
             return new AdmissionStep(AdmissionStep.Key.FREEZE, true,
-                "封板生效中，需要运维组长（OPS_LEAD）与部门经理（DEPT_MANAGER）双签",
+                "封板生效中，需要运维部门经理（OPS_LEAD）与部门经理（DEPT_MANAGER）双签",
                 "提交后依次由 OPS_LEAD、DEPT_MANAGER 审批");
         }
         return new AdmissionStep(AdmissionStep.Key.FREEZE, true, "当前没有生效封板", null);

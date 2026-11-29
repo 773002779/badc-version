@@ -23,11 +23,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * The 审批 endpoints over HTTP with the real interceptor, the real schema and the real approval chain
- * (tech design 4.4/4.8): 运维组长 then 部门经理, the role and self-approval refusals, the rejection that
+ * (tech design 4.4/4.8): 运维部门经理 then 部门经理, the role and self-approval refusals, the rejection that
  * cancels the rest, and the release statuses the decision must produce.
  *
  * <p>The chain is built by a real {@code submit-prod}: no window row means "outside the window"
- * (运维组长), and a freeze in force adds 部门经理. The users hold their roles through
+ * (运维部门经理), and a freeze in force adds 部门经理. The users hold their roles through
  * {@code user_role}, so the permissions come from the seeded {@code role_permission} mapping — an
  * {@code ADMIN} has {@code control:approve} but not the step's role, which is exactly the case the
  * design refuses.
@@ -127,7 +127,7 @@ class ApprovalFlowTest {
 
     @Test
     void a_single_signature_release_needs_only_the_operating_lead() throws Exception {
-        // No freeze: outside the window means one 运维组长 signature (design 4.4).
+        // No freeze: outside the window means one 运维部门经理 signature (design 4.4).
         jdbc.update("DELETE FROM freeze_event WHERE id = ?", freezeId);
 
         submitOk(DEV);
@@ -152,7 +152,7 @@ class ApprovalFlowTest {
             .andExpect(jsonPath("$.data.requiredRole").value("OPS_LEAD"))
             .andExpect(jsonPath("$.data.role").value("OPS_LEAD"));
 
-        // ADMIN has control:approve but no 运维组长 role: a platform admin is not a signature.
+        // ADMIN has control:approve but no 运维部门经理 role: a platform admin is not a signature.
         mvc.perform(post("/api/v1/releases/{publishNo}/approve", PUBLISH_NO)
                 .header(USER_HEADER, ADMIN)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -386,8 +386,12 @@ class ApprovalFlowTest {
     /** One holder per nine roles on the releasing subsystem: the completeness gate's precondition. */
     private void givenCompleteMatrix(long subsystemId) {
         for (SubsystemRole role : SubsystemRole.values()) {
+            String holder = "ap-mx-" + role.name().toLowerCase(Locale.ROOT);
+            // The gate only counts ACTIVE app_user rows.
+            jdbc.update("INSERT IGNORE INTO app_user (id, name, status, created_at)"
+                + " VALUES (?, ?, 'ACTIVE', NOW(3))", holder, "用户" + holder);
             jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
-                subsystemId, "ap-mx-" + role.name().toLowerCase(Locale.ROOT), role.name());
+                subsystemId, holder, role.name());
         }
     }
 

@@ -561,9 +561,12 @@ class AdmissionServiceTest {
     /** One holder per nine roles: submissions are only gated by completeness, not by who holds them. */
     private void givenCompleteMatrix(long subsystemId) {
         for (SubsystemRole role : SubsystemRole.values()) {
+            String holder = "ad-mx-" + role.name().toLowerCase(java.util.Locale.ROOT);
+            // The gate only counts ACTIVE app_user rows.
+            jdbc.update("INSERT IGNORE INTO app_user (id, name, status, created_at)"
+                + " VALUES (?, ?, 'ACTIVE', NOW(3))", holder, "用户" + holder);
             jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
-                subsystemId, "ad-mx-" + role.name().toLowerCase(java.util.Locale.ROOT),
-                role.name());
+                subsystemId, holder, role.name());
         }
     }
 

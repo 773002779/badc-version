@@ -7,7 +7,7 @@ package com.sf.release.domain.approval;
  * <p>The names are part of the API contract and match {@code com.sf.release.common.security.Roles}.
  */
 public enum ApprovalRole {
-    /** 运维组长 — single signature when the planned time is outside the release window. */
+    /** 运维部门经理 — single signature when the planned time is outside the release window. */
     OPS_LEAD,
     /** 部门经理 — the second signature a freeze adds (双签). */
     DEPT_MANAGER;
@@ -15,7 +15,7 @@ public enum ApprovalRole {
     /** Chinese label for the page; the enum name is the API value. */
     public String label() {
         return switch (this) {
-            case OPS_LEAD -> "运维组长";
+            case OPS_LEAD -> "运维部门经理";
             case DEPT_MANAGER -> "部门经理";
         };
     }

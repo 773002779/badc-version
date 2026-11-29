@@ -838,7 +838,8 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
   `DELETE FROM role_permission WHERE role <> 'ADMIN' AND perm <> 'control:approve'`；`control:approve` 刻意
   豁免（审批人名单来自平台级 `user_role` 的 OPS_LEAD/DEPT_MANAGER，属平台治理）。升级不能简单「先升级后
   录矩阵」，按二阶段发布：阶段一只 Flyway 到 V37（如 `spring.flyway.target=37`）并录矩阵，阶段二应用 V38
-  （或手工执行同一条 DELETE），二阶段发布优先于 `flyway repair`。`ab7bceb` / `8178609` / `ddd2341`
+  （或手工执行同一条 DELETE）；**顺序是 repair → 阶段一（target=37）录矩阵 → 阶段二执行 V38**，不要反过来
+  「先跑阶段一」——`validateOnMigrate` 会因校验和不一致直接失败。`ab7bceb` / `8178609` / `ddd2341`
 - Ruling R149: 矩阵完备性门与页面（PART-11 后半）：`submit-prod`/`resubmit` 在 `AdmissionService.plan` 之后
   调 `requireCompleteMatrix`，九角色每角色至少 1 人，缺角色 40000 且 message/payload `missing` 只回中文
   label（无角色 code）。端点 `GET/PUT /api/v1/matrix?subsystemId=`（读=登录+系统数据范围，写=`setting:manage`、

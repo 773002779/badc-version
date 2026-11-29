@@ -318,7 +318,7 @@ private String codingProjectOf(long subsystemId) {
 - Create: `server/src/test/java/com/sf/release/matrix/SubsystemRoleMapperTest.java`
 
 **Interfaces:**
-- Produces: 枚举 `SubsystemRole`：`PM, PRODUCT, DEV_LEAD, DEV, TEST, OPS_LEAD, OPS_MASTER, PRIMARY_OPS, BACKUP_OPS`（label：项管/产品/研发负责人/研发/测试/运维负责人/运维组长/主运维/备运维）；静态 `permsOf(String role) -> Set<String>`（Task 8 认证层消费，映射表见 spec）；`SubsystemRoleMapper.selectBySubsystem(long) / selectByUser(String userId) / insert / delete`。
+- Produces: 枚举 `SubsystemRole`：`PM, PRODUCT, DEV_LEAD, DEV, TEST, OPS_LEAD, OPS_MASTER, PRIMARY_OPS, BACKUP_OPS`（label：项管/产品/研发负责人/研发/测试/运维部门经理/运维组长/主运维/备运维）；静态 `permsOf(String role) -> Set<String>`（Task 8 认证层消费，映射表见 spec）；`SubsystemRoleMapper.selectBySubsystem(long) / selectByUser(String userId) / insert / delete`。
 
 - [ ] **Step 1: 失败测试** — MapperTest：插入/查询/按人反查；PRIMARY_OPS 约束（两行同系统同角色 → 期望 service 层校验，Mapper 层只测 UNIQUE 键存在冲突 500→测试断言 DuplicateKey）。
 - [ ] **Step 2: 实现**

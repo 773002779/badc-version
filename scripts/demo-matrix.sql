@@ -61,7 +61,7 @@ VALUES
   ('mx-dev', '矩阵研发', 'ACTIVE', @now),
   ('mx-dev-2', '矩阵研发二', 'ACTIVE', @now),
   ('mx-test', '矩阵测试', 'ACTIVE', @now),
-  ('mx-ops-lead', '矩阵运维负责人', 'ACTIVE', @now),
+  ('mx-ops-lead', '矩阵运维部门经理', 'ACTIVE', @now),
   ('mx-ops-master', '矩阵运维组长', 'ACTIVE', @now),
   ('mx-primary', '矩阵主运维', 'ACTIVE', @now),
   ('mx-primary-2', '矩阵主运维二', 'ACTIVE', @now),

@@ -17,16 +17,19 @@ import com.sf.release.domain.task.TaskMember;
 import com.sf.release.domain.task.TaskProgress;
 import com.sf.release.domain.task.TaskStatus;
 import com.sf.release.infra.repo.AppUserRepository;
+import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.ReleaseItemMapper;
 import com.sf.release.infra.repo.ReleaseTaskMapper;
 import com.sf.release.infra.repo.ReleaseTaskMemberMapper;
 import com.sf.release.infra.repo.SubsystemMapper;
 import com.sf.release.infra.repo.TaskQueryMapper;
+import com.sf.release.infra.repo.po.DeployUnitPO;
 import com.sf.release.infra.repo.po.ReleaseItemPO;
 import com.sf.release.infra.repo.po.ReleaseTaskMemberPO;
 import com.sf.release.infra.repo.po.ReleaseTaskPO;
 import com.sf.release.infra.repo.po.SubsystemPO;
 import com.sf.release.infra.repo.po.TaskStatusCountRow;
+import com.sf.release.infra.security.ScopeGuard;
 import com.sf.release.infra.security.UserContext;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -64,6 +67,12 @@ import java.util.Objects;
  * grouped {@code release_item} query; the detail reuses that aggregate for its
  * {@code itemCount}; every read of an unknown task id raises
  * {@link BizError#PARAM_INVALID} with {@code {taskId}}.
+ *
+ * <p><strong>Write-side data scope.</strong> Creating a task names a subsystem and adding members
+ * names a task; both are writes on that subsystem, so they pass
+ * {@link ScopeGuard#assertSubsystemInScope} (40009) using the target subsystem's deployment units.
+ * The duty matrix activates those units for the system's 研发负责人, so a matrix-scoped developer
+ * cannot create a task under, or staff a task of, another system.
  */
 @Service
 public class TaskAppService {
@@ -78,6 +87,7 @@ public class TaskAppService {
     private final ReleaseTaskMemberMapper memberMapper;
     private final ReleaseItemMapper itemMapper;
     private final SubsystemMapper subsystemMapper;
+    private final DeployUnitMapper unitMapper;
     private final AppUserRepository appUserRepository;
     private final TaskQueryMapper taskQueryMapper;
     private final AuditService audit;
@@ -86,6 +96,7 @@ public class TaskAppService {
                           ReleaseTaskMemberMapper memberMapper,
                           ReleaseItemMapper itemMapper,
                           SubsystemMapper subsystemMapper,
+                          DeployUnitMapper unitMapper,
                           AppUserRepository appUserRepository,
                           TaskQueryMapper taskQueryMapper,
                           AuditService audit) {
@@ -93,6 +104,7 @@ public class TaskAppService {
         this.memberMapper = memberMapper;
         this.itemMapper = itemMapper;
         this.subsystemMapper = subsystemMapper;
+        this.unitMapper = unitMapper;
         this.appUserRepository = appUserRepository;
         this.taskQueryMapper = taskQueryMapper;
         this.audit = audit;
@@ -116,6 +128,7 @@ public class TaskAppService {
             throw new BizException(BizError.PARAM_INVALID, "所属系统不存在",
                 Map.of("subsystemId", cmd.subsystemId()));
         }
+        assertSubsystemInScope(cmd.subsystemId());
         requireNameAvailable(cmd.subsystemId(), name);
         String creator = resolveCreator(cmd.creator());
         String purpose = optionalText(cmd.purpose(), PURPOSE_MAX_LENGTH, "purpose", "目的");
@@ -152,7 +165,8 @@ public class TaskAppService {
      */
     @Transactional
     public void addMembers(long taskId, List<MemberCmd> members) {
-        loadTask(taskId);
+        ReleaseTaskPO task = loadTaskRow(taskId);
+        assertSubsystemInScope(task.getSubsystemId());
         if (members == null || members.isEmpty()) {
             throw new BizException(BizError.PARAM_INVALID, "成员不能为空",
                 Map.of("members", "不能为空"));
@@ -431,6 +445,21 @@ public class TaskAppService {
         if (existing != null && existing > 0) {
             throw duplicateName(name);
         }
+    }
+
+    /**
+     * A task is a subsystem-level object; a caller reaches the subsystem through its deployment
+     * units ({@link ScopeGuard}). An unrestricted caller passes; a restricted one needs at least one
+     * unit of the subsystem, so a matrix-scoped developer of system A cannot write system B's tasks.
+     */
+    private void assertSubsystemInScope(long subsystemId) {
+        List<Long> unitIds = unitMapper.selectList(Wrappers.<DeployUnitPO>lambdaQuery()
+                .select(DeployUnitPO::getId)
+                .eq(DeployUnitPO::getSubsystemId, subsystemId))
+            .stream()
+            .map(DeployUnitPO::getId)
+            .toList();
+        ScopeGuard.assertSubsystemInScope(subsystemId, unitIds, "发布任务");
     }
 
     /**

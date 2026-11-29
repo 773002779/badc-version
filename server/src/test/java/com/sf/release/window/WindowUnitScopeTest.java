@@ -283,6 +283,73 @@ class WindowUnitScopeTest {
         assertThat(windows.checkForUnit(unitId, instant(MONDAY, 9, 30)).inWindow()).isTrue();
     }
 
+    @Test
+    void clearing_a_unit_override_restores_the_inherited_subsystem_window() {
+        long subsystemId = givenSubsystem("WU-CLEAR");
+        long unitId = givenUnit(subsystemId, "wu-clear-unit");
+        windows.save(new SaveCommand("SUBSYSTEM", subsystemId, true, null,
+            List.of(new RuleInput(MON, TWENTY_TWO, TWO)), List.of()));
+        windows.save(new SaveCommand("UNIT", unitId, true, null,
+            List.of(new RuleInput(TUE, NINE, TEN)),
+            List.of(new com.sf.release.application.WindowService.ExceptionInput(TUESDAY, "CLOSED",
+                null, null))));
+        assertThat(windows.effectiveWindowForUnit(unitId).scope()).isEqualTo("UNIT");
+
+        windows.clearUnitOverride(unitId);
+
+        WindowView inherited = windows.effectiveWindowForUnit(unitId);
+        assertThat(inherited).isNotNull();
+        assertThat(inherited.scope()).isEqualTo("SUBSYSTEM");
+        assertThat(inherited.scopeId()).isEqualTo(subsystemId);
+        assertThat(inherited.inherited()).isTrue();
+        assertThat(inherited.rules()).extracting(WindowView.RuleView::dayOfWeek)
+            .containsExactly(MON);
+        assertThat(jdbc.queryForObject(
+            "SELECT COUNT(*) FROM release_window WHERE scope = 'UNIT'", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM window_exception", Long.class))
+            .isZero();
+        assertThat(windows.checkForUnit(unitId, instant(TUESDAY, 9, 30)).inWindow())
+            .as("the deleted UNIT rule no longer opens Tuesday morning")
+            .isFalse();
+    }
+
+    @Test
+    void clearing_a_unit_without_an_override_is_a_40000() {
+        long subsystemId = givenSubsystem("WU-CLEAR-NONE");
+        long unitId = givenUnit(subsystemId, "wu-clear-none-unit");
+        windows.save(new SaveCommand("SUBSYSTEM", subsystemId, true, null,
+            List.of(new RuleInput(MON, NINE, TEN)), List.of()));
+
+        assertParamInvalid(() -> windows.clearUnitOverride(unitId), "unitId");
+        assertThat(windows.effectiveWindowForUnit(unitId).inherited())
+            .as("a failed clear leaves the inherited window untouched")
+            .isTrue();
+    }
+
+    @Test
+    void clearing_an_unknown_unit_is_a_40000() {
+        assertParamInvalid(() -> windows.clearUnitOverride(999_999L), "unitId");
+        assertParamInvalid(() -> windows.clearUnitOverride(0L), "unitId");
+    }
+
+    @Test
+    void clearing_a_unit_override_requires_the_unit_in_scope() {
+        long subsystemId = givenSubsystem("WU-CLEAR-SCOPE");
+        long unitId = givenUnit(subsystemId, "wu-clear-scope-unit");
+        windows.save(new SaveCommand("UNIT", unitId, true, null,
+            List.of(new RuleInput(MON, NINE, TEN)), List.of()));
+
+        TestUserContext.noUnits("wu-clear-outsider");
+        assertForbidden(() -> windows.clearUnitOverride(unitId), "unitId");
+        assertThat(windows.effectiveWindowForUnit(unitId).scope())
+            .as("a denied clear must not delete the override")
+            .isEqualTo("UNIT");
+
+        TestUserContext.scoped("wu-clear-insider", unitId);
+        windows.clearUnitOverride(unitId);
+        assertThat(windows.effectiveWindowForUnit(unitId)).isNull();
+    }
+
     // ------------------------------------------------------------------ fixtures
 
     private long givenSubsystem(String name) {

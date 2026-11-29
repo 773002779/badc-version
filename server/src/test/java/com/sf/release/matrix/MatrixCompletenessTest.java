@@ -137,7 +137,7 @@ class MatrixCompletenessTest {
                         .map(SubsystemRole::label)
                         .toArray(String[]::new));
                 assertThat(ex.getMessage()).contains("项管", "产品", "研发负责人", "研发", "测试",
-                    "运维负责人", "运维组长", "主运维", "备运维");
+                    "运维部门经理", "运维组长", "主运维", "备运维");
             });
         assertThat(snapshotCount()).isZero();
     }
@@ -153,6 +153,21 @@ class MatrixCompletenessTest {
 
         assertThat(view.itemStatus()).isEqualTo("READY");
         assertThat(matrixCount(SubsystemRole.PRIMARY_OPS)).isEqualTo(2);
+    }
+
+    @Test
+    void a_role_staffed_only_by_a_deactivated_person_is_still_missing() {
+        givenCompleteMatrix(subsystemId);
+        jdbc.update("UPDATE app_user SET status = 'INACTIVE' WHERE id = ?", "mc-ops_master");
+
+        assertThatThrownBy(() -> submitProdService.submit(PUBLISH_NO, planned(), OA))
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID);
+                assertThat(missingOf(ex))
+                    .as("an inactive holder does not staff the role")
+                    .containsExactly("运维组长");
+            });
+        assertThat(snapshotCount()).isZero();
     }
 
     // ------------------------------------------------------------------ fixtures
@@ -178,6 +193,8 @@ class MatrixCompletenessTest {
     }
 
     private void givenMatrix(long subsystemId, String userId, SubsystemRole role) {
+        jdbc.update("INSERT IGNORE INTO app_user (id, name, status, created_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3))", userId, userId);
         jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
             subsystemId, userId, role.name());
     }

@@ -185,7 +185,7 @@ onMounted(async () => {
               <span v-else class="weak small">需要 control:unfreeze</span>
             </div>
           </div>
-          <EmptyState v-else-if="!freezeLoading" title="当前没有生效中的封板" hint="封板期内的生产发布需要运维组长 + 部门经理双签，构建与测试部署不受影响。" />
+          <EmptyState v-else-if="!freezeLoading" title="当前没有生效中的封板" hint="封板期内的生产发布需要运维部门经理 + 部门经理双签，构建与测试部署不受影响。" />
           <div v-else style="padding: 24px"><el-skeleton :rows="3" animated /></div>
         </DataSection>
 

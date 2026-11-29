@@ -68,7 +68,8 @@
 
 ### 数据模型
 
-- 迁移 V37 新表 `subsystem_role`：`id`、`subsystem_id`、`user_id`、`role`；UNIQUE(`subsystem_id`,`user_id`,`role`)。角色枚举九值：`PM`(项管)、`PRODUCT`(产品)、`DEV_LEAD`(研发负责人)、`DEV`(研发)、`TEST`(测试)、`OPS_LEAD`(运维负责人)、`OPS_MASTER`(运维组长)、`PRIMARY_OPS`(主运维)、`BACKUP_OPS`(备运维)。
+- 迁移 V37 新表 `subsystem_role`：`id`、`subsystem_id`、`user_id`、`role`；UNIQUE(`subsystem_id`,`user_id`,`role`)。角色枚举九值：`PM`(项管)、`PRODUCT`(产品)、`DEV_LEAD`(研发负责人)、`DEV`(研发)、`TEST`(测试)、`OPS_LEAD`(运维部门经理)、`OPS_MASTER`(运维组长)、`PRIMARY_OPS`(主运维)、`BACKUP_OPS`(备运维)。
+- 保存约束（C20）：同一系统内同一人不能同时持研发角色（`DEV_LEAD`/`DEV`）与运维角色（`OPS_LEAD`/`OPS_MASTER`/`PRIMARY_OPS`/`BACKUP_OPS`），否则 40000；全局拦截器只看平台角色，看不到矩阵角色，因此必须由矩阵保存守住。
 - 保存约束：`PRIMARY_OPS` 每系统至多 1 人（重复保存 = 换人）；其余角色可多人。用户必须是 `app_user` 有效账号。
 
 ### 认证层合并（核心机制）

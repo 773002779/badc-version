@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   checkWindow,
+  deleteUnitWindow,
   getMe,
   getUnitWindow,
   getWindow,
@@ -25,6 +26,12 @@ import KeyValue from './KeyValue.vue'
  *
  * Reading and the试算 are open to every logged-in user; the save and the row editors only appear
  * with `window:manage` (`/me` perms).
+ *
+ * <p>A save is only possible after a successful read: a failed load clears the draft and disables
+ * the button, so a stale/empty editor can never overwrite the stored window. Saving an empty
+ * inherited UNIT draft first asks for confirmation, because it creates the unit's own window (and
+ * then "no rules" means "always outside"). A unit with an override offers 「恢复继承」, which
+ * deletes the override through {@code DELETE /api/v1/windows/unit/{id}}.
  */
 const props = defineProps<{
   scope: 'SUBSYSTEM' | 'UNIT'
@@ -159,9 +166,10 @@ async function load() {
     fillDraft(current)
     await runCheck()
   } catch (e) {
-    // Drop the previous window so the block does not show stale rules/reminders after a failed read.
+    // Drop the previous window and its draft so the block cannot save stale rules after a failed read.
     view.value = null
     checkResult.value = null
+    fillDraft(null)
     error.value = e instanceof ApiError ? e.message : '读取发版窗口失败'
   } finally {
     loading.value = false
@@ -217,6 +225,10 @@ async function save() {
     ElMessage.warning('需要 window:manage 权限')
     return
   }
+  if (!view.value) {
+    ElMessage.warning('窗口尚未成功加载，不能保存')
+    return
+  }
   if (draft.rules.some((rule) => !rule.start || !rule.end)) {
     ElMessage.warning('每条规则都需要起止时间')
     return
@@ -225,6 +237,21 @@ async function save() {
     exception.mode === 'OPEN' && Boolean(exception.start) !== Boolean(exception.end))) {
     ElMessage.warning('临时开放的例外需要同时填写起止时间（或都不填表示全天）')
     return
+  }
+  // A UNIT still inheriting the system window has an empty editor on purpose (the inherited rules
+  // are not copied in). Saving it creates the unit's own window, which then no longer follows the
+  // system — say so before the click that makes the fallback an override.
+  if (props.scope === 'UNIT' && !ownWindow.value &&
+    draft.rules.length === 0 && draft.exceptions.length === 0) {
+    try {
+      await ElMessageBox.confirm(
+        '保存将创建该单元自己的窗口并覆盖系统窗口；没有规则时任何时间都在窗口外。确定保存？',
+        '覆盖系统窗口',
+        { type: 'warning', confirmButtonText: '保存', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
   }
   saving.value = true
   try {
@@ -252,6 +279,33 @@ async function save() {
   }
 }
 
+/** Removes the unit's own window so the subsystem window applies again. */
+async function resetInherited() {
+  if (!canManage.value) {
+    ElMessage.warning('需要 window:manage 权限')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      '删除本单元的窗口覆盖后，将重新沿用所属系统窗口。确定恢复继承？',
+      '恢复继承',
+      { type: 'warning', confirmButtonText: '恢复继承', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  saving.value = true
+  try {
+    await deleteUnitWindow(props.scopeId)
+    ElMessage.success('已恢复继承所属系统窗口')
+    await load()
+  } catch (e) {
+    ElMessage.error(e instanceof ApiError ? e.message : '恢复继承失败')
+  } finally {
+    saving.value = false
+  }
+}
+
 onMounted(async () => {
   try {
     const me = await getMe()
@@ -273,10 +327,19 @@ onMounted(async () => {
     <template #actions>
       <el-button :loading="loading" @click="load">重新读取</el-button>
       <el-button
+        v-if="canManage && scope === 'UNIT' && ownWindow"
+        class="window-reset-inherit"
+        :loading="saving"
+        @click="resetInherited"
+      >
+        恢复继承
+      </el-button>
+      <el-button
         v-if="canManage"
         class="window-save"
         type="primary"
         :loading="saving"
+        :disabled="!view"
         @click="save"
       >
         保存窗口
@@ -468,7 +531,7 @@ onMounted(async () => {
       <div v-if="checkResult" class="window-check-result">
         <KeyValue label="判定">
           <span :style="{ color: checkResult.inWindow ? 'var(--accent)' : 'var(--warn)' }">
-            {{ checkResult.inWindow ? '窗口内 · 免审批' : '窗口外 · 需运维组长审批' }}
+            {{ checkResult.inWindow ? '窗口内 · 免审批' : '窗口外 · 需运维部门经理（OPS_LEAD）审批' }}
           </span>
           <span v-if="!checkResult.configured" class="weak small">
             （未配置窗口：任何时间都在窗口外）

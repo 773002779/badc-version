@@ -47,7 +47,7 @@ import java.util.Map;
  *   <li>{@code control:approve} (40009). A role alone is not a permission and a permission alone is
  *       not a signature;</li>
  *   <li>the <em>current step's role</em> (40009 naming it). A platform {@code ADMIN} is not a
- *       部门经理/运维组长: without the step's role it cannot sign it (design 4.4: a step names a
+ *       部门经理/运维部门经理: without the step's role it cannot sign it (design 4.4: a step names a
  *       role, and the audit must not contain a signature nobody's role asked for);</li>
  *   <li>the caller is not the submitter (40008, design 4.4: 禁止自审，不自动转交). The submitter is
  *       the {@code admission_snapshot.submitted_by} of the generation being signed; a resubmission

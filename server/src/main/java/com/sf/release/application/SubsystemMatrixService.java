@@ -23,12 +23,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * 职责矩阵 use cases (slice ③): read a subsystem's nine-role matrix, replace it as a whole, and
@@ -45,6 +47,13 @@ import java.util.Set;
  * or a duplicated {@code (role, user)} pair is a 40000. A rejected save leaves the previous matrix
  * untouched.
  *
+ * <p><strong>Role separation (C20).</strong> The matrix is the source of the operation permissions,
+ * and the global {@code PermissionInterceptor} C20 rule only sees platform roles — it cannot see a
+ * matrix role. A save therefore refuses the same person holding a development role
+ * ({@code DEV_LEAD}/{@code DEV}) and an operations role
+ * ({@code OPS_LEAD}/{@code OPS_MASTER}/{@code PRIMARY_OPS}/{@code BACKUP_OPS}) on one subsystem
+ * (40000). Otherwise one person could 「发起变更 → 发布 → 执行生产」, which C20 forbids.
+ *
  * <p><strong>Data scope.</strong> The matrix lives on a subsystem, and a caller reaches a subsystem
  * through its deployment units: {@link #view} and {@link #save} call
  * {@link ScopeGuard#assertSubsystemInScope} (40009). {@link #byUser} deliberately does not: the
@@ -53,13 +62,23 @@ import java.util.Set;
  *
  * <p><strong>Audit.</strong> A save writes one {@code RESOURCE_UPDATE} row with the bare subsystem
  * id as object id (the same convention as {@code SubsystemAppService}/{@code UnitAppService}, so the
- * audit page's object filter merges them) and the row count + role distribution before/after,
- * scoped to the subsystem so the audit page shows the change next to the resource.
+ * audit page's object filter merges them) and the row count plus the <em>user ids per role</em>
+ * before/after ({@code {rows, assignments:[{role, userIds:[...]}]}}), scoped to the subsystem so the
+ * audit page shows the change next to the resource and a personnel swap stays traceable to a person.
  */
 @Service
 public class SubsystemMatrixService {
 
     private static final Logger log = LoggerFactory.getLogger(SubsystemMatrixService.class);
+
+    /**
+     * The development roles of C20 (发起代码版本变更) and the operations roles (生产发布/执行).
+     * One person may not hold both groups on the same subsystem; see the class javadoc.
+     */
+    private static final Set<SubsystemRole> DEV_ROLES =
+        EnumSet.of(SubsystemRole.DEV_LEAD, SubsystemRole.DEV);
+    private static final Set<SubsystemRole> OPS_ROLES = EnumSet.of(SubsystemRole.OPS_LEAD,
+        SubsystemRole.OPS_MASTER, SubsystemRole.PRIMARY_OPS, SubsystemRole.BACKUP_OPS);
 
     private final SubsystemMapper subsystemMapper;
     private final DeployUnitMapper unitMapper;
@@ -124,7 +143,7 @@ public class SubsystemMatrixService {
         SubsystemPO subsystem = requireSubsystem(subsystemId);
         assertInScope(subsystemId);
         List<SubsystemRolePO> replacements = validate(subsystemId, rows);
-        Map<String, Object> before = distribution(roleMapper.selectBySubsystem(subsystemId));
+        Map<String, Object> before = assignments(roleMapper.selectBySubsystem(subsystemId));
 
         roleMapper.delete(Wrappers.<SubsystemRolePO>lambdaQuery()
             .eq(SubsystemRolePO::getSubsystemId, subsystemId));
@@ -135,7 +154,7 @@ public class SubsystemMatrixService {
         audit.record(AuditCommand.of(AuditAction.RESOURCE_UPDATE, String.valueOf(subsystemId),
                 subsystem.getName(), "更新职责矩阵：" + subsystem.getName())
             .before(before)
-            .after(distribution(replacements))
+            .after(assignments(replacements))
             .scopeSubsystemId(subsystemId)
             .build());
         return matrixRows(subsystemId);
@@ -210,6 +229,8 @@ public class SubsystemMatrixService {
         List<SubsystemRolePO> replacements = new ArrayList<>(rows.size());
         Set<String> seen = new HashSet<>();
         Set<String> checkedUsers = new HashSet<>();
+        Map<String, EnumSet<SubsystemRole>> rolesByUser = new LinkedHashMap<>();
+        Map<String, String> userLabels = new LinkedHashMap<>();
         int primaryOps = 0;
         for (Row row : rows) {
             if (row == null) {
@@ -237,13 +258,40 @@ public class SubsystemMatrixService {
                 throw new BizException(BizError.PARAM_INVALID, "成员不存在或已停用：" + userId,
                     Map.of("userId", userId));
             }
+            rolesByUser.computeIfAbsent(userKey, key -> EnumSet.noneOf(SubsystemRole.class))
+                .add(role);
+            userLabels.putIfAbsent(userKey, userId);
             replacements.add(SubsystemRolePO.of(subsystemId, userId, role));
         }
+        rejectDevOpsConflict(rolesByUser, userLabels);
         if (primaryOps > 1) {
             throw new BizException(BizError.CONFLICT, "主运维至多配置 1 人，当前 " + primaryOps + " 人",
                 Map.of("role", SubsystemRole.PRIMARY_OPS.name(), "count", primaryOps));
         }
         return replacements;
+    }
+
+    /**
+     * C20: one person may not be both a developer and an operator on the same subsystem. The
+     * global interceptor cannot see matrix roles (they are not platform roles), so the matrix save
+     * is the only place this separation can be enforced before it becomes "发起变更 → 发布 → 执行生产".
+     */
+    private static void rejectDevOpsConflict(Map<String, EnumSet<SubsystemRole>> rolesByUser,
+                                             Map<String, String> userLabels) {
+        for (Map.Entry<String, EnumSet<SubsystemRole>> entry : rolesByUser.entrySet()) {
+            EnumSet<SubsystemRole> held = entry.getValue();
+            boolean developer = held.stream().anyMatch(DEV_ROLES::contains);
+            boolean operator = held.stream().anyMatch(OPS_ROLES::contains);
+            if (!developer || !operator) {
+                continue;
+            }
+            String userId = userLabels.getOrDefault(entry.getKey(), entry.getKey());
+            List<String> roles = held.stream().map(Enum::name).sorted().toList();
+            throw new BizException(BizError.PARAM_INVALID,
+                "按 C20，同一人在同一系统不能同时担任研发与运维角色：" + userId
+                    + "（" + String.join("、", roles) + "）",
+                Map.of("userId", userId, "roles", roles));
+        }
     }
 
     // ------------------------------------------------------------------ reads
@@ -282,13 +330,15 @@ public class SubsystemMatrixService {
     }
 
     /**
-     * The audited shape of a matrix: the row count and the number of holders per role (only roles
-     * with at least one holder). The nine-role order keeps the JSON readable.
+     * The audited shape of a matrix: the row count and, per staffed role, the <strong>user ids</strong>
+     * that hold it (only roles with at least one holder). Recording people rather than just counts is
+     * what makes a personnel swap ("换人") traceable to a person in the audit page. The nine-role
+     * order keeps the JSON readable.
      */
-    private static Map<String, Object> distribution(List<SubsystemRolePO> rows) {
-        Map<String, Integer> counts = new LinkedHashMap<>();
+    private static Map<String, Object> assignments(List<SubsystemRolePO> rows) {
+        Map<String, Set<String>> usersByRole = new LinkedHashMap<>();
         for (SubsystemRole role : SubsystemRole.values()) {
-            counts.put(role.name(), 0);
+            usersByRole.put(role.name(), new TreeSet<>(String.CASE_INSENSITIVE_ORDER));
         }
         for (SubsystemRolePO po : rows) {
             SubsystemRole role;
@@ -297,17 +347,20 @@ public class SubsystemMatrixService {
             } catch (BizException ex) {
                 continue;
             }
-            counts.merge(role.name(), 1, Integer::sum);
+            usersByRole.get(role.name()).add(po.getUserId());
         }
         Map<String, Object> answer = new LinkedHashMap<>();
         answer.put("rows", rows.size());
-        Map<String, Integer> present = new LinkedHashMap<>();
-        counts.forEach((role, count) -> {
-            if (count > 0) {
-                present.put(role, count);
+        List<Map<String, Object>> assignments = new ArrayList<>();
+        usersByRole.forEach((role, userIds) -> {
+            if (!userIds.isEmpty()) {
+                Map<String, Object> assignment = new LinkedHashMap<>();
+                assignment.put("role", role);
+                assignment.put("userIds", List.copyOf(userIds));
+                assignments.add(assignment);
             }
         });
-        answer.put("roles", present);
+        answer.put("assignments", assignments);
         return answer;
     }
 

@@ -7,9 +7,9 @@ import java.util.Collection;
 import java.util.Map;
 
 /**
- * Imperative data-scope guard. Phase 1 has no unit-scoped tables yet, so services call
- * this method before reading or mutating deployment-unit data; Task 5 adds the MyBatis
- * interceptor that injects {@code unit_id IN (...)} for {@code @DataScope} queries.
+ * Imperative data-scope guard. Services call these methods before reading or mutating
+ * subsystem/unit data; there is no MyBatis interceptor — the check is explicit at every write
+ * entry point, so a direct (non-HTTP) caller gets the same answer as the web adapter.
  *
  * <p><strong>Fail-closed:</strong> only a caller with {@link CurrentUser#allUnits()} may
  * access an arbitrary unit. Otherwise the unit must be present in the configured

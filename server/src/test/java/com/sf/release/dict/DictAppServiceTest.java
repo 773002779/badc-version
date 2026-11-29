@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
  */
 @SpringBootTest
 @ActiveProfiles("test")
-class DictAppServiceTest {
+public class DictAppServiceTest {
 
     private static final String ADMIN = "dict-svc-admin";
 
@@ -171,6 +171,36 @@ class DictAppServiceTest {
     }
 
     @Test
+    void save_rejects_a_code_containing_a_comma() {
+        Throwable thrown = catchThrowable(() -> dictService.save(
+            new SaveCmd(null, "DEPLOY_ENV", "ALI,TENCENT", "两家云", 1, true)));
+
+        assertThat(thrown).isInstanceOf(BizException.class);
+        BizException invalid = (BizException) thrown;
+        assertThat(invalid.getError()).isEqualTo(BizError.PARAM_INVALID);
+        assertThat(invalid.getError().getCode()).isEqualTo(40000);
+        assertThat(invalid.getMessage()).contains("逗号");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM app_dict WHERE code LIKE 'ALI%'",
+            Integer.class)).isZero();
+    }
+
+    @Test
+    void save_update_rejects_a_dict_type_change_with_40000() {
+        long id = insertDict(jdbc, "DEPLOY_ENV", "AWS", "亚马逊云", 4, 1);
+
+        Throwable thrown = catchThrowable(() -> dictService.save(
+            new SaveCmd(id, "BUSINESS_LINE", "AWS", "亚马逊云", 4, true)));
+
+        assertThat(thrown).isInstanceOf(BizException.class);
+        BizException invalid = (BizException) thrown;
+        assertThat(invalid.getError()).isEqualTo(BizError.PARAM_INVALID);
+        assertThat(invalid.getError().getCode()).isEqualTo(40000);
+        assertThat(invalid.getMessage()).contains("字典类型不可修改");
+        assertThat(jdbc.queryForObject("SELECT dict_type FROM app_dict WHERE id = ?", String.class,
+            id)).isEqualTo("DEPLOY_ENV");
+    }
+
+    @Test
     void save_update_rejects_a_code_change_with_40002() {
         long id = insertDict(jdbc, "DEPLOY_ENV", "AWS", "亚马逊云", 4, 1);
 
@@ -213,7 +243,7 @@ class DictAppServiceTest {
      * Deletes every row and restores the V35 seed set, so the shared test schema keeps the
      * seeded vendor list for the later slices and for repeated runs of the suite.
      */
-    static void resetDicts(JdbcTemplate jdbc) {
+    public static void resetDicts(JdbcTemplate jdbc) {
         cleanDicts(jdbc);
         jdbc.update("INSERT INTO app_dict (dict_type, code, label, sort, enabled, created_at,"
                 + " updated_at) VALUES"

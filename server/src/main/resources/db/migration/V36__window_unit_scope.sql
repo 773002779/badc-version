@@ -18,6 +18,9 @@ ALTER TABLE release_window
 
 -- Only the two levels exist now. The CHECK is the schema-level guard against a later write
 -- reintroducing GLOBAL (which the resolution layer would silently ignore anyway).
+-- A historical admission_snapshot.window_id may dangle (it has no FK): the snapshot is evidence
+-- of what was decided, not a live reference, so deleting a window must not rewrite history.
+-- The CHECK constraint needs MySQL >= 8.0.16 (enforced CHECK; upgrade prerequisite).
 ALTER TABLE release_window
   MODIFY COLUMN scope VARCHAR(16) NOT NULL COMMENT 'SUBSYSTEM / UNIT',
   ADD CONSTRAINT chk_release_window_scope CHECK (scope IN ('SUBSYSTEM', 'UNIT'));

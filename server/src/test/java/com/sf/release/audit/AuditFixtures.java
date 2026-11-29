@@ -74,9 +74,12 @@ final class AuditFixtures {
     /** One holder per nine duty-matrix roles: the precondition of every submit-prod trigger test. */
     static void givenCompleteMatrix(JdbcTemplate jdbc, long subsystemId) {
         for (SubsystemRole role : SubsystemRole.values()) {
+            String holder = "aud-mx-" + role.name().toLowerCase(java.util.Locale.ROOT);
+            // The completeness gate only counts ACTIVE app_user rows.
+            jdbc.update("INSERT IGNORE INTO app_user (id, name, status, created_at)"
+                + " VALUES (?, ?, 'ACTIVE', NOW(3))", holder, "用户" + holder);
             jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
-                subsystemId, "aud-mx-" + role.name().toLowerCase(java.util.Locale.ROOT),
-                role.name());
+                subsystemId, holder, role.name());
         }
     }
 

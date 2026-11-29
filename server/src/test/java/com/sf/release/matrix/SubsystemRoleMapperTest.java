@@ -179,7 +179,7 @@ class SubsystemRoleMapperTest {
         assertThat(SubsystemRole.DEV_LEAD.label()).isEqualTo("研发负责人");
         assertThat(SubsystemRole.DEV.label()).isEqualTo("研发");
         assertThat(SubsystemRole.TEST.label()).isEqualTo("测试");
-        assertThat(SubsystemRole.OPS_LEAD.label()).isEqualTo("运维负责人");
+        assertThat(SubsystemRole.OPS_LEAD.label()).isEqualTo("运维部门经理");
         assertThat(SubsystemRole.OPS_MASTER.label()).isEqualTo("运维组长");
         assertThat(SubsystemRole.PRIMARY_OPS.label()).isEqualTo("主运维");
         assertThat(SubsystemRole.BACKUP_OPS.label()).isEqualTo("备运维");

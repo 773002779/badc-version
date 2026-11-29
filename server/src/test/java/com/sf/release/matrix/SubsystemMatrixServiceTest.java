@@ -257,6 +257,64 @@ class SubsystemMatrixServiceTest {
     }
 
     @Test
+    void the_same_person_cannot_hold_a_development_and_an_operations_role() {
+        givenUser("u-old", "旧项管", "ACTIVE");
+        givenUser("u-both", "张全栈", "ACTIVE");
+        givenRow(alpha, "u-old", SubsystemRole.PM);
+
+        assertThatThrownBy(() -> matrix.save(alpha, List.of(
+                new Row("DEV", "u-both"), new Row("PRIMARY_OPS", "u-both"))))
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID);
+                assertThat(ex.getMessage())
+                    .contains("按 C20")
+                    .contains("同一人在同一系统不能同时担任研发与运维角色");
+                assertThat(payload(ex)).containsEntry("userId", "u-both");
+                assertThat(rolesOf(ex)).containsExactly("DEV", "PRIMARY_OPS");
+            });
+        assertThat(matrix.view(alpha))
+            .as("a rejected C20 save leaves the previous matrix untouched")
+            .extracting(MatrixRow::userId).containsExactly("u-old");
+    }
+
+    @Test
+    void the_reverse_operations_then_development_combination_is_also_rejected() {
+        givenUser("u-both", "张全栈", "ACTIVE");
+
+        assertThatThrownBy(() -> matrix.save(alpha, List.of(
+                new Row("OPS_MASTER", "u-both"), new Row("DEV_LEAD", "u-both"))))
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID);
+                assertThat(ex.getMessage()).contains("研发与运维角色");
+                assertThat(payload(ex)).containsEntry("userId", "u-both");
+                assertThat(rolesOf(ex)).containsExactly("DEV_LEAD", "OPS_MASTER");
+            });
+        assertThat(matrix.view(alpha)).isEmpty();
+    }
+
+    @Test
+    void different_people_may_hold_the_development_and_operations_roles() {
+        givenUser("u-dev", "研发乙", "ACTIVE");
+        givenUser("u-ops", "运维丙", "ACTIVE");
+
+        List<MatrixRow> saved = matrix.save(alpha, List.of(
+            new Row("DEV_LEAD", "u-dev"), new Row("OPS_LEAD", "u-ops")));
+
+        assertThat(saved).extracting(MatrixRow::role).containsExactly("DEV_LEAD", "OPS_LEAD");
+        assertThat(saved).extracting(MatrixRow::userId).containsExactly("u-dev", "u-ops");
+    }
+
+    @Test
+    void a_development_and_a_non_operations_role_of_the_same_person_stay_allowed() {
+        givenUser("u-dev", "研发乙", "ACTIVE");
+
+        List<MatrixRow> saved = matrix.save(alpha,
+            List.of(new Row("DEV", "u-dev"), new Row("TEST", "u-dev")));
+
+        assertThat(saved).extracting(MatrixRow::role).containsExactly("DEV", "TEST");
+    }
+
+    @Test
     void save_writes_one_resource_update_audit_row_with_the_role_distribution() {
         givenUser("u-old", "旧项管", "ACTIVE");
         givenUser("u-dev", "研发乙", "ACTIVE");
@@ -276,9 +334,14 @@ class SubsystemMatrixServiceTest {
             .isEqualTo(String.valueOf(alpha));
         assertThat(row.get("object_label")).isEqualTo("MX-ALPHA");
         assertThat(((Number) row.get("scope_subsystem_id")).longValue()).isEqualTo(alpha);
-        assertThat((String) row.get("before_json")).contains("\"rows\"").contains("PM");
+        assertThat((String) row.get("before_json"))
+            .as("the previous matrix records the person, not just a count")
+            .contains("\"rows\"").contains("\"assignments\"").contains("\"userIds\"")
+            .contains("\"PM\"").contains("\"u-old\"");
         assertThat((String) row.get("after_json"))
-            .contains("\"rows\"").contains("DEV").contains("TEST");
+            .contains("\"rows\"").contains("\"assignments\"").contains("\"userIds\"")
+            .contains("\"DEV\"").contains("\"u-dev\"")
+            .contains("\"TEST\"").contains("\"u-test\"");
     }
 
     // ------------------------------------------------------------------ by-user
@@ -358,6 +421,21 @@ class SubsystemMatrixServiceTest {
     }
 
     @Test
+    void by_user_is_capped_at_two_hundred_rows() {
+        // The directory read is a protective, bounded lookup: a deliberately broad keyword must
+        // not turn into an unbounded export of the whole matrix.
+        for (int i = 1; i <= 205; i++) {
+            String id = String.format("cap-%03d", i);
+            givenUser(id, "上限同名", "ACTIVE");
+            givenRow(alpha, id, SubsystemRole.DEV);
+        }
+
+        List<UserMatrixRow> rows = matrix.byUser("上限同名", null);
+
+        assertThat(rows).as("at most 200 assignments per query").hasSize(200);
+    }
+
+    @Test
     void by_user_still_finds_a_deactivated_historical_member() {
         givenUser("u-off", "离职者", "INACTIVE");
         givenRow(alpha, "u-off", SubsystemRole.DEV);
@@ -430,5 +508,10 @@ class SubsystemMatrixServiceTest {
     private static Map<String, Object> payload(BizException ex) {
         assertThat(ex.getPayload()).isInstanceOf(Map.class);
         return (Map<String, Object>) ex.getPayload();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> rolesOf(BizException ex) {
+        return (List<String>) payload(ex).get("roles");
     }
 }

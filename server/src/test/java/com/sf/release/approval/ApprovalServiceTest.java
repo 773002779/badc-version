@@ -464,7 +464,7 @@ class ApprovalServiceTest {
 
         assertThat(views).hasSize(1);
         assertThat(views.get(0).role()).isEqualTo("OPS_LEAD");
-        assertThat(views.get(0).roleLabel()).isEqualTo("运维组长");
+        assertThat(views.get(0).roleLabel()).isEqualTo("运维部门经理");
         assertThat(views.get(0).status()).isEqualTo("PENDING");
         assertThat(views.get(0).statusLabel()).isEqualTo("待审批");
         assertThat(views.get(0).stepNo()).isEqualTo(1);

@@ -12,6 +12,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.startsWith;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -162,6 +163,65 @@ class WindowControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"unitId\":" + unitId + ",\"at\":\"2026-11-24T01:30:00Z\"}"))
             .andExpect(jsonPath("$.data.inWindow").value(true))
+            .andExpect(jsonPath("$.data.scope").value("UNIT"))
+            .andExpect(jsonPath("$.data.inherited").value(false));
+    }
+
+    @Test
+    void deleting_a_unit_override_restores_the_inherited_subsystem_window() throws Exception {
+        saveSubsystemMondayWindow();
+        mvc.perform(put("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":true,"
+                    + "\"rules\":[{\"dayOfWeek\":2,\"start\":\"09:00\",\"end\":\"10:00\"}]}"))
+            .andExpect(jsonPath("$.code").value(0));
+
+        mvc.perform(delete("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, ADMIN))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(0));
+
+        mvc.perform(get("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, ADMIN))
+            .andExpect(jsonPath("$.data.configured").value(true))
+            .andExpect(jsonPath("$.data.scope").value("SUBSYSTEM"))
+            .andExpect(jsonPath("$.data.inherited").value(true))
+            .andExpect(jsonPath("$.data.rules.length()").value(1));
+
+        mvc.perform(delete("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, ADMIN))
+            .andExpect(jsonPath("$.code").value(40000))
+            .andExpect(jsonPath("$.data.unitId").value(unitId));
+    }
+
+    @Test
+    void deleting_a_unit_override_requires_window_manage_and_scope() throws Exception {
+        saveSubsystemMondayWindow();
+        mvc.perform(put("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":true,"
+                    + "\"rules\":[{\"dayOfWeek\":2,\"start\":\"09:00\",\"end\":\"10:00\"}]}"))
+            .andExpect(jsonPath("$.code").value(0));
+
+        mvc.perform(delete("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, DEV))
+            .andExpect(jsonPath("$.code").value(40009))
+            .andExpect(jsonPath("$.data.perm").value("window:manage"));
+
+        long foreignSystem = givenSubsystem("W-HTTP-DELETE-FOREIGN");
+        givenUser(OPS);
+        // OPS_MASTER grants window:manage but only the units of its own subsystem (foreignSystem
+        // has no units either), so the target unit stays out of scope.
+        givenMatrix(foreignSystem, OPS, "OPS_MASTER");
+        mvc.perform(delete("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, OPS))
+            .andExpect(jsonPath("$.code").value(40009))
+            .andExpect(jsonPath("$.data.unitId").value(unitId));
+
+        mvc.perform(get("/api/v1/windows/unit/{unitId}", unitId)
+                .header(USER_HEADER, ADMIN))
             .andExpect(jsonPath("$.data.scope").value("UNIT"))
             .andExpect(jsonPath("$.data.inherited").value(false));
     }

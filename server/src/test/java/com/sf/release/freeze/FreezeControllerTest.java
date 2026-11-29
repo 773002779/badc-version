@@ -24,7 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>Pinned here: anybody logged in may <em>read</em> the freeze list (the banner is for everybody),
  * declaring needs {@code control:freeze} (部门经理) and lifting needs {@code control:unfreeze}
- * (运维组长); the declaring/lifting user comes from the request identity, not from the body; a
+ * (运维部门经理); the declaring/lifting user comes from the request identity, not from the body; a
  * reversed range is 40000 with the offending field, and lifting twice is 40001.
  *
  * <p>The test lives in {@code com.sf.release.freeze}, not in a {@code ..web..} package: the
@@ -67,7 +67,7 @@ class FreezeControllerTest {
         givenUser(TESTER, "TEST");
         givenUser(ADMIN, "ADMIN");
 
-        // 封板/解封 are platform-level governance by global role (部门经理 / 运维负责人), not one of
+        // 封板/解封 are platform-level governance by global role (部门经理 / 运维部门经理), not one of
         // the nine matrix roles, so V38's operation-grant trim removed their seed. The mapping is
         // configurable data; re-grant it here so the endpoint gate is still exercised by its role.
         jdbc.update("INSERT IGNORE INTO role_permission (role, perm)"

@@ -13,6 +13,7 @@ import com.sf.release.web.dto.WindowDtos.SaveUnitWindowRequest;
 import com.sf.release.web.dto.WindowDtos.SaveWindowRequest;
 import com.sf.release.web.dto.WindowDtos.WindowCheckResponse;
 import com.sf.release.web.dto.WindowDtos.WindowResponse;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -38,6 +39,9 @@ import java.util.List;
  *   <li>{@code PUT  /api/v1/windows} — save the subsystem window ({@code window:manage});</li>
  *   <li>{@code PUT  /api/v1/windows/unit/{unitId}} — save the unit's UNIT override
  *       ({@code window:manage});</li>
+ *   <li>{@code DELETE /api/v1/windows/unit/{unitId}} — remove the unit's UNIT override so the
+ *       subsystem window applies again ({@code window:manage}); a unit without an override is
+ *       40000, an out-of-scope unit 40009;</li>
  *   <li>{@code POST /api/v1/windows/check} — is a planned instant inside? Any logged-in user,
  *       because the submit dialog asks before it sends anything; {@code unitId} selects the
  *       two-level resolution (and a missing unit is 40000, fail-closed), {@code subsystemId} the
@@ -98,6 +102,13 @@ public class WindowController {
             @RequestBody(required = false) SaveUnitWindowRequest request) {
         WindowService.SaveResult result = windowService.save(toCommand(unitId, request));
         return ApiResponse.ok(WindowResponse.of(result.window(), result.warnings()));
+    }
+
+    @RequirePerm(Permissions.WINDOW_MANAGE)
+    @DeleteMapping("/unit/{unitId}")
+    public ApiResponse<Void> clearUnitOverride(@PathVariable("unitId") long unitId) {
+        windowService.clearUnitOverride(unitId);
+        return ApiResponse.ok(null);
     }
 
     @PostMapping("/check")

@@ -40,7 +40,8 @@ public interface SubsystemRoleMapper extends BaseMapper<SubsystemRolePO> {
      * <p><strong>The matrix own history is the candidate set.</strong> This query reads
      * {@code subsystem_role} directly instead of the 20-row {@code app_user} type-ahead: a person
      * whose name matches more than 20 colleagues, or who has since been deactivated, must still be
-     * found here. There is deliberately no status filter and no row limit.
+     * found here. There is deliberately no status filter; a protective {@code LIMIT 200} bounds the
+     * directory read (a broader keyword needs a more precise term or the second-phase paging).
      *
      * @param role optional role name; {@code null} means every role
      */
@@ -51,17 +52,22 @@ public interface SubsystemRoleMapper extends BaseMapper<SubsystemRolePO> {
         + " OR u.name LIKE #{namePattern} ESCAPE '\\\\')"
         + " AND (#{role} IS NULL OR sr.role = #{role})"
         + " ORDER BY FIELD(sr.role, 'PM', 'PRODUCT', 'DEV_LEAD', 'DEV', 'TEST', 'OPS_LEAD',"
-        + " 'OPS_MASTER', 'PRIMARY_OPS', 'BACKUP_OPS'), sr.subsystem_id, sr.user_id, sr.id")
+        + " 'OPS_MASTER', 'PRIMARY_OPS', 'BACKUP_OPS'), sr.subsystem_id, sr.user_id, sr.id"
+        + " LIMIT 200")
     List<MatrixUserRow> selectByKeyword(@Param("idPattern") String idPattern,
                                         @Param("namePattern") String namePattern,
                                         @Param("role") String role);
 
     /**
-     * Whether {@code role} is staffed on {@code subsystemId} at all. The nine-role completeness gate
-     * of the production submission only asks "at least one holder", never "how many".
+     * Whether {@code role} is staffed by at least one <strong>ACTIVE</strong> person on
+     * {@code subsystemId}. The nine-role completeness gate of the production submission only asks
+     * "at least one holder", never "how many"; a matrix row whose holder has since been deactivated
+     * does not count, so a system cannot enter production through a departed employee.
      */
-    @Select("SELECT EXISTS(SELECT 1 FROM subsystem_role"
-        + " WHERE subsystem_id = #{subsystemId} AND role = #{role})")
+    @Select("SELECT EXISTS(SELECT 1 FROM subsystem_role sr"
+        + " JOIN app_user u ON u.id = sr.user_id"
+        + " WHERE sr.subsystem_id = #{subsystemId} AND sr.role = #{role}"
+        + " AND u.status = 'ACTIVE')")
     boolean existsBySubsystemAndRole(@Param("subsystemId") long subsystemId,
                                      @Param("role") String role);
 }

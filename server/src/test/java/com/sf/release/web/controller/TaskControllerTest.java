@@ -45,6 +45,7 @@ class TaskControllerTest {
         jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM release_task_member");
         jdbc.update("DELETE FROM release_task");
+        jdbc.update("DELETE FROM deploy_unit");
         jdbc.update("DELETE FROM subsystem");
         jdbc.update("DELETE FROM user_scope WHERE user_id IN (?, ?)", DEV, TESTER);
         jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?)", DEV, TESTER);
@@ -53,10 +54,13 @@ class TaskControllerTest {
         givenUser(TESTER, "TEST");
         givenUser(CREATOR);
         givenUser(PRODUCT);
-        // task:create now comes from the duty matrix; TEST deliberately gets no matrix role, so
-        // the "TEST holds no task:create" assertion below keeps its meaning.
-        givenMatrixRole(DEV, "DEV_LEAD");
+        // task:create now comes from the duty matrix; DEV_LEAD on the target subsystem also
+        // activates its deployment unit as the caller's scope. TEST deliberately gets no matrix
+        // role, so the "TEST holds no task:create" assertion below keeps its meaning.
         subsystemId = givenSubsystem("SCC-QUOTA");
+        givenUnit(subsystemId, "scc-quota-unit");
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            subsystemId, DEV, "DEV_LEAD");
     }
 
     @Test
@@ -149,15 +153,10 @@ class TaskControllerTest {
         return id == null ? 0L : id;
     }
 
-    /** Grants a matrix role on a subsystem with no units (permissions only, no extra scope). */
-    private void givenMatrixRole(String userId, String role) {
-        String name = "MX-TASK-" + userId;
-        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
-            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, userId);
-        Long matrixSystem = jdbc.queryForObject(
-            "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
-        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
-            matrixSystem, userId, role);
+    private void givenUnit(long subsystemId, String name) {
+        jdbc.update("INSERT INTO deploy_unit (subsystem_id, name, type, owner_id, status,"
+            + " created_at, updated_at) VALUES (?, ?, 'UNIT', ?, 'ACTIVE', NOW(3), NOW(3))",
+            subsystemId, name, CREATOR);
     }
 
     private void givenUser(String userId, String... roles) {

@@ -1,7 +1,7 @@
 -- Dev-only demo state for the P3 production-control screens.
 --
 --   SET @scenario := 'ready';      -- 免审批：提交后直接「待执行」
---   SET @scenario := 'approval';   -- 封板期：提交后「待审批」，运维组长 + 部门经理双签
+--   SET @scenario := 'approval';   -- 封板期：提交后「待审批」，运维部门经理 + 部门经理双签
 --   SET @scenario := 'rejected';   -- 已驳回：可演示「重新提交」
 --
 --   mysql --host=localhost --user=root --database=release_pipeline \
@@ -37,7 +37,7 @@ UPDATE release_item
 DELETE FROM freeze_event;
 INSERT INTO freeze_event (scope, subsystem_id, reason, impact, initiator_id, start_at, end_at,
                           status, created_at)
-SELECT 'GLOBAL', 0, '双十一大促封板', '大促期间生产变更需运维组长与部门经理双签', 'dev',
+SELECT 'GLOBAL', 0, '双十一大促封板', '大促期间生产变更需运维部门经理与部门经理双签', 'dev',
        UTC_TIMESTAMP(3) - INTERVAL 1 HOUR, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'ACTIVE',
        UTC_TIMESTAMP(3)
  WHERE @scenario = 'approval';

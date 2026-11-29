@@ -39,9 +39,11 @@ import java.util.Map;
  * <p><strong>One code per type.</strong> {@code uk_dict} makes {@code (dict_type, code)}
  * unique; a duplicate answers 40002 (CONFLICT) — the same code under another type is a
  * different entry. {@code save} is an upsert: a null {@code id} inserts, otherwise the row
- * must exist (40000) and its {@code code} cannot change (40002) because the code is the stored
- * value inside every subsystem that already references it. Every mutation records one
- * {@code SETTING_UPDATE} audit row, the platform-level setting action, with
+ * must exist (40000), its {@code dict_type} cannot change (40000) and its {@code code} cannot
+ * change (40002) because both are the stored identity/value inside every subsystem that already
+ * references it. A code may not contain a comma: {@code subsystem.deploy_envs} stores the selected
+ * codes as a CSV list, so such a code could never be read back as one element. Every mutation
+ * records one {@code SETTING_UPDATE} audit row, the platform-level setting action, with
  * {@code object_id = dict_type:code} and the changed fields only.
  */
 @Service
@@ -102,12 +104,12 @@ public class DictAppService {
 
     /**
      * Saves one dictionary entry. A null {@code id} inserts (after the per-type uniqueness
-     * check); otherwise the row must exist, its {@code code} must be unchanged, and moving it
-     * onto a {@code (dict_type, code)} another row already holds answers 40002.
+     * check); otherwise the row must exist, its {@code dict_type} and {@code code} must be
+     * unchanged, and the label/sort/enabled are replaced.
      *
-     * @throws BizException 40000 an unknown type, a blank/oversized code or label, or a
-     *                      missing {@code id}; 40002 the code already exists within the type
-     *                      or an edit tries to change the stored code
+     * @throws BizException 40000 an unknown type, a blank/oversized code, a code containing a
+     *                      comma, a missing {@code id}, or an edit that moves the type; 40002 an
+     *                      edit that changes the stored code or a duplicate code within the type
      */
     public DictView save(SaveCmd cmd) {
         if (cmd == null) {
@@ -153,16 +155,17 @@ public class DictAppService {
                 Map.of("id", id));
         }
         AppDict before = stored.toDomain();
+        if (!before.dictType().equals(type)) {
+            // The type identifies the dictionary a row belongs to; moving it would re-interpret the
+            // stored value (DEPLOY_ENV is a CSV element, BUSINESS_LINE a single value).
+            throw new BizException(BizError.PARAM_INVALID, "字典类型不可修改，请新增一项",
+                Map.of("dictType", type, "storedDictType", before.dictType()));
+        }
         if (!before.code().equals(code)) {
             // The code is the stored value inside subsystem.deploy_envs / business_line: changing it
             // would silently orphan every system that already references the old one.
             throw new BizException(BizError.CONFLICT, "字典编码不可修改，请新增一项",
                 Map.of("code", code, "storedCode", before.code()));
-        }
-        if (!before.dictType().equals(type)) {
-            // Only a moved entry can collide with another row's (dict_type, code); an update
-            // that keeps its identity can never conflict with itself.
-            requireCodeAvailable(type, code);
         }
         Instant now = Instant.now();
         AppDict after = new AppDict(before.id(), type, code, label, sort, enabled,
@@ -229,6 +232,12 @@ public class DictAppService {
         if (code == null) {
             throw new BizException(BizError.PARAM_INVALID, "字典 code 不能为空",
                 Map.of("code", "不能为空"));
+        }
+        if (code.indexOf(',') >= 0) {
+            // subsystem.deploy_envs stores the selected codes as a comma-separated list, so a code
+            // containing a comma could never be read back as one element.
+            throw new BizException(BizError.PARAM_INVALID,
+                "字典 code 不能包含逗号（系统部署环境以逗号分隔存储）", Map.of("code", code));
         }
         if (code.length() > CODE_MAX_LENGTH) {
             throw new BizException(BizError.PARAM_INVALID,

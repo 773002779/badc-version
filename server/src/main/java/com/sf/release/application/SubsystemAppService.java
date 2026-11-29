@@ -160,11 +160,17 @@ public class SubsystemAppService {
         before.put("ownerId", existing.ownerId());
         before.put("agentId", existing.agentId());
         before.put("status", existing.status().name());
+        before.put("deployEnvs", existing.deployEnvs());
+        before.put("businessLine", existing.businessLine());
+        before.put("level", existing.level());
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("name", name);
         after.put("ownerId", ownerId);
         after.put("agentId", agentId);
         after.put("status", status.name());
+        after.put("deployEnvs", attrs.deployEnvs());
+        after.put("businessLine", attrs.businessLine());
+        after.put("level", attrs.level());
         audit.record(AuditCommand.of(AuditAction.RESOURCE_UPDATE, String.valueOf(id), name,
                 "修改系统：" + name)
             .before(before)

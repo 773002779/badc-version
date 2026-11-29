@@ -72,11 +72,11 @@ const snapshotStale = computed(() => {
 const freezeAlert = computed(() => {
   if (review.value?.frozen) {
     if (itemStatus.value === 'PROD_DEPLOYING') return '封板生效中：生产执行已暂停在批次边界'
-    if (itemStatus.value === 'PENDING_APPROVAL') return '封板生效中：本单需要运维组长 + 部门经理双签'
+    if (itemStatus.value === 'PENDING_APPROVAL') return '封板生效中：本单需要运维部门经理 + 部门经理双签'
     return '封板生效中：执行前复核会拦截，封板解除后才能执行'
   }
   if (!snapshotStale.value && snapshot.value?.frozen) {
-    return '提交时处于封板期：本单需要运维组长 + 部门经理双签'
+    return '提交时处于封板期：本单需要运维部门经理 + 部门经理双签'
   }
   return ''
 })
@@ -377,8 +377,8 @@ onMounted(load)
               本次重跑不沿用上一代的准入快照（计划时间、OA、封板与签名都是历史）。重新提交会生成新快照。
             </template>
             <template v-else>
-              门禁与测试都通过后，由开发填写计划生产时间与 OA 工单提交；窗口内免审批，窗口外需要运维组长，
-              封板期需要运维组长 + 部门经理双签。
+              门禁与测试都通过后，由开发填写计划生产时间与 OA 工单提交；窗口内免审批，窗口外需要
+              运维部门经理（OPS_LEAD）审批，封板期需要运维部门经理 + 部门经理双签。
             </template>
           </p>
         </div>

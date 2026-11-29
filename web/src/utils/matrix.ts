@@ -9,7 +9,7 @@ export const MATRIX_ROLES = [
   { role: 'DEV_LEAD', label: '研发负责人' },
   { role: 'DEV', label: '研发' },
   { role: 'TEST', label: '测试' },
-  { role: 'OPS_LEAD', label: '运维负责人' },
+  { role: 'OPS_LEAD', label: '运维部门经理' },
   { role: 'OPS_MASTER', label: '运维组长' },
   { role: 'PRIMARY_OPS', label: '主运维' },
   { role: 'BACKUP_OPS', label: '备运维' }

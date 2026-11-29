@@ -103,7 +103,7 @@ class ApprovalReminderServiceTest {
         assertThat(row.get("recipient")).isEqualTo(ReminderFixtures.OPS_LEAD);
         assertThat(row.get("title")).isEqualTo("审批待处理提醒");
         assertThat((String) row.get("body"))
-            .contains("发布单 PO-12H", "「运维组长」", "12 小时", "/releases/PO-12H");
+            .contains("发布单 PO-12H", "「运维部门经理」", "12 小时", "/releases/PO-12H");
         assertThat((String) row.get("dedupe_key"))
             .endsWith("|approval:" + step.snapshotId() + ":1:REMIND");
     }

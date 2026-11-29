@@ -313,8 +313,9 @@ try {
     await setUser(page, ADMIN)
 
     // ------------------------------------ the system detail saves the SUBSYSTEM window
-    // Runs once (light) so the dark run still starts from the single seeded Tuesday rule; the
-    // finally-block cleanup removes the whole probe window either way.
+    // Runs once (light) so the light run writes the Thursday 09:00-10:00 rule and the dark run
+    // then reads both the seeded Tuesday rule and that Thursday rule; the finally-block cleanup
+    // removes the whole probe window either way.
     let systemSaved = null
     if (theme === 'light') {
       await open(page, `/subsystems/${SUBSYSTEM}`, theme)
@@ -446,7 +447,7 @@ try {
     )
 
     const outsideSet = await setCheckTime(page, TUESDAY_OUTSIDE)
-    const outsideOk = await waitCheckResult(page, '窗口外 · 需运维组长审批')
+    const outsideOk = await waitCheckResult(page, '窗口外 · 需运维部门经理（OPS_LEAD）审批')
     const outsideText = await page.evaluate(() => {
       const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
       return clean(document.querySelector('.window-check-result')?.textContent)

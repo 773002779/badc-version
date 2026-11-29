@@ -46,7 +46,7 @@ class AdmissionEvaluatorTest {
 
         assertThat(decision.admitted()).isTrue();
         assertThat(decision.requiredRoles()).containsExactly(ApprovalRole.OPS_LEAD);
-        assertThat(decision.nextAction()).contains("运维组长（OPS_LEAD）");
+        assertThat(decision.nextAction()).contains("运维部门经理（OPS_LEAD）");
         assertThat(windowStep(decision).passed())
             .as("being outside the window is a requirement, not a failure")
             .isTrue();
@@ -62,7 +62,7 @@ class AdmissionEvaluatorTest {
         assertThat(decision.requiredRoles()).containsExactly(ApprovalRole.OPS_LEAD,
             ApprovalRole.DEPT_MANAGER);
         assertThat(decision.nextAction())
-            .contains("运维组长（OPS_LEAD）").contains("部门经理（DEPT_MANAGER）");
+            .contains("运维部门经理（OPS_LEAD）").contains("部门经理（DEPT_MANAGER）");
     }
 
     @Test

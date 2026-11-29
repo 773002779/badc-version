@@ -16,7 +16,10 @@ public final class MatrixDtos {
     public record RowRequest(String role, String userId) {
     }
 
-    /** The whole replacement set; an omitted/empty list clears the matrix. */
+    /**
+     * The whole replacement set. An omitted body or {@code rows: null} is 40000 (an omitted field
+     * must never wipe data); only an explicit empty array ({@code rows: []}) clears the matrix.
+     */
     public record SaveMatrixRequest(List<RowRequest> rows) {
     }
 }

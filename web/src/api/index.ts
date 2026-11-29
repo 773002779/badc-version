@@ -601,6 +601,13 @@ export const saveUnitWindow = (
   })
 
 /**
+ * Remove the unit's UNIT override (its rules and exceptions) so the subsystem window applies again
+ * (`window:manage`). A unit without an override is a 40000, an out-of-scope unit 40009.
+ */
+export const deleteUnitWindow = (unitId: number) =>
+  api<void>(`/api/v1/windows/unit/${unitId}`, { method: 'DELETE' })
+
+/**
  * Is a planned instant inside? `unitId` wins over `subsystemId`; a missing unit is 40000
  * (fail-closed), while a subsystem without a window answers `configured:false`.
  */

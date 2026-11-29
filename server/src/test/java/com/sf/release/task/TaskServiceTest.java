@@ -10,6 +10,8 @@ import com.sf.release.common.security.Roles;
 import com.sf.release.domain.task.ItemStatus;
 import com.sf.release.domain.task.MemberRole;
 import com.sf.release.domain.task.TaskProgress;
+import com.sf.release.infra.security.TestUserContext;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -56,12 +58,21 @@ class TaskServiceTest {
         jdbc.update("DELETE FROM release_item");
         jdbc.update("DELETE FROM release_task_member");
         jdbc.update("DELETE FROM release_task");
+        jdbc.update("DELETE FROM deploy_unit");
         jdbc.update("DELETE FROM subsystem");
         jdbc.update("DELETE FROM app_user WHERE id IN (?, ?, ?)", CREATOR, PRODUCT, INACTIVE);
         givenUser(CREATOR, "ACTIVE");
         givenUser(PRODUCT, "ACTIVE");
         givenUser(INACTIVE, "INACTIVE");
         subsystemId = givenSubsystem("SCC-QUOTA");
+        // Task writes now pass the write-side data scope; the generic cases write as an
+        // unrestricted caller, the scope cases narrow it explicitly.
+        TestUserContext.allUnits("task-service-test");
+    }
+
+    @AfterEach
+    void clearUser() {
+        TestUserContext.clear();
     }
 
     @Test
@@ -211,6 +222,39 @@ class TaskServiceTest {
             .containsExactly(ItemStatus.DONE);
     }
 
+    @Test
+    void task_writes_are_scoped_to_the_target_subsystem() {
+        long ownUnit = givenUnit(subsystemId, "scc-quota-unit");
+        givenUser("scope-user", "ACTIVE");
+        long other = givenSubsystem("SCC-OTHER");
+        long otherUnit = givenUnit(other, "other-unit");
+
+        TestUserContext.scoped("scope-user", otherUnit);
+        assertThatThrownBy(() -> taskService.create(new CreateTaskCmd("SCOPE-DENIED", subsystemId,
+            "scope-user", PLAN_FINISH, null)))
+            .as("a developer scoped to another system cannot create a task here")
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN);
+                assertThat(ex.getPayload()).isInstanceOf(Map.class);
+            });
+        assertThat(taskCount()).isZero();
+
+        long otherTask = taskService.create(new CreateTaskCmd("SCOPE-OWN", other, "scope-user",
+            PLAN_FINISH, null));
+
+        TestUserContext.scoped("scope-user", ownUnit);
+        assertThat(taskService.create(new CreateTaskCmd("SCOPE-ALLOWED", subsystemId,
+            "scope-user", PLAN_FINISH, null)))
+            .as("a unit of the target subsystem is enough")
+            .isPositive();
+        assertThatThrownBy(() -> taskService.addMembers(otherTask,
+                List.of(new MemberCmd(CREATOR, "DEV"))))
+            .as("membership writes are scoped to the task's subsystem too")
+            .isInstanceOfSatisfying(BizException.class,
+                ex -> assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN));
+        assertThat(memberCount(otherTask)).isZero();
+    }
+
     private CreateTaskCmd cmd() {
         return cmd("202609-V6.10.12");
     }
@@ -248,6 +292,15 @@ class TaskServiceTest {
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
             + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, CREATOR);
         Long id = jdbc.queryForObject("SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        return id == null ? 0L : id;
+    }
+
+    private long givenUnit(long subsystemId, String name) {
+        jdbc.update("INSERT INTO deploy_unit (subsystem_id, name, type, owner_id, status,"
+                + " created_at, updated_at) VALUES (?, ?, 'UNIT', ?, 'ACTIVE', NOW(3), NOW(3))",
+            subsystemId, name, CREATOR);
+        Long id = jdbc.queryForObject("SELECT id FROM deploy_unit WHERE name = ?", Long.class,
+            name);
         return id == null ? 0L : id;
     }
 

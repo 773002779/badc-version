@@ -401,10 +401,11 @@ public class SubmitProdService {
 
     /**
      * Refuses a submission whose subsystem does not staff all nine duty-matrix roles (design
-     * §「职责矩阵」): every role needs at least one holder before a release may enter production, so a
-     * release never reaches approvers or operations for a system whose people are not configured.
-     * The matrix is per subsystem and the 发布单 carries exactly one 变更项 (= one unit), so the
-     * unit's subsystem is the whole question.
+     * §「职责矩阵」): every role needs at least one <strong>active</strong> holder before a release may
+     * enter production, so a release never reaches approvers or operations for a system whose people
+     * are not configured, and a holder who has since been deactivated does not count. The matrix is
+     * per subsystem and the 发布单 carries exactly one 变更项 (= one unit), so the unit's subsystem is
+     * the whole question.
      *
      * <p>The gate is a 40000 with the missing roles by their Chinese labels, written after the
      * admission judgement: a release that fails the gate, the OA ticket or the window answers that

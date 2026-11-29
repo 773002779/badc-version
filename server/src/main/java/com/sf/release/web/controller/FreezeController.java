@@ -31,7 +31,7 @@ import java.util.List;
  *       (a freeze declared for later included); without it, "which are in force now";</li>
  *   <li>{@code POST /api/v1/freezes} — declare a freeze ({@code control:freeze}, 部门经理);</li>
  *   <li>{@code POST /api/v1/freezes/{id}/release} — lift one ({@code control:unfreeze},
- *       运维组长), body {@code {reason}}.</li>
+ *       运维部门经理), body {@code {reason}}.</li>
  * </ul>
  *
  * <p>The declaring/lifting user comes from the request identity, not from the body: an audit trail

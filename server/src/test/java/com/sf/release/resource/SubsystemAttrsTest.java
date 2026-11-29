@@ -7,6 +7,8 @@ import com.sf.release.application.SubsystemAppService.SubsystemView;
 import com.sf.release.application.SubsystemAppService.UpdateCmd;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
+import com.sf.release.dict.DictAppServiceTest;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,6 +54,13 @@ class SubsystemAttrsTest {
         givenDict("DEPLOY_ENV", "PRIVATE", "私有云", 2, 1);
         givenDict("DEPLOY_ENV", "GOOGLE", "谷歌云", 3, 0);
         givenDict("BUSINESS_LINE", "ALI", "阿里", 1, 1);
+    }
+
+    @AfterEach
+    void restoreV35Seed() {
+        // Leave the shared schema with the V35 seed rows, exactly like DictControllerTest: other
+        // classes and repeated runs must not depend on this class's private dictionary fixture.
+        DictAppServiceTest.resetDicts(jdbc);
     }
 
     @Test
