@@ -142,6 +142,15 @@ class P2BoundaryEndToEndTest {
             jdbc.update("INSERT INTO user_scope (user_id, scope_type, scope_id)"
                 + " VALUES (?, 'ALL', 0)", user);
         }
+        // Operation permissions come from the duty matrix; the matrix rows are unit-less because
+        // every user already has an ALL scope above.
+        givenMatrixRole(DEV, "DEV_LEAD");
+        givenMatrixRole(TESTER, "TEST");
+        givenMatrixRole(OUTSIDER, "TEST");
+        // gate:waive belongs to the platform-level 安全审核人 (OPS_LEAD) and has no matrix role,
+        // so V38 trimmed its seed; re-grant the configurable mapping for this scenario.
+        jdbc.update("INSERT IGNORE INTO role_permission (role, perm)"
+            + " VALUES ('OPS_LEAD', 'gate:waive')");
 
         long subsystemId = givenSubsystem("SCC-P2-E2E");
         taskId = givenTask(subsystemId, "202611-P2-E2E");
@@ -675,6 +684,7 @@ class P2BoundaryEndToEndTest {
     }
 
     private void cleanDatabase() {
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM gate_waiver");
         jdbc.update("DELETE FROM gate_check");
         jdbc.update("DELETE FROM node_task");
@@ -695,6 +705,17 @@ class P2BoundaryEndToEndTest {
     }
 
     // ------------------------------------------------------------------ fixtures
+
+    /** Grants a matrix role on a subsystem with no units (permissions only, no extra scope). */
+    private void givenMatrixRole(String userId, String role) {
+        String name = "MX-P2-" + userId;
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, OWNER);
+        Long matrixSystem = jdbc.queryForObject(
+            "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            matrixSystem, userId, role);
+    }
 
     private void givenUser(String userId, String role) {
         jdbc.update("INSERT INTO app_user (id, name, status, created_at) VALUES (?, ?, 'ACTIVE',"

@@ -68,14 +68,33 @@ class SubsystemRoleMapperTest {
         List<SubsystemRolePO> rows = roles.selectBySubsystem(alpha);
 
         assertThat(rows).extracting(SubsystemRolePO::getUserId)
-            .as("only the rows of the requested subsystem, in insertion order")
-            .containsExactly("u-pm", "u-dev");
+            .as("only the rows of the requested subsystem, grouped by role")
+            .containsExactly("u-dev", "u-pm");
+        assertThat(rows).extracting(SubsystemRolePO::getRole)
+            .as("ORDER BY role makes the matrix page's aggregation deterministic")
+            .containsExactly("DEV", "PM");
         assertThat(rows).extracting(SubsystemRolePO::getSubsystemId)
             .containsOnly(alpha);
-        assertThat(rows.get(0).roleEnum()).isEqualTo(SubsystemRole.PM);
-        assertThat(rows.get(1).roleEnum()).isEqualTo(SubsystemRole.DEV);
         assertThat(rows.get(0).getId()).isNotNull();
         assertThat(rows.get(0).getCreatedAt()).isNotNull();
+    }
+
+    @Test
+    void select_by_subsystem_orders_by_role_then_user() {
+        long alpha = givenSubsystem("M-ALPHA");
+
+        roles.insert(SubsystemRolePO.of(alpha, "u-z", SubsystemRole.TEST));
+        roles.insert(SubsystemRolePO.of(alpha, "u-b", SubsystemRole.DEV));
+        roles.insert(SubsystemRolePO.of(alpha, "u-a", SubsystemRole.DEV));
+        roles.insert(SubsystemRolePO.of(alpha, "u-c", SubsystemRole.OPS_MASTER));
+
+        assertThat(roles.selectBySubsystem(alpha))
+            .extracting(SubsystemRolePO::getRole, SubsystemRolePO::getUserId)
+            .containsExactly(
+                org.assertj.core.groups.Tuple.tuple("DEV", "u-a"),
+                org.assertj.core.groups.Tuple.tuple("DEV", "u-b"),
+                org.assertj.core.groups.Tuple.tuple("OPS_MASTER", "u-c"),
+                org.assertj.core.groups.Tuple.tuple("TEST", "u-z"));
     }
 
     @Test
@@ -191,13 +210,19 @@ class SubsystemRoleMapperTest {
     }
 
     @Test
-    void an_unknown_role_is_a_40000_not_silently_empty() {
-        assertThatThrownBy(() -> SubsystemRole.permsOf("NOT_A_ROLE"))
+    void permsOf_fails_closed_but_parse_and_labelOf_still_raise_40000() {
+        assertThat(SubsystemRole.permsOf("NOT_A_ROLE"))
+            .as("authentication skips a corrupt matrix row instead of failing the login")
+            .isEmpty();
+        assertThat(SubsystemRole.permsOf(null)).isEmpty();
+        assertThat(SubsystemRole.permsOf("  ")).isEmpty();
+
+        assertThatThrownBy(() -> SubsystemRole.parse("NOT_A_ROLE"))
             .isInstanceOfSatisfying(BizException.class,
                 ex -> assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID));
-        assertThatThrownBy(() -> SubsystemRole.labelOf(null))
+        assertThatThrownBy(() -> SubsystemRole.parse(null))
             .isInstanceOf(BizException.class);
-        assertThatThrownBy(() -> SubsystemRole.permsOf("  "))
+        assertThatThrownBy(() -> SubsystemRole.labelOf("  "))
             .isInstanceOf(BizException.class);
     }
 

@@ -42,6 +42,7 @@ class TaskControllerTest {
 
     @BeforeEach
     void resetFixtures() {
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM release_task_member");
         jdbc.update("DELETE FROM release_task");
         jdbc.update("DELETE FROM subsystem");
@@ -52,6 +53,9 @@ class TaskControllerTest {
         givenUser(TESTER, "TEST");
         givenUser(CREATOR);
         givenUser(PRODUCT);
+        // task:create now comes from the duty matrix; TEST deliberately gets no matrix role, so
+        // the "TEST holds no task:create" assertion below keeps its meaning.
+        givenMatrixRole(DEV, "DEV_LEAD");
         subsystemId = givenSubsystem("SCC-QUOTA");
     }
 
@@ -143,6 +147,17 @@ class TaskControllerTest {
             + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, CREATOR);
         Long id = jdbc.queryForObject("SELECT id FROM subsystem WHERE name = ?", Long.class, name);
         return id == null ? 0L : id;
+    }
+
+    /** Grants a matrix role on a subsystem with no units (permissions only, no extra scope). */
+    private void givenMatrixRole(String userId, String role) {
+        String name = "MX-TASK-" + userId;
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, userId);
+        Long matrixSystem = jdbc.queryForObject(
+            "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            matrixSystem, userId, role);
     }
 
     private void givenUser(String userId, String... roles) {

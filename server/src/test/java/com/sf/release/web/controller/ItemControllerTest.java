@@ -52,6 +52,7 @@ class ItemControllerTest {
 
     @BeforeEach
     void resetFixtures() {
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM node_task");
         jdbc.update("DELETE FROM pipeline_node");
         jdbc.update("DELETE FROM pipeline_instance");
@@ -73,6 +74,9 @@ class ItemControllerTest {
         givenUser(TESTER, "TEST");
         jdbc.update("INSERT INTO user_scope (user_id, scope_type, scope_id) VALUES (?, 'ALL', 0)",
             DEV);
+        // item:create / release:publish now come from the duty matrix; the matrix system has no
+        // units, so the explicit ALL scope above stays the only data scope.
+        givenMatrixRole(DEV, "DEV_LEAD");
         long subsystemId = givenSubsystem("SCC-T2");
         taskId = givenTask(subsystemId, "202611-T2");
         unitId = givenUnit(subsystemId, "t2-api");
@@ -252,6 +256,17 @@ class ItemControllerTest {
     private int count(String table) {
         List<Integer> counts = jdbc.queryForList("SELECT COUNT(*) FROM " + table, Integer.class);
         return counts.isEmpty() || counts.get(0) == null ? 0 : counts.get(0);
+    }
+
+    /** Grants a matrix role on a subsystem with no units (permissions only, no extra scope). */
+    private void givenMatrixRole(String userId, String role) {
+        String name = "MX-ITEM-" + userId;
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, userId);
+        Long matrixSystem = jdbc.queryForObject(
+            "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            matrixSystem, userId, role);
     }
 
     private void givenUser(String userId, String... roles) {

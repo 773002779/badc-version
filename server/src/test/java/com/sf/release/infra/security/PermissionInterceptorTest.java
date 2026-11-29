@@ -92,6 +92,8 @@ class PermissionInterceptorTest {
 
     @BeforeEach
     void resetAuthFixtures() {
+        jdbc.update("DELETE FROM subsystem_role");
+        jdbc.update("DELETE FROM subsystem WHERE name LIKE 'MX-%'");
         jdbc.update("DELETE FROM user_scope");
         jdbc.update("DELETE FROM user_role");
         jdbc.update("DELETE FROM app_user");
@@ -114,6 +116,7 @@ class PermissionInterceptorTest {
     @Test
     void out_of_scope_unit_returns_40009() throws Exception {
         givenUser("u-dev", ACTIVE, "DEV");
+        givenMatrixRole("u-dev", "DEV_LEAD");
         givenUnitScope("u-dev", 1L);
 
         mvc.perform(probe("/security-probe/unit", "u-dev").param("unitId", "1"))
@@ -197,6 +200,7 @@ class PermissionInterceptorTest {
     @Test
     void permitted_call_reaches_handler() throws Exception {
         givenUser("u-dev", ACTIVE, "DEV");
+        givenMatrixRole("u-dev", "DEV_LEAD");
 
         mvc.perform(probe("/security-probe/publish", "u-dev"))
            .andExpect(status().isOk())
@@ -222,6 +226,7 @@ class PermissionInterceptorTest {
     @Test
     void empty_scope_denies_unit_access() throws Exception {
         givenUser("u-dev", ACTIVE, "DEV");
+        givenMatrixRole("u-dev", "DEV_LEAD");
 
         mvc.perform(probe("/security-probe/unit", "u-dev").param("unitId", "42"))
            .andExpect(status().isOk())
@@ -240,6 +245,7 @@ class PermissionInterceptorTest {
 
         // An explicit scope_type='ALL' row grants unrestricted access to any role.
         givenUser("u-dev", ACTIVE, "DEV");
+        givenMatrixRole("u-dev", "DEV_LEAD");
         givenAllScope("u-dev");
         mvc.perform(probe("/security-probe/unit", "u-dev").param("unitId", "7"))
            .andExpect(status().isOk())
@@ -291,6 +297,20 @@ class PermissionInterceptorTest {
         for (String role : roles) {
             jdbc.update("INSERT INTO user_role (user_id, role) VALUES (?, ?)", userId, role);
         }
+    }
+
+    /**
+     * Grants the permission points of a duty-matrix role through a subsystem with no deployment
+     * units, so the caller's unit scope is exactly the {@code user_scope} rows the test seeds.
+     */
+    private void givenMatrixRole(String userId, String role) {
+        String name = "MX-" + userId + "-" + role;
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, userId);
+        Long subsystemId = jdbc.queryForObject(
+            "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            subsystemId, userId, role);
     }
 
     private void givenUnitScope(String userId, long unitId) {

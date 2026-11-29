@@ -62,6 +62,7 @@ class RerunControllerTest {
     @BeforeEach
     void resetFixtures() {
         TestUserContext.allUnits(DEV);
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM node_task");
         jdbc.update("DELETE FROM pipeline_node");
         jdbc.update("DELETE FROM pipeline_instance");
@@ -80,6 +81,9 @@ class RerunControllerTest {
 
         givenUser(OWNER, null);
         givenUser(DEV, "DEV");
+        // release:publish now comes from the duty matrix; the unit-less subsystem leaves the
+        // explicit ALL scope row below as the only data scope.
+        givenMatrixRole(DEV, "DEV_LEAD");
         jdbc.update("INSERT INTO user_scope (user_id, scope_type, scope_id) VALUES (?, 'ALL', 0)",
             DEV);
         long subsystemId = givenSubsystem("SCC-T15-HTTP");
@@ -164,6 +168,17 @@ class RerunControllerTest {
     }
 
     // ------------------------------------------------------------------ fixtures and helpers
+
+    /** Grants a matrix role on a subsystem with no units (permissions only, no extra scope). */
+    private void givenMatrixRole(String userId, String role) {
+        String name = "MX-RERUN-" + userId;
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, userId);
+        Long matrixSystem = jdbc.queryForObject(
+            "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            matrixSystem, userId, role);
+    }
 
     private void givenUser(String userId, String role) {
         jdbc.update("INSERT INTO app_user (id, name, status, created_at) VALUES (?, ?, 'ACTIVE', NOW(3))",

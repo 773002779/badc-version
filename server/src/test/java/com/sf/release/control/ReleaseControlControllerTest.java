@@ -74,6 +74,12 @@ class ReleaseControlControllerTest {
         ControlFixtures.givenUser(jdbc, OUT_OF_SCOPE, "OPS");
         ControlFixtures.givenUser(jdbc, CREATOR, "DEV");
         ControlFixtures.givenUser(jdbc, "ctrlh-owner");
+        // Operation permissions now come from the duty matrix. The unit-less subsystems keep the
+        // user_scope rows below as the only data scope, so OUT_OF_SCOPE stays out of unitId.
+        ControlFixtures.givenMatrixRole(jdbc, DEV, "DEV_LEAD");
+        ControlFixtures.givenMatrixRole(jdbc, CREATOR, "DEV_LEAD");
+        ControlFixtures.givenMatrixRole(jdbc, OPS, "OPS_LEAD");
+        ControlFixtures.givenMatrixRole(jdbc, OUT_OF_SCOPE, "OPS_LEAD");
 
         subsystemId = ControlFixtures.givenSubsystem(jdbc, "SCC-CONTROL-HTTP", "ctrlh-owner");
         taskId = ControlFixtures.givenTask(jdbc, subsystemId, "202611-CONTROL-HTTP", CREATOR);

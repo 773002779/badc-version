@@ -26,6 +26,7 @@ final class ControlFixtures {
 
     /** Empties every table the control tests touch and restores the seeded notification setting. */
     static void clean(JdbcTemplate jdbc) {
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM notification");
         jdbc.update("DELETE FROM notification_setting");
         jdbc.update("INSERT INTO notification_setting (id, wecom_enabled, wecom_webhook, updated_at)"
@@ -61,6 +62,21 @@ final class ControlFixtures {
         for (String role : roles) {
             jdbc.update("INSERT INTO user_role (user_id, role) VALUES (?, ?)", userId, role);
         }
+    }
+
+    /**
+     * Grants a duty-matrix role on a subsystem with no deployment units: the role's permission
+     * points are added to the caller, while the unit scope stays exactly the explicit
+     * {@code user_scope} rows the test seeds.
+     */
+    static void givenMatrixRole(JdbcTemplate jdbc, String userId, String role) {
+        String name = "MX-CTRL-" + userId;
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, userId);
+        Long matrixSystem = jdbc.queryForObject(
+            "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            matrixSystem, userId, role);
     }
 
     static void givenScope(JdbcTemplate jdbc, String userId, long unitId) {

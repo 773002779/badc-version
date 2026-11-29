@@ -29,8 +29,10 @@ import static com.sf.release.common.security.Permissions.WINDOW_MANAGE;
  * reading is granted by the subsystem scope the matrix activates, not by a permission point.
  *
  * <p>{@link #permsOf(String)} is what the authentication provider merges into the caller's
- * effective permissions (Task 8); an unknown persisted role fails closed with 40000 instead of
- * degrading to an empty set, so a corrupt row cannot silently strip or invent authority.
+ * effective permissions (Task 8). It fails closed per row: an unknown or blank persisted role
+ * yields an empty set, so a corrupt row can neither invent nor strip authority — the provider
+ * additionally logs the bad row. {@link #parse(String)} keeps throwing 40000 for the explicit
+ * API validation of Task 10.
  */
 public enum SubsystemRole {
     PM("项管", Set.of()),
@@ -68,9 +70,20 @@ public enum SubsystemRole {
         return parse(role).label;
     }
 
-    /** The permission points of a persisted role name; unknown names are a 40000. */
+    /**
+     * The permission points of a persisted role name. Unknown or blank names fail closed to an
+     * empty set (never an exception) so authentication can skip a corrupt matrix row; callers
+     * that validate user input use {@link #parse(String)} instead.
+     */
     public static Set<String> permsOf(String role) {
-        return parse(role).perms;
+        if (role == null || role.isBlank()) {
+            return Set.of();
+        }
+        try {
+            return valueOf(role.trim().toUpperCase(Locale.ROOT)).perms;
+        } catch (IllegalArgumentException ex) {
+            return Set.of();
+        }
     }
 
     /**

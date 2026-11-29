@@ -66,6 +66,14 @@ class FreezeControllerTest {
         givenUser(LEAD, "OPS_LEAD");
         givenUser(TESTER, "TEST");
         givenUser(ADMIN, "ADMIN");
+
+        // 封板/解封 are platform-level governance by global role (部门经理 / 运维负责人), not one of
+        // the nine matrix roles, so V38's operation-grant trim removed their seed. The mapping is
+        // configurable data; re-grant it here so the endpoint gate is still exercised by its role.
+        jdbc.update("INSERT IGNORE INTO role_permission (role, perm)"
+            + " VALUES ('DEPT_MANAGER', 'control:freeze')");
+        jdbc.update("INSERT IGNORE INTO role_permission (role, perm)"
+            + " VALUES ('OPS_LEAD', 'control:unfreeze')");
     }
 
     @Test

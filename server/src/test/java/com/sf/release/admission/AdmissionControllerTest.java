@@ -53,6 +53,7 @@ class AdmissionControllerTest {
 
     @BeforeEach
     void givenGivenAnAdmittableRelease() {
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM approval");
         jdbc.update("DELETE FROM admission_snapshot");
         jdbc.update("DELETE FROM freeze_event");
@@ -76,6 +77,10 @@ class AdmissionControllerTest {
         givenUser(DEV, "DEV");
         givenUser(OUTSIDER, "DEV");
         givenUser(TESTER, "TEST");
+        // control:submit-prod now comes from the duty matrix (DEV_LEAD); the matrix row lives on
+        // a subsystem without units so only the explicit user_scope below defines the scope.
+        givenMatrixRole(DEV, "DEV_LEAD");
+        givenMatrixRole(OUTSIDER, "DEV_LEAD");
 
         subsystemId = givenSubsystem("AC-SYS");
         unitId = givenUnit(subsystemId, "ac-unit");
@@ -365,6 +370,17 @@ class AdmissionControllerTest {
                 + " issues, attempt, created_at, updated_at)"
                 + " VALUES (?, ?, 'SONAR', 'IMAGE', ?, ?, 0, 1, NOW(3), NOW(3))",
             itemId, orderId, status, severity);
+    }
+
+    /** Grants a matrix role on a subsystem with no units (permissions only, no extra scope). */
+    private void givenMatrixRole(String userId, String role) {
+        String name = "MX-ADM-" + userId;
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, userId);
+        Long matrixSystem = jdbc.queryForObject(
+            "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            matrixSystem, userId, role);
     }
 
     private void givenUser(String userId, String... roles) {

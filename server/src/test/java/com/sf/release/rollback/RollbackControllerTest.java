@@ -66,6 +66,10 @@ class RollbackControllerTest {
         givenUser(OPS, "OPS");
         givenUser(DEV, "DEV");
         givenUser(NO_SCOPE, "OPS");
+        // rollback:execute now comes from the duty matrix; the unit-less subsystems leave the
+        // explicit user_scope rows as the only scope (NO_SCOPE deliberately has none).
+        givenMatrixRole(OPS, "OPS_LEAD");
+        givenMatrixRole(NO_SCOPE, "OPS_LEAD");
 
         subsystemId = givenSubsystem("RBCTRL-SYS");
         unitId = givenUnit(subsystemId, "rbctrl-unit");
@@ -324,6 +328,17 @@ class RollbackControllerTest {
         return id == null ? 0L : id;
     }
 
+    /** Grants a matrix role on a subsystem with no units (permissions only, no extra scope). */
+    private void givenMatrixRole(String userId, String role) {
+        String name = "MX-RB-" + userId;
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, userId);
+        Long matrixSystem = jdbc.queryForObject(
+            "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            matrixSystem, userId, role);
+    }
+
     private void givenUser(String userId, String... roles) {
         jdbc.update("INSERT INTO app_user (id, name, status, created_at)"
             + " VALUES (?, ?, 'ACTIVE', NOW(3))", userId, "用户" + userId);
@@ -404,6 +419,7 @@ class RollbackControllerTest {
     }
 
     private void cleanDatabase() {
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM rollback_record");
         jdbc.update("DELETE FROM pipeline_item_failure");
         jdbc.update("DELETE FROM node_task");

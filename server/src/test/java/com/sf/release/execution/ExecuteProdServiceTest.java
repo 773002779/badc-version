@@ -87,6 +87,10 @@ class ExecuteProdServiceTest {
         givenUser(DEV, "DEV");
         givenUser(LEAD, "OPS_LEAD");
         givenUser(MANAGER, "DEPT_MANAGER");
+        // control:execute-prod now comes from the duty matrix; unit-less subsystems keep the
+        // explicit user_scope rows as the only scope (OPS_NO_SCOPE must stay without one).
+        givenMatrixRole(OPS, "OPS_LEAD");
+        givenMatrixRole(OPS_NO_SCOPE, "OPS_LEAD");
 
         subsystemId = givenSubsystem("EX-SYS");
         unitId = givenUnit(subsystemId, "ex-unit");
@@ -497,6 +501,7 @@ class ExecuteProdServiceTest {
     }
 
     private void cleanDatabase() {
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM gate_waiver");
         jdbc.update("DELETE FROM gate_check");
         jdbc.update("DELETE FROM freeze_event");
@@ -517,6 +522,17 @@ class ExecuteProdServiceTest {
         jdbc.update("DELETE FROM user_scope");
         jdbc.update("DELETE FROM user_role");
         jdbc.update("DELETE FROM app_user");
+    }
+
+    /** Grants a matrix role on a subsystem with no units (permissions only, no extra scope). */
+    private void givenMatrixRole(String userId, String role) {
+        String name = "MX-EX-" + userId;
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, userId);
+        Long matrixSystem = jdbc.queryForObject(
+            "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            matrixSystem, userId, role);
     }
 
     private void givenUser(String userId, String... roles) {

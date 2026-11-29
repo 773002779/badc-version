@@ -16,8 +16,9 @@ import java.util.List;
 @Mapper
 public interface SubsystemRoleMapper extends BaseMapper<SubsystemRolePO> {
 
-    /** Every assignment of one subsystem, in insertion order. */
-    @Select("SELECT * FROM subsystem_role WHERE subsystem_id = #{subsystemId} ORDER BY id")
+    /** Every assignment of one subsystem, grouped by role for the matrix page. */
+    @Select("SELECT * FROM subsystem_role WHERE subsystem_id = #{subsystemId}"
+        + " ORDER BY role, user_id, id")
     List<SubsystemRolePO> selectBySubsystem(@Param("subsystemId") long subsystemId);
 
     /** Every assignment of one user, grouped by subsystem for a stable read. */

@@ -67,6 +67,10 @@ class DailyControllerTest {
         // DEV sees the unit under test; OTHER_SCOPE has the permission but not that unit.
         givenUnitScope(DEV, "ALL", 0L);
         givenUnitScope(OTHER_SCOPE, "UNIT", 8_800_000L);
+        // release:daily now comes from the duty matrix. The matrix rows live on unit-less
+        // subsystems, so DEV keeps ALL and OTHER_SCOPE keeps only the unrelated unit.
+        givenMatrixRole(DEV, "DEV_LEAD");
+        givenMatrixRole(OTHER_SCOPE, "DEV_LEAD");
 
         long subsystemId = givenSubsystem("SCC-DAILY-HTTP");
         long taskId = givenTask(subsystemId, "202611-DAILY-HTTP");
@@ -271,7 +275,8 @@ class DailyControllerTest {
 
     private void clearSchema() {
         for (String table : List.of("audit_log", "notification", "notification_setting",
-            "coding_conn", "deploy_unit_lock", "rollback_record", "pipeline_item_failure",
+            "coding_conn", "subsystem_role", "deploy_unit_lock", "rollback_record",
+            "pipeline_item_failure",
             "node_task", "pipeline_node", "pipeline_instance", "env_de", "coding_task_binding",
             "release_order", "release_item", "release_task_member", "release_task", "deploy_unit",
             "subsystem", "user_scope", "user_role", "app_user")) {
@@ -287,6 +292,17 @@ class DailyControllerTest {
     private void givenUser(String userId, String role) {
         givenUser(userId);
         jdbc.update("INSERT INTO user_role (user_id, role) VALUES (?, ?)", userId, role);
+    }
+
+    /** Grants a matrix role on a subsystem with no units (permissions only, no extra scope). */
+    private void givenMatrixRole(String userId, String role) {
+        String name = "MX-DAILY-" + userId;
+        jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
+            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, OWNER);
+        Long matrixSystem = jdbc.queryForObject(
+            "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            matrixSystem, userId, role);
     }
 
     private void givenUnitScope(String userId, String scopeType, long scopeId) {
