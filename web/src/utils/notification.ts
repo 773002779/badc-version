@@ -14,8 +14,9 @@ export function bumpNotifications() {
 
 /**
  * The click target of one notification (design §7): ORDER opens its 发布单, ITEM its publish number
- * (falling back to the item id while no ITEM rows exist yet), UNIT the deployment unit, FREEZE the
- * production-control page, WAIVER the gate section of its 发布单.
+ * (falling back to the item id while no ITEM rows exist yet), UNIT the deployment unit, SUBSYSTEM
+ * the system workspace's authority-matrix section, FREEZE the production-control page, WAIVER the
+ * gate section of its 发布单.
  *
  * @return the router path, or `null` for an object type this build does not know about — the caller
  *     then keeps the user where they are instead of routing somewhere wrong
@@ -32,6 +33,8 @@ export function notificationTarget(n: NotificationView): string | null {
     }
     case 'UNIT':
       return n.objectId ? `/units/${n.objectId}` : null
+    case 'SUBSYSTEM':
+      return n.objectId ? `/subsystems/${n.objectId}?section=matrix` : null
     case 'FREEZE':
       return '/control'
     case 'WAIVER':

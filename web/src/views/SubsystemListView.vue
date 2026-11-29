@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { createSubsystem, listDicts, listSubsystems } from '../api'
-import type { DictView, PageResult, SubsystemView } from '../api/types'
+import { createSubsystem, getMe, listDicts, listSubsystems, searchUsers } from '../api'
+import type { DictView, PageResult, SubsystemView, UserBriefView } from '../api/types'
 import { ApiError } from '../api/http'
 import PageHeader from '../components/PageHeader.vue'
 import DataSection from '../components/DataSection.vue'
 import EmptyState from '../components/EmptyState.vue'
 import StatusDot from '../components/StatusDot.vue'
+
+const router = useRouter()
 
 const rows = ref<PageResult<SubsystemView> | null>(null)
 const loading = ref(false)
@@ -15,11 +18,43 @@ const error = ref<string | null>(null)
 const keyword = ref('')
 const dialog = ref(false)
 const saving = ref(false)
+// Creating a system is a global capability (`system:create`), not the per-system `setting:manage`.
+const canCreate = ref(false)
 
 // Slice 4: the three subsystem attributes on the create form — deployEnvs is the
 // multi-select whose options come from the DEPLOY_ENV dictionary, businessLine a
 // clearable single select of BUSINESS_LINE, level the closed L1/L2/L3 vocabulary.
 const LEVELS = ['L1', 'L2', 'L3'] as const
+
+// The four roles the create form may seed; the creator is always added as 主运维 server-side.
+const INITIAL_ROLE_FIELDS = [
+  { role: 'PM', label: '项管' },
+  { role: 'DEV_LEAD', label: '研发负责人' },
+  { role: 'OPS_LEAD', label: '运维经理' },
+  { role: 'OPS_MASTER', label: '运维组长' }
+] as const
+type InitialRoleName = (typeof INITIAL_ROLE_FIELDS)[number]['role']
+
+const initialRoles = reactive<Record<InitialRoleName, string[]>>({
+  PM: [],
+  DEV_LEAD: [],
+  OPS_LEAD: [],
+  OPS_MASTER: []
+})
+const roleOptions = reactive<Record<InitialRoleName, UserBriefView[]>>({
+  PM: [],
+  DEV_LEAD: [],
+  OPS_LEAD: [],
+  OPS_MASTER: []
+})
+const roleLoading = reactive<Record<InitialRoleName, boolean>>({
+  PM: false,
+  DEV_LEAD: false,
+  OPS_LEAD: false,
+  OPS_MASTER: false
+})
+// Selected users must stay resolvable after the next search replaces the option list.
+const userCache = new Map<string, UserBriefView>()
 
 const envOptions = ref<DictView[]>([])
 const lineOptions = ref<DictView[]>([])
@@ -66,6 +101,55 @@ async function loadDicts() {
   }
 }
 
+async function loadPermissions() {
+  try {
+    const me = await getMe()
+    canCreate.value = me.perms.includes('system:create')
+  } catch {
+    // The list itself still renders; without the permission the create entry stays hidden.
+    canCreate.value = false
+  }
+}
+
+function pickLabel(user: UserBriefView): string {
+  return user.name ? `${user.id} ${user.name}` : user.id
+}
+
+function selectedUsers(role: InitialRoleName): UserBriefView[] {
+  return initialRoles[role]
+    .map((id) => userCache.get(id))
+    .filter((user): user is UserBriefView => !!user)
+}
+
+/** Restore the tags' labels when the dropdown reopens after its options were reset. */
+function seedRoleOptions(role: InitialRoleName) {
+  if (!roleOptions[role].length && initialRoles[role].length) {
+    roleOptions[role] = selectedUsers(role)
+  }
+}
+
+async function searchRoleUsers(role: InitialRoleName, keyword: string) {
+  const term = keyword.trim()
+  if (!term) {
+    roleOptions[role] = selectedUsers(role)
+    return
+  }
+  roleLoading[role] = true
+  try {
+    const users = await searchUsers(term)
+    for (const user of users) userCache.set(user.id, user)
+    const seen = new Set(users.map((user) => user.id))
+    for (const user of selectedUsers(role)) {
+      if (!seen.has(user.id)) users.unshift(user)
+    }
+    roleOptions[role] = users
+  } catch {
+    roleOptions[role] = selectedUsers(role)
+  } finally {
+    roleLoading[role] = false
+  }
+}
+
 async function load() {
   loading.value = true
   error.value = null
@@ -86,6 +170,7 @@ async function load() {
 }
 
 onMounted(() => {
+  loadPermissions()
   loadDicts()
   load()
 })
@@ -97,7 +182,10 @@ async function submit() {
   }
   saving.value = true
   try {
-    await createSubsystem({
+    const initialRoleAssignments = INITIAL_ROLE_FIELDS.flatMap(({ role }) =>
+      initialRoles[role].map((userId) => ({ role, userId }))
+    )
+    const id = await createSubsystem({
       name: draft.name.trim(),
       ownerId: draft.ownerId.trim(),
       agentId: draft.agentId || undefined,
@@ -106,12 +194,17 @@ async function submit() {
       codingProject: draft.codingProject || undefined,
       deployEnvs: draft.deployEnvs,
       businessLine: draft.businessLine || undefined,
-      level: draft.level
+      level: draft.level,
+      initialRoles: initialRoleAssignments.length ? initialRoleAssignments : undefined
     })
     dialog.value = false
     draft.name = ''
+    for (const { role } of INITIAL_ROLE_FIELDS) {
+      initialRoles[role] = []
+      roleOptions[role] = []
+    }
     ElMessage.success('系统已创建')
-    await load()
+    await router.push(`/subsystems/${id}?section=overview`)
   } catch (e) {
     ElMessage.error(e instanceof ApiError ? e.message : '创建失败')
   } finally {
@@ -123,7 +216,7 @@ async function submit() {
 <template>
   <div>
     <PageHeader title="系统" description="研发组织单元，下挂部署单元与二方库。">
-      <el-button type="primary" @click="dialog = true">新建系统</el-button>
+      <el-button v-if="canCreate" type="primary" @click="dialog = true">新建系统</el-button>
     </PageHeader>
 
     <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" style="margin-bottom: 16px" />
@@ -222,6 +315,35 @@ async function submit() {
               <el-option v-for="l in LEVELS" :key="l" :value="l">
                 <span>{{ l }}</span>
               </el-option>
+            </el-select>
+          </el-form-item>
+        </div>
+        <!-- Optional initial duty matrix: the creator is always added as 主运维 by the backend. -->
+        <el-form-item label="初始职责（选填）">
+          <div class="weak small" style="line-height: 1.5">
+            创建人自动成为主运维（PRIMARY_OPS）；以下几项可留空，稍后在职责矩阵中维护。
+          </div>
+        </el-form-item>
+        <div class="grid grid-2">
+          <el-form-item v-for="field in INITIAL_ROLE_FIELDS" :key="field.role" :label="field.label">
+            <el-select
+              v-model="initialRoles[field.role]"
+              multiple
+              filterable
+              remote
+              reserve-keyword
+              :remote-method="(term: string) => searchRoleUsers(field.role, term)"
+              :loading="roleLoading[field.role]"
+              placeholder="输入工号或姓名搜索"
+              style="width: 100%"
+              @focus="seedRoleOptions(field.role)"
+            >
+              <el-option
+                v-for="user in roleOptions[field.role]"
+                :key="user.id"
+                :label="pickLabel(user)"
+                :value="user.id"
+              />
             </el-select>
           </el-form-item>
         </div>

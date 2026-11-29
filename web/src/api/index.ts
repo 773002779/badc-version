@@ -12,6 +12,7 @@ import type {
   CodingJobView,
   CodingProbeView,
   ControlResult,
+  CreateSubsystemBody,
   DailyDetailView,
   DailyPage,
   DailyStartResult,
@@ -78,18 +79,8 @@ export const getCapabilities = (id: number) =>
 export const saveLevel = (id: number, level: string) =>
   api<void>(`/subsystems/${id}/level`, { method: 'PUT', body: JSON.stringify({ level }) })
 
-export const createSubsystem = (body: {
-  name: string
-  ownerId: string
-  agentId?: string
-  description?: string
-  gitUrl?: string
-  codingProject?: string
-  /** Slice 4: the three subsystem attributes (deployEnvs validated against the dict). */
-  deployEnvs?: string[]
-  businessLine?: string
-  level?: string
-}) => api<number>('/subsystems', { method: 'POST', body: JSON.stringify(body) })
+export const createSubsystem = (body: CreateSubsystemBody) =>
+  api<number>('/subsystems', { method: 'POST', body: JSON.stringify(body) })
 
 /** Whole-form replace (as the backend defines it): the subsystem's system id cannot change. */
 export const updateSubsystem = (

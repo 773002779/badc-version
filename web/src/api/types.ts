@@ -53,6 +53,30 @@ export interface SubsystemView {
   updatedAt?: string
 }
 
+/** One optional duty-matrix assignment of the system create form (`POST /subsystems`). */
+export interface InitialRoleRequest {
+  role: string
+  userId: string
+}
+
+/**
+ * The system create body. `initialRoles` is optional; the creator always becomes 主运维
+ * (`PRIMARY_OPS`) and the backend limits these roles to PM/DEV_LEAD/OPS_LEAD/OPS_MASTER.
+ */
+export interface CreateSubsystemBody {
+  name: string
+  ownerId: string
+  agentId?: string
+  description?: string
+  gitUrl?: string
+  codingProject?: string
+  /** Slice 4: the three subsystem attributes (deployEnvs validated against the dict). */
+  deployEnvs?: string[]
+  businessLine?: string
+  level?: string
+  initialRoles?: InitialRoleRequest[]
+}
+
 export interface UnitView {
   id: number
   subsystemId: number
