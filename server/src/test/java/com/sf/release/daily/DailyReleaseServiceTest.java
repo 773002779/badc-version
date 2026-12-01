@@ -277,7 +277,7 @@ class DailyReleaseServiceTest {
         assertThatThrownBy(() -> dailyService.start(noDeItem))
             .isInstanceOf(BizException.class)
             .satisfies(ex -> assertThat(((BizException) ex).getError())
-                .isEqualTo(BizError.STATE_NOT_ALLOWED))
+                .isEqualTo(BizError.UNIT_NOT_CONFIGURED))
             .hasMessageContaining("没有日常/测试环境 DE");
         assertThat(count("pipeline_instance")).isZero();
     }
@@ -294,7 +294,7 @@ class DailyReleaseServiceTest {
         assertThatThrownBy(() -> dailyService.start(noPlanItem))
             .isInstanceOf(BizException.class)
             .satisfies(ex -> assertThat(((BizException) ex).getError())
-                .isEqualTo(BizError.STATE_NOT_ALLOWED))
+                .isEqualTo(BizError.UNIT_NOT_CONFIGURED))
             .hasMessageContaining("日常部署");
         assertThat(count("pipeline_instance")).isZero();
         assertThat(noPlanDe).isPositive();

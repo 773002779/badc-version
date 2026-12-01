@@ -79,6 +79,8 @@ class AdmissionServiceTest {
         jdbc.update("DELETE FROM release_task_member");
         jdbc.update("DELETE FROM release_task");
         jdbc.update("DELETE FROM release_order");
+        jdbc.update("DELETE FROM env_de");
+        jdbc.update("DELETE FROM coding_task_binding");
         jdbc.update("DELETE FROM deploy_unit");
         jdbc.update("DELETE FROM subsystem");
         jdbc.update("DELETE FROM window_exception");
@@ -575,7 +577,15 @@ class AdmissionServiceTest {
                 + " created_at, updated_at) VALUES (?, ?, 'UNIT', ?, 'ACTIVE', NOW(3), NOW(3))",
             subsystemId, name, USER);
         Long id = jdbc.queryForObject("SELECT id FROM deploy_unit WHERE name = ?", Long.class, name);
-        return id == null ? 0L : id;
+        long unitId = id == null ? 0L : id;
+        // 提交生产 validates the production stage: PROD_DEPLOY + a production-family DE.
+        jdbc.update("INSERT INTO coding_task_binding (unit_id, task_kind, task_id, enabled,"
+            + " created_at, updated_at) VALUES (?, 'PROD_DEPLOY', 'P-PROD', 1, NOW(3), NOW(3))",
+            unitId);
+        jdbc.update("INSERT INTO env_de (unit_id, env_kind, de_name, deploy_batch_no,"
+            + " created_at, updated_at) VALUES (?, 'PROD', ?, 1, NOW(3), NOW(3))",
+            unitId, name + "-prod");
+        return unitId;
     }
 
     private long givenTask(long subsystemId, String name) {

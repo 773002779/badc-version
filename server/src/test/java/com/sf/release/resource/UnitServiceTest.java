@@ -154,7 +154,7 @@ class UnitServiceTest {
     }
 
     @Test
-    void publishable_requires_build_test_and_prod_deploy() {
+    void publishable_requires_build_and_test_deploy_only() {
         long id = unitService.create(cmd("quota-api"));
 
         assertThatThrownBy(() -> unitService.assertPublishable(id))
@@ -164,11 +164,9 @@ class UnitServiceTest {
             .satisfies(error -> assertThat(((BizError) error).getCode())
                 .isEqualTo(UNIT_NOT_CONFIGURED_CODE));
 
+        // 发起上线 no longer needs the production binding; the test stage is the whole rule.
         unitService.bindCodingTasks(id, List.of(build("P-BUILD"), testDeploy("P-TEST")));
-        assertThatThrownBy(() -> unitService.assertPublishable(id))
-            .as("BUILD + TEST_DEPLOY without PROD_DEPLOY is not publishable")
-            .isInstanceOf(BizException.class)
-            .extracting("error").isEqualTo(BizError.UNIT_NOT_CONFIGURED);
+        assertThatCode(() -> unitService.assertPublishable(id)).doesNotThrowAnyException();
 
         // Binding accumulates: PROD_DEPLOY is added, the first two stay.
         unitService.bindCodingTasks(id, List.of(prodDeploy("P-PROD")));
@@ -177,6 +175,30 @@ class UnitServiceTest {
         assertThat(taskId(id, "BUILD")).isEqualTo("P-BUILD");
         assertThat(taskId(id, "TEST_DEPLOY")).isEqualTo("P-TEST");
         assertThat(taskId(id, "PROD_DEPLOY")).isEqualTo("P-PROD");
+    }
+
+    @Test
+    void production_configuration_requires_the_prod_binding_and_a_production_family_de() {
+        long id = unitService.create(cmd("quota-api"));
+        unitService.bindCodingTasks(id, List.of(build("P-BUILD"), testDeploy("P-TEST")));
+        unitService.addEnvDe(id, env("TEST", "quota-api-sit", 0));
+
+        assertThatThrownBy(() -> unitService.assertProductionConfigured(id))
+            .as("no PROD_DEPLOY binding")
+            .isInstanceOf(BizException.class)
+            .extracting("error").isEqualTo(BizError.UNIT_NOT_CONFIGURED)
+            .satisfies(error -> assertThat(((BizError) error).getCode())
+                .isEqualTo(UNIT_NOT_CONFIGURED_CODE));
+
+        unitService.bindCodingTasks(id, List.of(prodDeploy("P-PROD")));
+        assertThatThrownBy(() -> unitService.assertProductionConfigured(id))
+            .as("PROD_DEPLOY without a production-family DE")
+            .isInstanceOf(BizException.class)
+            .extracting("error").isEqualTo(BizError.UNIT_NOT_CONFIGURED);
+
+        unitService.addEnvDe(id, env("DR", "quota-api-dr", 1));
+        assertThatCode(() -> unitService.assertProductionConfigured(id))
+            .doesNotThrowAnyException();
     }
 
     @Test

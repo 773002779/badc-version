@@ -166,12 +166,12 @@ class DailyControllerTest {
     }
 
     @Test
-    void a_unit_without_a_daily_or_test_de_is_refused_with_40001() throws Exception {
+    void a_unit_without_a_daily_or_test_de_is_refused_with_40011() throws Exception {
         jdbc.update("DELETE FROM env_de WHERE unit_id = ?", unitId);
 
         mvc.perform(post(ITEMS_PATH, itemId).header(USER_HEADER, DEV))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.code").value(40001))
+            .andExpect(jsonPath("$.code").value(40011))
             .andExpect(jsonPath("$.message").value(
                 org.hamcrest.Matchers.containsString("日常/测试环境 DE")));
     }

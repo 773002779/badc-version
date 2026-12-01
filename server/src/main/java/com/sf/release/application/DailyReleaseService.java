@@ -66,7 +66,7 @@ import java.util.Objects;
  *
  * <p><strong>Validation order (design §5).</strong> permission {@code release:daily} → the item
  * exists and is a UNIT (a LIB item is refused) → the unit is inside the caller's data scope (40009)
- * → the task is not archived → the daily target DEs and the CODING bindings are ready (40001) →
+ * → the task is not archived → the daily target DEs and the CODING bindings are ready (40011) →
  * create the instance in one transaction → audit {@code DAILY_START} → advance the pipeline.
  *
  * <p><strong>Parallel by design.</strong> FR-D-01: the same 变更项 may start several daily
@@ -151,9 +151,9 @@ public class DailyReleaseService {
      * Starts one daily release of {@code itemId} and answers its pipeline number and instance id.
      *
      * @throws BizException 40000 the item does not exist (or has no task); 40001 the item is a LIB,
-     *     its system is {@code OFFLINE}, its task is archived, the unit has no DAILY/TEST DE, or a
-     *     CODING binding is missing; 40009 the caller has no {@code release:daily} or no data scope
-     *     on the unit
+     *     its system is {@code OFFLINE} or its task is archived; 40011 the unit has no DAILY/TEST
+     *     DE or a CODING binding is missing; 40009 the caller has no {@code release:daily} or no
+     *     data scope on the unit
      */
     public StartResult start(long itemId) {
         CurrentUser user = UserContext.current();
@@ -309,23 +309,23 @@ public class DailyReleaseService {
     }
 
     /**
-     * 40001 when the unit cannot run a daily release: no {@code DAILY}/{@code TEST} DE (C24), no
+     * 40011 when the unit cannot run a daily release: no {@code DAILY}/{@code TEST} DE (C24), no
      * deploy plan (enabled {@code DAILY_DEPLOY}, else {@code TEST_DEPLOY} binding) or no build plan
      * (enabled {@code BUILD} binding, else the item's snapshot). Checked <em>before</em> anything
      * is written, so a malformed start leaves no half-created instance.
      */
     private void requireDailyConfiguration(ReleaseItem item, long unitId, List<EnvDe> envDes) {
         if (dailyTargets(envDes).isEmpty()) {
-            throw new BizException(BizError.STATE_NOT_ALLOWED,
+            throw new BizException(BizError.UNIT_NOT_CONFIGURED,
                 "单元没有日常/测试环境 DE，无法日常发布", Map.of("unitId", unitId));
         }
         if (deployPlan(unitId) == null) {
-            throw new BizException(BizError.STATE_NOT_ALLOWED,
+            throw new BizException(BizError.UNIT_NOT_CONFIGURED,
                 "部署单元未配置日常部署（DAILY_DEPLOY/TEST_DEPLOY）CODING 任务，无法日常发布",
                 Map.of("unitId", unitId));
         }
         if (buildPlan(item, unitId) == null) {
-            throw new BizException(BizError.STATE_NOT_ALLOWED,
+            throw new BizException(BizError.UNIT_NOT_CONFIGURED,
                 "部署单元未配置构建（BUILD）CODING 任务，无法日常发布",
                 Map.of("unitId", unitId, "itemId", item.id()));
         }

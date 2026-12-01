@@ -139,6 +139,9 @@ class AuditWiringTest {
         AuditFixtures.givenInstance(jdbc, order, "PL-AUD-SUB", "INITIAL", "RUNNING", "VERIFY",
             DIGEST, null);
         AuditFixtures.givenCheck(jdbc, item, order, "SONAR", "IMAGE", "PASS", "S3");
+        // 提交生产 validates the production stage: PROD_DEPLOY + a production-family DE.
+        AuditFixtures.givenBinding(jdbc, unit, "PROD_DEPLOY", "P-PROD-AUD");
+        AuditFixtures.givenDe(jdbc, unit, "PROD", "aud-sub-prod", 1);
         TestUserContext.as(AuditFixtures.USER, Set.of("OPS_LEAD"),
             Set.of(Permissions.CONTROL_SUBMIT_PROD));
 

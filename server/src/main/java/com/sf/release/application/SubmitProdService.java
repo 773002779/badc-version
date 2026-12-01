@@ -10,6 +10,7 @@ import com.sf.release.domain.admission.AdmissionDecision;
 import com.sf.release.domain.approval.ApprovalRole;
 import com.sf.release.domain.audit.AuditAction;
 import com.sf.release.domain.matrix.SubsystemRole;
+import com.sf.release.domain.resource.UnitType;
 import com.sf.release.domain.task.ItemEvent;
 import com.sf.release.domain.task.ItemStatus;
 import com.sf.release.infra.repo.AdmissionSnapshotMapper;
@@ -78,6 +79,7 @@ public class SubmitProdService {
     private final ItemTransitions transitions;
     private final ReviewService reviewService;
     private final AuditService audit;
+    private final UnitAppService unitAppService;
 
     public SubmitProdService(ReleaseOrderMapper orderMapper,
                              ReleaseItemMapper itemMapper,
@@ -87,7 +89,8 @@ public class SubmitProdService {
                              ApprovalService approvalService,
                              ItemTransitions transitions,
                              ReviewService reviewService,
-                             AuditService audit) {
+                             AuditService audit,
+                             UnitAppService unitAppService) {
         this.orderMapper = orderMapper;
         this.itemMapper = itemMapper;
         this.snapshotMapper = snapshotMapper;
@@ -97,6 +100,7 @@ public class SubmitProdService {
         this.transitions = transitions;
         this.reviewService = reviewService;
         this.audit = audit;
+        this.unitAppService = unitAppService;
     }
 
     /**
@@ -106,7 +110,8 @@ public class SubmitProdService {
      * @param oaTicketNo         the OA ticket (required, see {@code AdmissionEvaluator#OA_TICKET})
      * @throws BizException 40000 unknown publish number, a bad OA ticket or planned time; 40001 the
      *                      item is not {@code GATE_PENDING} any more (repeat submit); 40002 a gate
-     *                      or test finding; 40009 no permission or no scope on the unit
+     *                      or test finding; 40009 no permission or no scope on the unit; 40011 the
+     *                      unit has no PROD_DEPLOY binding or production-family DE
      */
     @Transactional
     public AdmissionView submit(String publishNo, Instant plannedReleaseTime, String oaTicketNo) {
@@ -121,6 +126,9 @@ public class SubmitProdService {
             throw repeatOrWrongStatus(no, item, status);
         }
         AdmissionPlan plan = admissionService.plan(order.getId(), plannedReleaseTime, oaTicketNo);
+        // The production configuration is validated before the admission judgement is enforced:
+        // a missing PROD_DEPLOY/DE is the actionable 40011, not a gate/admission conflict.
+        requireProductionConfigured(item);
         requireAdmitted(plan);
         requireCompleteMatrix(plan);
         writeOrder(order, plan);
@@ -153,7 +161,8 @@ public class SubmitProdService {
      *
      * @param plannedReleaseTime optional; {@code null} reuses the previous submission's value
      * @param oaTicketNo         optional; {@code null} reuses the previous submission's ticket
-     * @throws BizException 40000/40002 as {@link #submit}; 40001 the item is not {@code REJECTED}
+     * @throws BizException 40000/40002 as {@link #submit}; 40001 the item is not {@code REJECTED};
+     *                      40011 the unit has no PROD_DEPLOY binding or production-family DE
      */
     @Transactional
     public AdmissionView resubmit(String publishNo, Instant plannedReleaseTime, String oaTicketNo) {
@@ -173,6 +182,7 @@ public class SubmitProdService {
             ? order.getPlannedReleaseTime() : plannedReleaseTime;
         String oa = trimToNull(oaTicketNo) == null ? order.getOaTicketNo() : oaTicketNo;
         AdmissionPlan plan = admissionService.plan(order.getId(), planned, oa);
+        requireProductionConfigured(item);
         requireAdmitted(plan);
         requireCompleteMatrix(plan);
         applyTransition(item.getId(), ItemEvent.RESUBMIT);
@@ -375,6 +385,18 @@ public class SubmitProdService {
             return "审批已驳回，可修改后重新提交";
         }
         return "当前状态：" + itemStatus;
+    }
+
+    /**
+     * The production-stage configuration of a deployment unit: {@code PROD_DEPLOY} binding and a
+     * production-family DE (40011 otherwise). Deliberately scoped to {@code UNIT} items — a
+     * second-party library has its own {@code BUILD} + {@code LIB_PUBLISH} rule and no production
+     * environment, so its submission keeps its existing behaviour.
+     */
+    private void requireProductionConfigured(ReleaseItemPO item) {
+        if (UnitType.UNIT.name().equals(item.getType())) {
+            unitAppService.assertProductionConfigured(unitIdOf(item));
+        }
     }
 
     /**

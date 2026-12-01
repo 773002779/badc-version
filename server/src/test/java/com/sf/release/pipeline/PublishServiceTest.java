@@ -361,7 +361,7 @@ class PublishServiceTest {
     }
 
     @Test
-    void publish_requires_a_test_de_and_a_production_family_de() {
+    void publish_requires_a_test_de_but_not_the_production_configuration() {
         long noTestDe = givenUnit(subsystemId, "quota-api-prod-only");
         givenBinding(noTestDe, "BUILD", "P-BUILD-ONLY");
         givenBinding(noTestDe, "TEST_DEPLOY", "P-TEST-ONLY");
@@ -383,36 +383,20 @@ class PublishServiceTest {
                     .containsEntry("missing", List.of("TEST_DE"));
             });
 
-        long noProdDe = givenUnit(subsystemId, "quota-api-test-only");
-        givenBinding(noProdDe, "BUILD", "P-BUILD-TESTONLY");
-        givenBinding(noProdDe, "TEST_DEPLOY", "P-TEST-TESTONLY");
-        givenBinding(noProdDe, "PROD_DEPLOY", "P-PROD-TESTONLY");
-        givenDe(noProdDe, "TEST", "test-only-sit", 0);
+        // 发起上线 only needs the test stage: a unit with BUILD + TEST_DEPLOY + a TEST DE and no
+        // production binding/DE publishes successfully. The production config is checked at submit.
+        long noProdConfig = givenUnit(subsystemId, "quota-api-test-only");
+        givenBinding(noProdConfig, "BUILD", "P-BUILD-TESTONLY");
+        givenBinding(noProdConfig, "TEST_DEPLOY", "P-TEST-TESTONLY");
+        givenDe(noProdConfig, "TEST", "test-only-sit", 0);
         long testOnlyItem = itemService.create(taskId,
-            new CreateItemCmd(noProdDe, "release/202611", "缺生产环境", PLAN_DATE));
+            new CreateItemCmd(noProdConfig, "release/202611", "缺生产环境", PLAN_DATE));
 
-        assertThatThrownBy(() -> publishService.publish(testOnlyItem))
-            .as("a unit without a PROD/DR/BLUE DE cannot production-deploy")
-            .isInstanceOf(BizException.class)
-            .isInstanceOfSatisfying(BizException.class, ex -> {
-                assertThat(ex.getError()).isEqualTo(BizError.UNIT_NOT_CONFIGURED);
-                @SuppressWarnings("unchecked")
-                Map<String, Object> payload = (Map<String, Object>) ex.getPayload();
-                assertThat(payload).containsEntry("missing", List.of("PROD_DE"));
-            });
-
-        assertThat(count("release_order"))
-            .as("a misconfigured unit creates no order and takes no lock")
-            .isZero();
-        assertThat(count("pipeline_instance")).isZero();
-        assertThat(count("deploy_unit_lock")).isZero();
-        assertThat(itemStatus(prodOnlyItem)).isEqualTo("PENDING");
-        assertThat(itemStatus(testOnlyItem)).isEqualTo("PENDING");
-
-        // Adding the missing production-family DE makes the unit publishable.
-        givenDe(noProdDe, "DR", "test-only-dr", 1);
         assertThat(publishService.publish(testOnlyItem).pipelineNo()).isNotBlank();
+        assertThat(itemStatus(testOnlyItem)).isEqualTo("BUILDING");
+        assertThat(itemStatus(prodOnlyItem)).isEqualTo("PENDING");
         assertThat(count("release_order")).isEqualTo(1);
+        assertThat(count("pipeline_instance")).isEqualTo(1);
     }
 
     @Test

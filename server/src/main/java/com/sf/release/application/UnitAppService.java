@@ -57,8 +57,9 @@ import java.util.regex.Pattern;
  *
  * <p><strong>CODING task binding.</strong> Bindings are keyed by
  * {@code (unitId, taskKind)}. {@link #bindCodingTasks} upserts the given kinds and leaves
- * the other kinds untouched, so a unit can be configured incrementally. Three kinds are
- * required for publishing ({@code BUILD}, {@code TEST_DEPLOY}, {@code PROD_DEPLOY});
+ * the other kinds untouched, so a unit can be configured incrementally. The requirements are
+ * staged: {@link #assertPublishable} needs {@code BUILD} + {@code TEST_DEPLOY}, and
+ * {@link #assertProductionConfigured} needs {@code PROD_DEPLOY} + a production-family DE.
  * {@code DAILY_DEPLOY} is optional and daily releases fall back to the test deployment
  * task.
  *
@@ -91,8 +92,9 @@ public class UnitAppService {
     private static final Pattern ARTIFACT_COORDINATE =
         Pattern.compile("^[A-Za-z0-9._-]{1,128}$");
 
+    /** 发起上线 only needs the build and test stages; production is checked at submit time. */
     private static final List<TaskKind> PUBLISH_REQUIRED =
-        List.of(TaskKind.BUILD, TaskKind.TEST_DEPLOY, TaskKind.PROD_DEPLOY);
+        List.of(TaskKind.BUILD, TaskKind.TEST_DEPLOY);
 
     /** The closed unit level vocabulary (slice 4-2); null input means "inherit the subsystem". */
     private static final List<String> LEVELS = List.of("L1", "L2", "L3");
@@ -363,7 +365,13 @@ public class UnitAppService {
         }
     }
 
-    /** No-op when the three required task kinds are bound and enabled. */
+    /**
+     * No-op when the two test-stage task kinds are bound and enabled.
+     *
+     * <p>Only {@code BUILD} + {@code TEST_DEPLOY} are required here: a team may exercise the
+     * dev/test path before production is configured. The production half is checked by
+     * {@link #assertProductionConfigured} when the release is submitted for production.
+     */
     public void assertPublishable(long unitId) {
         loadScoped(unitId);
         Set<TaskKind> configured = enabledTaskKinds(unitId);
@@ -375,6 +383,34 @@ public class UnitAppService {
             throw new BizException(BizError.UNIT_NOT_CONFIGURED,
                 "部署单元未配置完整，缺少 CODING 任务：" + String.join("、", missing),
                 Map.of("unitId", unitId, "missing", missing));
+        }
+    }
+
+    /**
+     * 提交生产 needs the production stage: the {@code PROD_DEPLOY} binding and at least one
+     * production-family ({@code PROD}/{@code DR}/{@code BLUE}) DE. Missing either is 40011 so the
+     * production step — and only it — points at the configuration still to be completed.
+     */
+    public void assertProductionConfigured(long unitId) {
+        loadScoped(unitId);
+        Set<TaskKind> configured = enabledTaskKinds(unitId);
+        if (!configured.contains(TaskKind.PROD_DEPLOY)) {
+            throw new BizException(BizError.UNIT_NOT_CONFIGURED,
+                "提交生产前请先配置生产部署任务（PROD_DEPLOY）",
+                Map.of("unitId", unitId, "missing", List.of("PROD_DEPLOY")));
+        }
+        List<EnvDe> envDes = envDeMapper.selectList(Wrappers.<EnvDePO>lambdaQuery()
+                .eq(EnvDePO::getUnitId, unitId))
+            .stream()
+            .map(EnvDePO::toDomain)
+            .toList();
+        boolean hasProduction = envDes.stream()
+            .anyMatch(de -> de.envKind() == EnvKind.PROD
+                || de.envKind() == EnvKind.DR || de.envKind() == EnvKind.BLUE);
+        if (!hasProduction) {
+            throw new BizException(BizError.UNIT_NOT_CONFIGURED,
+                "提交生产前请先配置生产族 DE（PROD/DR/BLUE）",
+                Map.of("unitId", unitId, "missing", List.of("PROD_DE")));
         }
     }
 
