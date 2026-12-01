@@ -184,8 +184,9 @@ public class RollbackService {
      *
      * @throws BizException 40000 the unit/target/reason is invalid (unknown unit, target not in the
      *                      history, target equals the current version, blank or oversized reason);
-     *                      40001 no successful production deployment; 40006 the unit is locked;
-     *                      40009 no {@code rollback:execute} or no data scope; 40011 the unit has no
+     *                      40001 no successful production deployment or the owning system is
+     *                      {@code OFFLINE}; 40006 the unit is locked; 40009 no
+     *                      {@code rollback:execute} or no data scope; 40011 the unit has no
      *                      production binding/DE
      */
     public ExecuteResult execute(Long unitId, String targetDigest, String reason) {

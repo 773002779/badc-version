@@ -151,8 +151,9 @@ public class DailyReleaseService {
      * Starts one daily release of {@code itemId} and answers its pipeline number and instance id.
      *
      * @throws BizException 40000 the item does not exist (or has no task); 40001 the item is a LIB,
-     *     its task is archived, the unit has no DAILY/TEST DE, or a CODING binding is missing;
-     *     40009 the caller has no {@code release:daily} or no data scope on the unit
+     *     its system is {@code OFFLINE}, its task is archived, the unit has no DAILY/TEST DE, or a
+     *     CODING binding is missing; 40009 the caller has no {@code release:daily} or no data scope
+     *     on the unit
      */
     public StartResult start(long itemId) {
         CurrentUser user = UserContext.current();

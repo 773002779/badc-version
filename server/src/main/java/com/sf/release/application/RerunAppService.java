@@ -156,9 +156,9 @@ public class RerunAppService {
      * @param confirmRevokeTestPass explicit confirmation required when the previous test pass has
      *                              to be revoked; ignored when no revocation is needed
      * @throws BizException 40000 unknown item / item never published / missing confirmation;
-     *                      40001 the item is not {@code FAILED}/{@code GATE_FAILED} (or a lost
-     *                      status CAS); 40006 the deployment unit is locked; 40009 the caller has
-     *                      no data scope on the unit
+     *                      40001 the item is not {@code FAILED}/{@code GATE_FAILED}, its system is
+     *                      {@code OFFLINE}, or a lost status CAS; 40006 the deployment unit is
+     *                      locked; 40009 the caller has no data scope on the unit
      */
     public RerunResult rerun(long itemId, boolean confirmRevokeTestPass) {
         ReleaseItem item = loadItem(itemId);

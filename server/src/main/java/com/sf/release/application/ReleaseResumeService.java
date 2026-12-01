@@ -76,9 +76,9 @@ public class ReleaseResumeService {
     }
 
     /**
-     * @throws BizException 40000 unknown publish number; 40001 the instance is not paused, the node
-     *     has no handler, or the state changed concurrently; 40002 the gate is not satisfied yet;
-     *     40009 the caller has no data scope on the owning unit
+     * @throws BizException 40000 unknown publish number; 40001 the owning system is {@code OFFLINE},
+     *     the instance is not paused, the node has no handler, or the state changed concurrently;
+     *     40002 the gate is not satisfied yet; 40009 the caller has no data scope on the owning unit
      */
     public ResumeResult resume(String publishNo) {
         String no = publishNo == null ? "" : publishNo.trim();

@@ -2,7 +2,9 @@ package com.sf.release.control;
 
 import com.sf.release.application.DailyReleaseService;
 import com.sf.release.application.ItemAppService;
+import com.sf.release.application.ItemAppService.CreateItemCmd;
 import com.sf.release.application.PublishAppService;
+import com.sf.release.application.ReleaseControlService;
 import com.sf.release.application.ReleaseResumeService;
 import com.sf.release.application.RerunAppService;
 import com.sf.release.application.RollbackService;
@@ -64,6 +66,7 @@ class OfflineFreezeTest {
     @Autowired RerunAppService rerun;
     @Autowired RollbackService rollback;
     @Autowired ReleaseResumeService resume;
+    @Autowired ReleaseControlService control;
     @Autowired JdbcTemplate jdbc;
 
     private long subsystemId;
@@ -74,7 +77,8 @@ class OfflineFreezeTest {
     @BeforeEach
     void setUp() {
         TestUserContext.as(USER, Set.of("ADMIN"),
-            Set.of(Permissions.RELEASE_DAILY, Permissions.ROLLBACK_EXECUTE));
+            Set.of(Permissions.RELEASE_DAILY, Permissions.ROLLBACK_EXECUTE,
+                Permissions.RELEASE_PUBLISH));
         ControlFixtures.clean(jdbc);
         ControlFixtures.givenUser(jdbc, USER);
         subsystemId = ControlFixtures.givenSubsystem(jdbc, "OF-FREEZE-SYS", USER);
@@ -127,6 +131,25 @@ class OfflineFreezeTest {
             // The fixture has no BUILD binding, so the next layer answers 40011; the point is that
             // the offline guard did not intercept it.
             assertNotFrozen(() -> items.createFromBinding(taskId, unitId, "冻结校验", PLAN_DATE));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"OFFLINE", "DRAFT", "ONLINE"})
+    void internal_item_creation_is_frozen_only_offline(String status) {
+        givenStatus(status);
+        CreateItemCmd cmd = new CreateItemCmd(unitId, BRANCH, "内部创建", PLAN_DATE);
+
+        if (isOffline(status)) {
+            int before = count("release_item");
+            // ItemAppService.create is public but has no HTTP caller today; the shared insert path
+            // must still refuse it, or a later caller reopens the freeze hole.
+            assertFrozen(() -> items.create(taskId, cmd));
+            assertThat(count("release_item"))
+                .as("the guard runs before the item row is written").isEqualTo(before);
+        } else {
+            // The fixture has no BUILD binding, so the next layer answers 40011.
+            assertNotFrozen(() -> items.create(taskId, cmd));
         }
     }
 
@@ -202,17 +225,40 @@ class OfflineFreezeTest {
     @ValueSource(strings = {"OFFLINE", "DRAFT", "ONLINE"})
     void resuming_a_paused_pipeline_is_frozen_only_offline(String status) {
         givenStatus(status);
+        // Seed the paused production boundary so every variant takes the paused-resume path and
+        // reaches the layer after the paused/handler checks. Production resume deliberately has its
+        // own endpoint, so DRAFT/ONLINE stop at that refusal; the guard must not answer first.
+        jdbc.update("UPDATE pipeline_instance SET status = 'PAUSED', current_node = 'PROD_DEPLOY'"
+            + " WHERE pipeline_no = ?", PIPELINE_NO);
 
         if (isOffline(status)) {
             assertFrozen(() -> resume.resume(PUBLISH_NO));
             assertThat(instanceStatus())
-                .as("the instance is not resumed").isEqualTo("RUNNING");
+                .as("the instance is not resumed").isEqualTo("PAUSED");
         } else {
-            assertNotFrozen(() -> resume.resume(PUBLISH_NO));
+            Throwable thrown = assertNotFrozen(() -> resume.resume(PUBLISH_NO));
+            assertThat(thrown)
+                .as("the paused path was exercised and reached the production-resume refusal")
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("生产部署");
+            assertThat(instanceStatus())
+                .as("the production boundary refuses before resuming").isEqualTo("PAUSED");
         }
     }
 
     // ------------------------------------------------------------------ cleanup actions stay open
+
+    @Test
+    void closing_an_item_is_not_frozen_on_an_offline_system() {
+        givenStatus("OFFLINE");
+
+        // 关闭变更项 is a cleanup action: the freeze guard must not be on it. The fixture's PENDING
+        // item is closable, so the action runs to completion instead of stopping at an error.
+        Throwable thrown = assertNotFrozen(() -> control.close(itemId, REASON));
+
+        assertThat(thrown).as("cleanup succeeds on an OFFLINE system").isNull();
+        assertThat(itemStatus()).isEqualTo("CLOSED");
+    }
 
     @Test
     void the_freeze_guard_is_not_on_the_read_paths() {
@@ -245,21 +291,29 @@ class OfflineFreezeTest {
             });
     }
 
-    private void assertNotFrozen(ThrowingCallable call) {
+    private Throwable assertNotFrozen(ThrowingCallable call) {
         Throwable thrown = catchThrowable(call);
         assertThat(thrown == null || thrown instanceof BizException)
             .as("expected success or a business error from the next layer, but got %s", thrown)
             .isTrue();
         if (thrown instanceof BizException ex) {
-            assertThat(ex.getMessage())
-                .as("a DRAFT/ONLINE system must not be answered with the offline guard")
-                .doesNotContain(OFFLINE_MESSAGE);
+            boolean lifecycleFreeze = ex.getError() == BizError.STATE_NOT_ALLOWED
+                && ex.getMessage() != null && ex.getMessage().contains(OFFLINE_MESSAGE);
+            assertThat(lifecycleFreeze)
+                .as("a DRAFT/ONLINE system must not be answered with the lifecycle freeze (40001)")
+                .isFalse();
         }
+        return thrown;
     }
 
     private int count(String table) {
         Integer value = jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
         return value == null ? 0 : value;
+    }
+
+    private String itemStatus() {
+        return jdbc.queryForObject("SELECT status FROM release_item WHERE id = ?", String.class,
+            itemId);
     }
 
     private String instanceStatus() {

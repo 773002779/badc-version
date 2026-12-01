@@ -196,10 +196,10 @@ public class PublishAppService {
      * Publishes {@code itemId}: creates its 发布单 and pre-generated online pipeline and moves
      * the item to {@code BUILDING}.
      *
-     * @throws BizException 40000 unknown item; 40001 not publishable in its current state (or a
-     *     lost status CAS); 40006 the deployment unit is locked; 40011 the unit configuration
-     *     is incomplete (CODING tasks or the TEST / PROD|DR|BLUE DEs); 40009 the caller has no
-     *     data scope on the unit
+     * @throws BizException 40000 unknown item; 40001 not publishable in its current state, the
+     *     owning system is {@code OFFLINE}, or a lost status CAS; 40006 the deployment unit is
+     *     locked; 40011 the unit configuration is incomplete (CODING tasks or the TEST / PROD|DR|BLUE
+     *     DEs); 40009 the caller has no data scope on the unit
      */
     public PublishResult publish(long itemId) {
         ReleaseItem item = loadItem(itemId);

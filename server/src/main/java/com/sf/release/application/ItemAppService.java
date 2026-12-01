@@ -129,8 +129,9 @@ public class ItemAppService {
      * <p>The caller's unit scope is enforced here: the HTTP create endpoint is the only way in,
      * so it must not be possible to register a change item for somebody else's unit.
      *
-     * @throws BizException 40000 unknown task/unit or bad input; 40009 out of scope;
-     *                      40010 the item already exists; 40011 no build task / no branch
+     * @throws BizException 40000 unknown task/unit or bad input; 40001 the owning system is
+     *                      {@code OFFLINE}; 40009 out of scope; 40010 the item already exists;
+     *                      40011 no build task / no branch
      */
     @Transactional
     public ItemCreated createFromBinding(long taskId, Long unitId, String version,
@@ -200,6 +201,9 @@ public class ItemAppService {
             throw new BizException(BizError.PARAM_INVALID, "部署单元不存在",
                 Map.of("unitId", cmd.unitId()));
         }
+        // Shared by both create forms: the unit row is already loaded, so the internal
+        // create(taskId, cmd) cannot bypass the freeze either. Run before any item row write.
+        lifecycle.assertPipelinesAllowed(unitPo.getSubsystemId());
         DeployUnit unit = unitPo.toDomain();
         String sourceBranch = requireText(
             cmd.sourceBranch(), SOURCE_BRANCH_MAX_LENGTH, "sourceBranch", "分支");
