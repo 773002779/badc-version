@@ -80,7 +80,7 @@ public class SubsystemPO {
 
     private SubsystemStatus status() {
         return status == null || status.isBlank()
-            ? SubsystemStatus.ACTIVE
+            ? SubsystemStatus.DRAFT
             : SubsystemStatus.valueOf(status);
     }
 

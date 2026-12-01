@@ -148,7 +148,7 @@ class TaskControllerTest {
 
     private long givenSubsystem(String name) {
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
-            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, CREATOR);
+            + " VALUES (?, ?, 'ONLINE', NOW(3), NOW(3))", name, CREATOR);
         Long id = jdbc.queryForObject("SELECT id FROM subsystem WHERE name = ?", Long.class, name);
         return id == null ? 0L : id;
     }

@@ -45,7 +45,7 @@ INSERT INTO subsystem
   (id, name, owner_id, agent_id, status, description, git_url, coding_project,
    deploy_envs, business_line, level, created_at, updated_at)
 VALUES
-  (@subsys, 'DEMO-ATTRS-SYS', 'dev', NULL, 'ACTIVE',
+  (@subsys, 'DEMO-ATTRS-SYS', 'dev', NULL, 'ONLINE',
    '系统属性探针数据：环境 ALI+TENCENT / 业务线未设置 / 级别 L2', NULL, NULL,
    'ALI,TENCENT', NULL, 'L2', @now, @now);
 

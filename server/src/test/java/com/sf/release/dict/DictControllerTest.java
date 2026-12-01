@@ -188,7 +188,7 @@ class DictControllerTest {
     /** Grants a matrix role on a unit-less subsystem: permissions only, no data scope needed. */
     private void givenMatrixRole(String userId, String role) {
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
-            + " VALUES ('DICT-MX-SYS', ?, 'ACTIVE', NOW(3), NOW(3))", userId);
+            + " VALUES ('DICT-MX-SYS', ?, 'ONLINE', NOW(3), NOW(3))", userId);
         Long matrixSystem = jdbc.queryForObject(
             "SELECT id FROM subsystem WHERE name = 'DICT-MX-SYS'", Long.class);
         jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",

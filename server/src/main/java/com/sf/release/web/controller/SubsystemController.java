@@ -57,9 +57,10 @@ public class SubsystemController {
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String env,
             @RequestParam(required = false) String businessLine,
-            @RequestParam(required = false) String level) {
+            @RequestParam(required = false) String level,
+            @RequestParam(required = false) String status) {
         return ApiResponse.ok(subsystemAppService.page(
-            new PageQuery(pageNo, pageSize, keyword, env, businessLine, level)));
+            new PageQuery(pageNo, pageSize, keyword, env, businessLine, level, status)));
     }
 
     @GetMapping("/{id}")
@@ -105,7 +106,6 @@ public class SubsystemController {
             request.name(),
             request.ownerId(),
             request.agentId(),
-            request.status(),
             request.description(),
             request.gitUrl(),
             request.codingProject(),

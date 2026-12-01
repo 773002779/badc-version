@@ -51,9 +51,9 @@ class CodingConnectionResolutionTest {
         jdbc.update("INSERT INTO app_user (id, name, status, created_at) VALUES (?, ?, 'ACTIVE', NOW(3))",
             OWNER, "用户" + OWNER);
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
-            + " VALUES ('SCC-P05-A', ?, 'ACTIVE', NOW(3), NOW(3))", OWNER);
+            + " VALUES ('SCC-P05-A', ?, 'ONLINE', NOW(3), NOW(3))", OWNER);
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
-            + " VALUES ('SCC-P05-B', ?, 'ACTIVE', NOW(3), NOW(3))", OWNER);
+            + " VALUES ('SCC-P05-B', ?, 'ONLINE', NOW(3), NOW(3))", OWNER);
         subsystemId = jdbc.queryForObject(
             "SELECT id FROM subsystem WHERE name = 'SCC-P05-A'", Long.class);
         long otherSubsystem = jdbc.queryForObject(

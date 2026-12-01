@@ -84,7 +84,7 @@ INSERT INTO subsystem
   (id, name, owner_id, agent_id, status, description, git_url, coding_project,
    deploy_envs, business_line, level, created_at, updated_at)
 VALUES
-  (@subsys, 'DEMO-MATRIX-SYS', 'dev', NULL, 'ACTIVE',
+  (@subsys, 'DEMO-MATRIX-SYS', 'dev', NULL, 'ONLINE',
    '职责矩阵探针：八角色已配，主运维 1 人，备运维故意留空', NULL, NULL,
    NULL, NULL, 'L3', @now, @now);
 

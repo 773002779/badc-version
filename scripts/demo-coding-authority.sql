@@ -31,7 +31,7 @@ INSERT INTO subsystem
   (id, name, owner_id, agent_id, status, description, git_url, coding_project,
    deploy_envs, business_line, level, created_at, updated_at)
 VALUES
-  (@subsys, 'DEMO-CODING-AUTH-SYS', 'dev', NULL, 'ACTIVE',
+  (@subsys, 'DEMO-CODING-AUTH-SYS', 'dev', NULL, 'ONLINE',
    'CODING 项目权威探针：系统初始未绑定 CODING 项目', NULL, NULL,
    NULL, NULL, 'L3', @now, @now);
 

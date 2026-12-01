@@ -44,11 +44,12 @@ public record Subsystem(
         deployEnvs = normalizeEnvs(deployEnvs);
         businessLine = trimToNull(businessLine);
         level = defaultLevel(level);
-        status = status == null ? SubsystemStatus.ACTIVE : status;
+        status = status == null ? SubsystemStatus.DRAFT : status;
     }
 
-    public boolean isActive() {
-        return status == SubsystemStatus.ACTIVE;
+    /** Whether the system has gone online; a {@code DRAFT} or {@code OFFLINE} one has not. */
+    public boolean isOnline() {
+        return status == SubsystemStatus.ONLINE;
     }
 
     private static List<String> normalizeEnvs(List<String> raw) {

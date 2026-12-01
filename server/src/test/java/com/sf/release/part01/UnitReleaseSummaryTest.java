@@ -67,7 +67,7 @@ class UnitReleaseSummaryTest {
         jdbc.update("INSERT INTO app_user (id, name, status, created_at) VALUES (?, ?, 'ACTIVE', NOW(3))",
             OWNER, "用户" + OWNER);
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
-            + " VALUES ('SCC-P01-SUM', ?, 'ACTIVE', NOW(3), NOW(3))", OWNER);
+            + " VALUES ('SCC-P01-SUM', ?, 'ONLINE', NOW(3), NOW(3))", OWNER);
         subsystemId = jdbc.queryForObject(
             "SELECT id FROM subsystem WHERE name = 'SCC-P01-SUM'", Long.class);
         jdbc.update("INSERT INTO release_task (subsystem_id, name, creator, purpose,"

@@ -65,7 +65,7 @@ class SubsystemServiceTest {
         assertThat(service.get(id).name()).isEqualTo("SCC-PORTAL-CORE-OS");
         assertThat(service.get(id).ownerId()).isEqualTo(OWNER);
         assertThat(service.get(id).agentId()).isEqualTo(AGENT);
-        assertThat(service.get(id).status()).isEqualTo("ACTIVE");
+        assertThat(service.get(id).status()).isEqualTo("DRAFT");
 
         // The duplicate check runs before the employee lookup, so a resubmitted name is
         // reported as a duplicate even though "1" is not a known 工号.
@@ -136,7 +136,7 @@ class SubsystemServiceTest {
         assertThat(view.name()).isEqualTo("SCC-PORTAL-CORE-OS");
         assertThat(view.ownerId()).isEqualTo(OWNER);
         assertThat(view.agentId()).isEqualTo(AGENT);
-        assertThat(view.status()).isEqualTo("ACTIVE");
+        assertThat(view.status()).isEqualTo("DRAFT");
         assertThat(view.description()).isEqualTo("核心门户");
         assertThat(view.gitUrl()).isEqualTo("git@git.sf:scc/portal.git");
         assertThat(view.codingProject()).isEqualTo("SCC-PORTAL");
@@ -202,13 +202,14 @@ class SubsystemServiceTest {
         service.create(new CreateCmd("SCC-PORTAL-CORE-OS", OWNER, AGENT));
         long web = service.create(new CreateCmd("SCC-PORTAL-WEB", OWNER, null));
 
-        service.update(web, new UpdateCmd(" SCC-PORTAL-WEB-V2 ", OWNER, AGENT, "INACTIVE",
+        service.update(web, new UpdateCmd(" SCC-PORTAL-WEB-V2 ", OWNER, AGENT,
             " web ", " git@git.sf:scc/web.git ", " SCC-PORTAL "));
 
         SubsystemView updated = service.get(web);
         assertThat(updated.name()).isEqualTo("SCC-PORTAL-WEB-V2");
         assertThat(updated.agentId()).isEqualTo(AGENT);
-        assertThat(updated.status()).isEqualTo("INACTIVE");
+        assertThat(updated.status()).as("base-info editing never moves the lifecycle")
+            .isEqualTo("DRAFT");
         assertThat(updated.description()).isEqualTo("web");
         assertThat(updated.gitUrl()).isEqualTo("git@git.sf:scc/web.git");
 
@@ -217,7 +218,7 @@ class SubsystemServiceTest {
             .doesNotThrowAnyException();
 
         // A null nullable field on update clears it.
-        service.update(web, new UpdateCmd("SCC-PORTAL-WEB-V2", OWNER, AGENT, null, null, null, null));
+        service.update(web, new UpdateCmd("SCC-PORTAL-WEB-V2", OWNER, AGENT, null, null, null));
         assertThat(service.get(web).description()).isNull();
         assertThat(service.get(web).gitUrl()).isNull();
 
@@ -233,13 +234,9 @@ class SubsystemServiceTest {
             .isInstanceOf(BizException.class)
             .extracting("error").isEqualTo(BizError.PARAM_INVALID);
 
-        assertThatThrownBy(() -> service.update(web, new UpdateCmd("SCC-PORTAL-WEB-V3", OWNER, null, "BROKEN")))
-            .isInstanceOf(BizException.class)
-            .extracting("error").isEqualTo(BizError.PARAM_INVALID);
-
         // None of the rejected updates changed the stored row.
         assertThat(service.get(web).name()).isEqualTo("SCC-PORTAL-WEB-V2");
-        assertThat(service.get(web).status()).isEqualTo("INACTIVE");
+        assertThat(service.get(web).status()).isEqualTo("DRAFT");
     }
 
     private void givenUser(String userId, String status) {

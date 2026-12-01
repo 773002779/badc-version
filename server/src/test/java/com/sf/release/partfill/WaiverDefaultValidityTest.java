@@ -175,7 +175,7 @@ class WaiverDefaultValidityTest {
 
     private long givenSubsystem() {
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
-            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", SUBSYSTEM, REVIEWER);
+            + " VALUES (?, ?, 'ONLINE', NOW(3), NOW(3))", SUBSYSTEM, REVIEWER);
         return idOf("SELECT id FROM subsystem WHERE name = ?", SUBSYSTEM);
     }
 

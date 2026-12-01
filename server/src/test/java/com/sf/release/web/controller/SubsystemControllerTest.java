@@ -74,20 +74,20 @@ class SubsystemControllerTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data.name").value("SCC-PORTAL-CORE-OS"))
-            .andExpect(jsonPath("$.data.status").value("ACTIVE"))
+            .andExpect(jsonPath("$.data.status").value("DRAFT"))
             .andExpect(jsonPath("$.data.description").value("核心门户"));
 
         mvc.perform(put("/subsystems/{id}", id)
                 .header(USER_HEADER, OPS_LEAD)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"SCC-PORTAL-CORE-OS-V2\",\"ownerId\":\"" + OWNER + "\","
-                    + "\"status\":\"INACTIVE\",\"description\":\"新版\"}"))
+                    + "\"description\":\"新版\"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(0));
 
         mvc.perform(get("/subsystems/{id}", id).header(USER_HEADER, ADMIN))
             .andExpect(jsonPath("$.data.name").value("SCC-PORTAL-CORE-OS-V2"))
-            .andExpect(jsonPath("$.data.status").value("INACTIVE"));
+            .andExpect(jsonPath("$.data.status").value("DRAFT"));
 
         mvc.perform(get("/subsystems")
                 .header(USER_HEADER, ADMIN)

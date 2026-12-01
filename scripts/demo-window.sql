@@ -44,7 +44,7 @@ INSERT INTO subsystem
   (id, name, owner_id, agent_id, status, description, git_url, coding_project,
    deploy_envs, business_line, level, created_at, updated_at)
 VALUES
-  (@subsys, 'DEMO-WINDOW-SYS', 'dev', NULL, 'ACTIVE',
+  (@subsys, 'DEMO-WINDOW-SYS', 'dev', NULL, 'ONLINE',
    '发版窗口探针数据：系统窗口周二 22:00-23:00，单元未设置覆盖', NULL, NULL,
    NULL, NULL, 'L3', @now, @now);
 

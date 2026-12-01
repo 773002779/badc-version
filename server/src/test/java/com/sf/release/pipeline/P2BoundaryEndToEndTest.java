@@ -709,7 +709,7 @@ class P2BoundaryEndToEndTest {
     private void givenMatrixRole(String userId, String role) {
         String name = "MX-P2-" + userId;
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
-            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, OWNER);
+            + " VALUES (?, ?, 'ONLINE', NOW(3), NOW(3))", name, OWNER);
         Long matrixSystem = jdbc.queryForObject(
             "SELECT id FROM subsystem WHERE name = ?", Long.class, name);
         jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
@@ -724,7 +724,7 @@ class P2BoundaryEndToEndTest {
 
     private long givenSubsystem(String name) {
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
-            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, OWNER);
+            + " VALUES (?, ?, 'ONLINE', NOW(3), NOW(3))", name, OWNER);
         Long id = jdbc.queryForObject("SELECT id FROM subsystem WHERE name = ?", Long.class, name);
         return id == null ? 0L : id;
     }

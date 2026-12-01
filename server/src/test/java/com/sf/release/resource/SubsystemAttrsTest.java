@@ -127,7 +127,7 @@ class SubsystemAttrsTest {
         long id = service.create(new CreateCmd("SCC-ATTRS", OWNER, null, null, null, null,
             List.of("ALI", "PRIVATE"), "ALI", "L2"));
 
-        service.update(id, new UpdateCmd("SCC-ATTRS", OWNER, null, null, null, null, null,
+        service.update(id, new UpdateCmd("SCC-ATTRS", OWNER, null, null, null, null,
             List.of("ALI"), null));
 
         SubsystemView view = service.get(id);

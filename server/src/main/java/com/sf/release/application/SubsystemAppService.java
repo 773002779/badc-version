@@ -93,7 +93,7 @@ public class SubsystemAppService {
         this.audit = audit;
     }
 
-    /** Creates an {@code ACTIVE} subsystem and returns its id. */
+    /** Creates a {@code DRAFT} subsystem (not yet online) and returns its id. */
     @Transactional
     public long create(CreateCmd cmd) {
         if (cmd == null) {
@@ -112,7 +112,7 @@ public class SubsystemAppService {
         String level = normalizeLevel(cmd.level());
 
         Instant now = Instant.now();
-        Subsystem subsystem = new Subsystem(null, name, ownerId, agentId, SubsystemStatus.ACTIVE,
+        Subsystem subsystem = new Subsystem(null, name, ownerId, agentId, SubsystemStatus.DRAFT,
             description, gitUrl, codingProject, attrs.deployEnvs(), attrs.businessLine(),
             level, now, now);
         SubsystemPO po = SubsystemPO.of(subsystem);
@@ -157,7 +157,7 @@ public class SubsystemAppService {
         after.put("name", name);
         after.put("ownerId", ownerId);
         after.put("agentId", agentId);
-        after.put("status", SubsystemStatus.ACTIVE.name());
+        after.put("status", SubsystemStatus.DRAFT.name());
         after.put("initialRoles", initialRoles.stream()
             .map(role -> Map.of("role", role.role(), "userId", role.userId()))
             .toList());
@@ -170,9 +170,10 @@ public class SubsystemAppService {
     }
 
     /**
-     * Full replacement of the editable base-info fields. A blank {@code status} keeps the current
-     * lifecycle value; the nullable text fields are replaced, so a null clears them. The level is
-     * deliberately <em>not</em> editable here: it has its own endpoint and guard
+     * Full replacement of the editable base-info fields. The lifecycle status is deliberately
+     * <em>not</em> editable here (online/offline have their own paths), so the stored value is
+     * preserved; the nullable text fields are replaced, so a null clears them. The level is
+     * deliberately <em>not</em> editable here either: it has its own endpoint and guard
      * ({@link #updateLevel(long, String)}), so a base-info save can never move it.
      */
     @Transactional
@@ -185,9 +186,6 @@ public class SubsystemAppService {
         requireNameAvailable(name, id);
         String ownerId = requireActiveEmployee(cmd.ownerId(), "ownerId", "负责人");
         String agentId = optionalActiveEmployee(cmd.agentId(), "agentId", "工具授权代理");
-        SubsystemStatus status = cmd.status() == null || cmd.status().isBlank()
-            ? existing.status()
-            : parseStatus(cmd.status());
 
         String description = requireMaxLength(cmd.description(), DESCRIPTION_MAX_LENGTH, "description", "描述");
         String gitUrl = requireMaxLength(cmd.gitUrl(), GIT_URL_MAX_LENGTH, "gitUrl", "Git 仓库地址");
@@ -202,7 +200,6 @@ public class SubsystemAppService {
                 .set(SubsystemPO::getName, name)
                 .set(SubsystemPO::getOwnerId, ownerId)
                 .set(SubsystemPO::getAgentId, agentId)
-                .set(SubsystemPO::getStatus, status.name())
                 .set(SubsystemPO::getDescription, description)
                 .set(SubsystemPO::getGitUrl, gitUrl)
                 .set(SubsystemPO::getCodingProject, codingProject)
@@ -220,14 +217,12 @@ public class SubsystemAppService {
         before.put("name", existing.name());
         before.put("ownerId", existing.ownerId());
         before.put("agentId", existing.agentId());
-        before.put("status", existing.status().name());
         before.put("deployEnvs", existing.deployEnvs());
         before.put("businessLine", existing.businessLine());
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("name", name);
         after.put("ownerId", ownerId);
         after.put("agentId", agentId);
-        after.put("status", status.name());
         after.put("deployEnvs", attrs.deployEnvs());
         after.put("businessLine", attrs.businessLine());
         audit.record(AuditCommand.of(AuditAction.RESOURCE_UPDATE, String.valueOf(id), name,
@@ -293,11 +288,13 @@ public class SubsystemAppService {
         String envPattern = env == null ? null : escapeLike(env);
         String businessLine = trimToNull(query.businessLine());
         String level = normalizeLevelFilter(query.level());
+        String status = normalizeStatusFilter(query.status());
         LambdaQueryWrapper<SubsystemPO> wrapper = Wrappers.<SubsystemPO>lambdaQuery()
             .like(keyword != null, SubsystemPO::getName, keyword)
             .apply(env != null, "deploy_envs LIKE CONCAT('%', {0}, '%') ESCAPE '\\\\'", envPattern)
             .eq(businessLine != null, SubsystemPO::getBusinessLine, businessLine)
             .eq(level != null, SubsystemPO::getLevel, level)
+            .eq(status != null, SubsystemPO::getStatus, status)
             .orderByAsc(SubsystemPO::getName)
             .orderByAsc(SubsystemPO::getId);
 
@@ -383,16 +380,6 @@ public class SubsystemAppService {
                 label + "长度不能超过 " + maxLength, Map.of(field, value));
         }
         return value;
-    }
-
-    private static SubsystemStatus parseStatus(String raw) {
-        String normalized = raw.trim().toUpperCase(Locale.ROOT);
-        try {
-            return SubsystemStatus.valueOf(normalized);
-        } catch (IllegalArgumentException ex) {
-            throw new BizException(BizError.PARAM_INVALID, "状态不合法：" + raw,
-                Map.of("status", raw));
-        }
     }
 
     private static String trimToNull(String value) {
@@ -511,6 +498,21 @@ public class SubsystemAppService {
         return normalized;
     }
 
+    /** A blank status filter means "no filter"; otherwise it must be DRAFT/ONLINE/OFFLINE. */
+    private static String normalizeStatusFilter(String raw) {
+        String value = trimToNull(raw);
+        if (value == null) {
+            return null;
+        }
+        String normalized = value.toUpperCase(Locale.ROOT);
+        try {
+            return SubsystemStatus.valueOf(normalized).name();
+        } catch (IllegalArgumentException ex) {
+            throw new BizException(BizError.PARAM_INVALID,
+                "状态筛选只能是 DRAFT/ONLINE/OFFLINE：" + value, Map.of("status", value));
+        }
+    }
+
     /** The enabled dictionary codes of one type — exactly what the pickers show. */
     private Set<String> dictCodes(String dictType) {
         return dictService.list(dictType).stream()
@@ -569,16 +571,15 @@ public class SubsystemAppService {
     }
 
     /**
-     * Update command: full replacement of the editable base-info fields. A null or blank
-     * {@code status} keeps the current status; a null nullable text field clears it; the two
-     * attributes are replaced as a whole (a null {@code businessLine} clears it). The level is
-     * absent on purpose: {@link #updateLevel(long, String)} is its only write path.
+     * Update command: full replacement of the editable base-info fields. A null nullable text
+     * field clears it; the two attributes are replaced as a whole (a null {@code businessLine}
+     * clears it). The lifecycle status and the level are absent on purpose: online/offline and
+     * {@link #updateLevel(long, String)} are their only write paths.
      */
     public record UpdateCmd(
         String name,
         String ownerId,
         String agentId,
-        String status,
         String description,
         String gitUrl,
         String codingProject,
@@ -586,17 +587,13 @@ public class SubsystemAppService {
         String businessLine) {
 
         public UpdateCmd(String name, String ownerId, String agentId) {
-            this(name, ownerId, agentId, null, null, null, null, null, null);
-        }
-
-        public UpdateCmd(String name, String ownerId, String agentId, String status) {
-            this(name, ownerId, agentId, status, null, null, null, null, null);
+            this(name, ownerId, agentId, null, null, null, null, null);
         }
 
         /** The pre-V35 form: the two attributes are left empty. */
-        public UpdateCmd(String name, String ownerId, String agentId, String status,
-                         String description, String gitUrl, String codingProject) {
-            this(name, ownerId, agentId, status, description, gitUrl, codingProject, null, null);
+        public UpdateCmd(String name, String ownerId, String agentId, String description,
+                         String gitUrl, String codingProject) {
+            this(name, ownerId, agentId, description, gitUrl, codingProject, null, null);
         }
     }
 
@@ -604,13 +601,20 @@ public class SubsystemAppService {
      * Page request; {@code keyword} filters on the subsystem name, and the slice-4
      * attributes narrow the same page: one env code (a CSV {@code LIKE} containment — a
      * unit's own list is never filtered through the subsystem page), one business-line
-     * code, and the exact level. Blank values mean no filter.
+     * code, and the exact level. {@code status} is the exact lifecycle state
+     * (DRAFT/ONLINE/OFFLINE). Blank values mean no filter.
      */
     public record PageQuery(int pageNo, int pageSize, String keyword,
-                            String env, String businessLine, String level) {
+                            String env, String businessLine, String level, String status) {
 
         public PageQuery(int pageNo, int pageSize, String keyword) {
-            this(pageNo, pageSize, keyword, null, null, null);
+            this(pageNo, pageSize, keyword, null, null, null, null);
+        }
+
+        /** The pre-lifecycle-filter form: every status is returned. */
+        public PageQuery(int pageNo, int pageSize, String keyword, String env,
+                         String businessLine, String level) {
+            this(pageNo, pageSize, keyword, env, businessLine, level, null);
         }
     }
 

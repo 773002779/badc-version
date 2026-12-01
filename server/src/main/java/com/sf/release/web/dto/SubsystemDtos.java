@@ -61,7 +61,10 @@ public final class SubsystemDtos {
         String userId) {
     }
 
-    /** Edit form: the same fields plus the lifecycle status. The level has its own endpoint. */
+    /**
+     * Edit form: the base-info fields only. The lifecycle status and the level are not
+     * editable here; each has its own write path.
+     */
     public record UpdateSubsystemRequest(
         @NotBlank(message = "名称不能为空")
         @Size(max = 128, message = "名称长度不能超过 128")
@@ -73,9 +76,6 @@ public final class SubsystemDtos {
 
         @Size(max = 32, message = "工具授权代理长度不能超过 32")
         String agentId,
-
-        @Size(max = 16, message = "状态长度不能超过 16")
-        String status,
 
         @Size(max = 512, message = "描述长度不能超过 512")
         String description,

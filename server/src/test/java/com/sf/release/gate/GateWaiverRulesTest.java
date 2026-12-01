@@ -79,7 +79,7 @@ class GateWaiverRulesTest {
         jdbc.update("INSERT INTO user_role (user_id, role) VALUES (?, 'TEST')", OUTSIDER);
 
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
-            + " VALUES ('SCC-WAIVER', ?, 'ACTIVE', NOW(3), NOW(3))", REVIEWER);
+            + " VALUES ('SCC-WAIVER', ?, 'ONLINE', NOW(3), NOW(3))", REVIEWER);
         Long subsystemId = jdbc.queryForObject(
             "SELECT id FROM subsystem WHERE name = 'SCC-WAIVER'", Long.class);
         jdbc.update("INSERT INTO release_task (subsystem_id, name, creator, status, created_at,"

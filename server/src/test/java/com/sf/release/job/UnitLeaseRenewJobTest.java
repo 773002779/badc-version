@@ -148,7 +148,7 @@ class UnitLeaseRenewJobTest {
 
     private long givenUnit(String name) {
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
-            + " VALUES (?, ?, 'ACTIVE', NOW(3), NOW(3))", name, USER);
+            + " VALUES (?, ?, 'ONLINE', NOW(3), NOW(3))", name, USER);
         Long subsystem = jdbc.queryForObject("SELECT id FROM subsystem WHERE name = ?", Long.class,
             name);
         jdbc.update("INSERT INTO deploy_unit (subsystem_id, name, type, owner_id, status,"

@@ -354,7 +354,7 @@ class WindowUnitScopeTest {
 
     private long givenSubsystem(String name) {
         jdbc.update("INSERT INTO subsystem (name, owner_id, status, created_at, updated_at)"
-            + " VALUES (?, 'wu-owner', 'ACTIVE', NOW(3), NOW(3))", name);
+            + " VALUES (?, 'wu-owner', 'ONLINE', NOW(3), NOW(3))", name);
         Long id = jdbc.queryForObject("SELECT id FROM subsystem WHERE name = ?", Long.class, name);
         return id == null ? 0L : id;
     }

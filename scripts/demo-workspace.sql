@@ -93,10 +93,10 @@ INSERT INTO subsystem
   (id, name, owner_id, agent_id, status, description, git_url, coding_project,
    deploy_envs, business_line, level, created_at, updated_at)
 VALUES
-  (@alpha, 'WS-ALPHA', 'ws-primary', 'ws-dev-lead', 'ACTIVE',
+  (@alpha, 'WS-ALPHA', 'ws-primary', 'ws-dev-lead', 'ONLINE',
    '系统工作台探针：概览含窗口/封板/最近发布，矩阵含主运维/研发负责人/运维组长', NULL, 'WS-ALPHA-CODING',
    'ALI,TENCENT', NULL, 'L2', @now, @now),
-  (@beta, 'WS-BETA', 'ws-dev-lead', NULL, 'ACTIVE',
+  (@beta, 'WS-BETA', 'ws-dev-lead', NULL, 'ONLINE',
    '系统工作台探针：用于左上系统切换', NULL, 'WS-BETA-CODING',
    NULL, NULL, 'L1', @now, @now);
 
