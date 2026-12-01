@@ -2,6 +2,8 @@ package com.sf.release.resource;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -148,12 +150,14 @@ class SystemLifecycleActionTest {
 
     // ------------------------------------------------------------------ offline in-flight guards
 
-    @Test
-    void an_in_flight_pipeline_blocks_offline() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"PENDING", "RUNNING", "PAUSED"})
+    void an_in_flight_pipeline_blocks_offline_whatever_its_live_status(String liveStatus)
+            throws Exception {
         long id = givenSystem("LIFE-ACT-PIPE", "ONLINE");
         givenMatrix(id, MASTER, "OPS_MASTER");
         long unit = givenUnit(id, "LIFE-ACT-PIPE-UNIT");
-        givenPipeline(unit, "PL-LIFE-ACT-1", "RUNNING");
+        givenPipeline(unit, "PL-LIFE-ACT-" + liveStatus, liveStatus);
 
         mvc.perform(post("/subsystems/{id}/offline", id).header(USER_HEADER, MASTER))
             .andExpect(status().isOk())
@@ -161,6 +165,39 @@ class SystemLifecycleActionTest {
             .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers
                 .containsString("在途")));
         assertThat(statusOf(id)).isEqualTo("ONLINE");
+    }
+
+    @Test
+    void an_online_pipeline_is_found_through_its_order_and_item() throws Exception {
+        long id = givenSystem("LIFE-ACT-ORDER", "ONLINE");
+        givenMatrix(id, MASTER, "OPS_MASTER");
+        long unit = givenUnit(id, "LIFE-ACT-ORDER-UNIT");
+        // A non-blocking item isolates the pipeline branch from the blocking-item guard.
+        long item = givenItem(unit, "LA-ORDER-1", "DONE");
+        givenPipelineThroughOrder(item, "PL-LIFE-ACT-ORDER-1", "RUNNING");
+
+        mvc.perform(post("/subsystems/{id}/offline", id).header(USER_HEADER, MASTER))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40002))
+            .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers
+                .containsString("在途")));
+        assertThat(statusOf(id)).isEqualTo("ONLINE");
+    }
+
+    @Test
+    void another_systems_order_pipeline_does_not_block_offline() throws Exception {
+        long id = givenSystem("LIFE-ACT-ORDER-OK", "ONLINE");
+        givenMatrix(id, MASTER, "OPS_MASTER");
+
+        long other = givenSystem("LIFE-ACT-ORDER-OTHER", "ONLINE");
+        long otherUnit = givenUnit(other, "LIFE-ACT-ORDER-OTHER-UNIT");
+        long otherItem = givenItem(otherUnit, "LA-OTHER-1", "DONE");
+        givenPipelineThroughOrder(otherItem, "PL-LIFE-ACT-OTHER-1", "RUNNING");
+
+        mvc.perform(post("/subsystems/{id}/offline", id).header(USER_HEADER, MASTER))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(0));
+        assertThat(statusOf(id)).isEqualTo("OFFLINE");
     }
 
     @Test
@@ -237,6 +274,8 @@ class SystemLifecycleActionTest {
         assertThat(offline.get("actor")).isEqualTo(MASTER);
         assertThat(offline.get("action")).isEqualTo("SYSTEM_OFFLINE");
         assertThat(offline.get("object_type")).isEqualTo("SUBSYSTEM");
+        assertThat(offline.get("object_id")).isEqualTo(String.valueOf(id));
+        assertThat(offline.get("object_label")).isEqualTo("LIFE-ACT-AUDIT");
         assertThat((String) offline.get("before_json")).contains("\"status\": \"ONLINE\"");
         assertThat((String) offline.get("after_json")).contains("\"status\": \"OFFLINE\"");
         assertThat(((Number) offline.get("scope_subsystem_id")).longValue()).isEqualTo(id);
@@ -260,6 +299,41 @@ class SystemLifecycleActionTest {
         assertThat(jdbc.queryForObject("SELECT object_type FROM notification"
             + " WHERE event_key = 'SUBSYSTEM_ONLINE' LIMIT 1", String.class))
             .isEqualTo("SUBSYSTEM");
+    }
+
+    @Test
+    void an_offline_status_change_notifies_the_matrix_members_but_not_the_actor()
+            throws Exception {
+        long id = givenSystem("LIFE-ACT-NOTIFY-OFF", "ONLINE");
+        givenMatrix(id, MASTER, "OPS_MASTER");
+        givenMatrix(id, BACKUP, "BACKUP_OPS");
+
+        mvc.perform(post("/subsystems/{id}/offline", id).header(USER_HEADER, MASTER))
+            .andExpect(jsonPath("$.code").value(0));
+
+        List<String> recipients = jdbc.queryForList(
+            "SELECT DISTINCT recipient FROM notification WHERE event_key = 'SUBSYSTEM_OFFLINE'"
+                + " AND channel = 'INAPP' ORDER BY recipient", String.class);
+        assertThat(recipients).containsExactly(BACKUP);
+        assertThat(recipients).as("the actor never notifies themselves").doesNotContain(MASTER);
+        assertThat(jdbc.queryForObject("SELECT object_type FROM notification"
+            + " WHERE event_key = 'SUBSYSTEM_OFFLINE' LIMIT 1", String.class))
+            .isEqualTo("SUBSYSTEM");
+        assertThat(jdbc.queryForObject("SELECT body FROM notification"
+            + " WHERE event_key = 'SUBSYSTEM_OFFLINE' LIMIT 1", String.class))
+            .contains("操作人：" + MASTER);
+    }
+
+    @Test
+    void a_matrix_that_leaves_only_the_actor_writes_no_notification() throws Exception {
+        long id = givenSystem("LIFE-ACT-NOTIFY-SELF", "ONLINE");
+        givenMatrix(id, MASTER, "OPS_MASTER");
+
+        mvc.perform(post("/subsystems/{id}/offline", id).header(USER_HEADER, MASTER))
+            .andExpect(jsonPath("$.code").value(0));
+        assertThat(statusOf(id)).isEqualTo("OFFLINE");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification", Long.class))
+            .isZero();
     }
 
     // ------------------------------------------------------------------ capabilities
@@ -348,13 +422,32 @@ class SystemLifecycleActionTest {
             pipelineNo, status, unitId);
     }
 
-    private void givenItem(long unitId, String crid, String status) {
+    private long givenItem(long unitId, String crid, String status) {
         jdbc.update("INSERT INTO release_item (task_id, crid, type, unit_id, build_plan_id,"
                 + " source_branch, version, plan_release_date, status, gate_status, test_status,"
                 + " last_test_pass_by, last_test_pass_at, row_version, created_at, updated_at)"
                 + " VALUES (0, ?, 'UNIT', ?, 'P-LIFE', ?, 'v1', '2026-12-02', ?, 'CHECK_PENDING',"
                 + " 'TEST_PENDING', NULL, NULL, 0, NOW(3), NOW(3))",
             crid, unitId, "release/" + crid, status);
+        Long id = jdbc.queryForObject("SELECT id FROM release_item WHERE crid = ?", Long.class, crid);
+        return id == null ? 0L : id;
+    }
+
+    /**
+     * An online-shaped instance: {@code unit_id} and {@code item_id} stay NULL and the unit is
+     * reached through {@code release_order.item_id -> release_item.unit_id}, exactly as V28
+     * documents for a real online pipeline.
+     */
+    private void givenPipelineThroughOrder(long itemId, String pipelineNo, String status) {
+        String publishNo = "PB-" + pipelineNo;
+        jdbc.update("INSERT INTO release_order (publish_no, item_id, status, row_version,"
+            + " created_at) VALUES (?, ?, 'SUBMITTED', 0, NOW(3))", publishNo, itemId);
+        Long orderId = jdbc.queryForObject(
+            "SELECT id FROM release_order WHERE publish_no = ?", Long.class, publishNo);
+        jdbc.update("INSERT INTO pipeline_instance (order_id, pipeline_no, exec_type,"
+                + " trigger_type, status, created_at)"
+                + " VALUES (?, ?, 'ONLINE', 'INITIAL', ?, NOW(3))",
+            orderId == null ? 0L : orderId, pipelineNo, status);
     }
 
     private void givenUser(String userId, String... roles) {

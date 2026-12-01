@@ -213,15 +213,23 @@ public class SubsystemLifecycleService {
         }
     }
 
+    /**
+     * Writes the status only when the row still holds the value this transition read, so two
+     * concurrent online/offline calls cannot both audit and notify: the loser sees 0 affected
+     * rows and is answered with 40001 instead of silently transitioning a second time.
+     */
     private void updateStatus(SubsystemPO po, SubsystemStatus next, AuditAction action,
                               String summary) {
         SubsystemStatus before = po.toDomain().status();
         int rows = subsystemMapper.update(null, Wrappers.<SubsystemPO>lambdaUpdate()
             .eq(SubsystemPO::getId, po.getId())
+            .eq(SubsystemPO::getStatus, before.name())
             .set(SubsystemPO::getStatus, next.name())
             .set(SubsystemPO::getUpdatedAt, Instant.now()));
         if (rows == 0) {
-            throw new BizException(BizError.PARAM_INVALID, "系统不存在", Map.of("id", po.getId()));
+            throw new BizException(BizError.STATE_NOT_ALLOWED,
+                "系统状态已变化，操作未生效，请刷新后重试",
+                Map.of("id", po.getId(), "status", before.name()));
         }
         audit.record(AuditCommand.of(action, String.valueOf(po.getId()), po.getName(), summary)
             .before(Map.of("status", before.name()))
@@ -252,7 +260,8 @@ public class SubsystemLifecycleService {
         }
         String title = "系统「" + po.getName() + "」"
             + (status == SubsystemStatus.ONLINE ? "已上线" : "已下线");
-        String body = title + "；操作人：" + actor;
+        String actorLabel = actor == null || actor.isBlank() ? "未知" : actor;
+        String body = title + "；操作人：" + actorLabel;
         NotificationEventKey event = status == SubsystemStatus.ONLINE
             ? NotificationEventKey.SUBSYSTEM_ONLINE
             : NotificationEventKey.SUBSYSTEM_OFFLINE;
