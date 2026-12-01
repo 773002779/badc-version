@@ -91,6 +91,7 @@ public class TaskAppService {
     private final AppUserRepository appUserRepository;
     private final TaskQueryMapper taskQueryMapper;
     private final AuditService audit;
+    private final SubsystemLifecycleService lifecycle;
 
     public TaskAppService(ReleaseTaskMapper taskMapper,
                           ReleaseTaskMemberMapper memberMapper,
@@ -99,7 +100,8 @@ public class TaskAppService {
                           DeployUnitMapper unitMapper,
                           AppUserRepository appUserRepository,
                           TaskQueryMapper taskQueryMapper,
-                          AuditService audit) {
+                          AuditService audit,
+                          SubsystemLifecycleService lifecycle) {
         this.taskMapper = taskMapper;
         this.memberMapper = memberMapper;
         this.itemMapper = itemMapper;
@@ -108,6 +110,7 @@ public class TaskAppService {
         this.appUserRepository = appUserRepository;
         this.taskQueryMapper = taskQueryMapper;
         this.audit = audit;
+        this.lifecycle = lifecycle;
     }
 
     /**
@@ -129,6 +132,9 @@ public class TaskAppService {
                 Map.of("subsystemId", cmd.subsystemId()));
         }
         assertSubsystemInScope(cmd.subsystemId());
+        // A system that has been taken offline is terminal: no new task may be created under it.
+        // After the data-scope check so an out-of-scope caller is still answered 40009.
+        lifecycle.assertPipelinesAllowed(cmd.subsystemId());
         requireNameAvailable(cmd.subsystemId(), name);
         String creator = resolveCreator(cmd.creator());
         String purpose = optionalText(cmd.purpose(), PURPOSE_MAX_LENGTH, "purpose", "目的");

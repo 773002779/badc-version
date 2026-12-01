@@ -91,19 +91,22 @@ public class ItemAppService {
     private final CodingTaskBindingMapper bindingMapper;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final SubsystemLifecycleService lifecycle;
 
     public ItemAppService(ReleaseItemMapper itemMapper,
                           ReleaseTaskMapper taskMapper,
                           DeployUnitMapper unitMapper,
                           CodingTaskBindingMapper bindingMapper,
                           ObjectMapper objectMapper,
-                          PlatformTransactionManager transactionManager) {
+                          PlatformTransactionManager transactionManager,
+                          SubsystemLifecycleService lifecycle) {
         this.itemMapper = itemMapper;
         this.taskMapper = taskMapper;
         this.unitMapper = unitMapper;
         this.bindingMapper = bindingMapper;
         this.objectMapper = objectMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.lifecycle = lifecycle;
     }
 
     /**
@@ -139,8 +142,11 @@ public class ItemAppService {
         // Existence first: an unknown task/unit must read as "not found" (40000), not as a
         // configuration/scope failure of a row that does not exist.
         requireTaskExists(taskId);
-        requireUnitExists(unitId);
+        DeployUnitPO unit = requireUnitExists(unitId);
         ScopeGuard.assertUnitInScope(unitId);
+        // The owning system is terminal once offline: no new 变更项 may be registered for it. The
+        // scope check above runs first so an out-of-scope caller still gets 40009.
+        lifecycle.assertPipelinesAllowed(unit.getSubsystemId());
         String branch = requireBindingBranch(unitId);
         ReleaseItemPO po = insert(taskId,
             new CreateItemCmd(unitId, branch, version, planReleaseDate));
@@ -154,11 +160,13 @@ public class ItemAppService {
         }
     }
 
-    private void requireUnitExists(long unitId) {
-        if (unitMapper.selectById(unitId) == null) {
+    private DeployUnitPO requireUnitExists(long unitId) {
+        DeployUnitPO unit = unitMapper.selectById(unitId);
+        if (unit == null) {
             throw new BizException(BizError.PARAM_INVALID, "部署单元不存在",
                 Map.of("unitId", unitId));
         }
+        return unit;
     }
 
     /**

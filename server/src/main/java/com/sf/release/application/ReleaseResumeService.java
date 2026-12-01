@@ -8,7 +8,9 @@ import com.sf.release.domain.pipeline.NodeType;
 import com.sf.release.domain.pipeline.PipelineInstance;
 import com.sf.release.domain.pipeline.port.PipelineAdvancer;
 import com.sf.release.domain.pipeline.port.PipelineRepository;
+import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.ReleaseQueryMapper;
+import com.sf.release.infra.repo.po.DeployUnitPO;
 import com.sf.release.infra.repo.po.ReleaseHeadRow;
 import com.sf.release.infra.security.ScopeGuard;
 import org.slf4j.Logger;
@@ -49,22 +51,28 @@ public class ReleaseResumeService {
     private static final Logger log = LoggerFactory.getLogger(ReleaseResumeService.class);
 
     private final ReleaseQueryMapper queryMapper;
+    private final DeployUnitMapper unitMapper;
     private final PipelineRepository repository;
     private final NodeHandlerRegistry handlerRegistry;
     private final GateService gateService;
     private final PipelineAdvancer advancer;
+    private final SubsystemLifecycleService lifecycle;
 
     public ReleaseResumeService(ReleaseQueryMapper queryMapper,
+                                DeployUnitMapper unitMapper,
                                 PipelineRepository repository,
                                 NodeHandlerRegistry handlerRegistry,
                                 GateService gateService,
-                                PipelineAdvancer advancer) {
+                                PipelineAdvancer advancer,
+                                SubsystemLifecycleService lifecycle) {
         this.queryMapper = Objects.requireNonNull(queryMapper, "queryMapper must not be null");
+        this.unitMapper = Objects.requireNonNull(unitMapper, "unitMapper must not be null");
         this.repository = Objects.requireNonNull(repository, "repository must not be null");
         this.handlerRegistry = Objects.requireNonNull(handlerRegistry,
             "handlerRegistry must not be null");
         this.gateService = Objects.requireNonNull(gateService, "gateService must not be null");
         this.advancer = Objects.requireNonNull(advancer, "advancer must not be null");
+        this.lifecycle = Objects.requireNonNull(lifecycle, "lifecycle must not be null");
     }
 
     /**
@@ -84,6 +92,12 @@ public class ReleaseResumeService {
                 Map.of("publishNo", no));
         }
         ScopeGuard.assertUnitInScope(head.getUnitId());
+        // The system is terminal once offline: a paused pipeline of it may not be resumed. Placed
+        // after the scope check so a forbidden caller is still answered 40009.
+        DeployUnitPO unit = unitMapper.selectById(head.getUnitId());
+        if (unit != null) {
+            lifecycle.assertPipelinesAllowed(unit.getSubsystemId());
+        }
         if (head.getInstanceId() == null) {
             throw new BizException(BizError.STATE_NOT_ALLOWED, "该发布单没有执行记录",
                 Map.of("publishNo", no));

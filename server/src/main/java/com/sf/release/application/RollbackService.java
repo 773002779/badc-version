@@ -121,6 +121,7 @@ public class RollbackService {
     private final PipelineOrchestrator orchestrator;
     private final PublishAppService publishAppService;
     private final AuditService audit;
+    private final SubsystemLifecycleService lifecycle;
     private final TransactionTemplate transactionTemplate;
 
     /**
@@ -142,6 +143,7 @@ public class RollbackService {
                            PipelineOrchestrator orchestrator,
                            PublishAppService publishAppService,
                            AuditService audit,
+                           SubsystemLifecycleService lifecycle,
                            @Value("${release.pipeline.auto-start:true}") boolean autoStart,
                            PlatformTransactionManager transactionManager) {
         this.recordMapper = recordMapper;
@@ -155,6 +157,7 @@ public class RollbackService {
         this.orchestrator = orchestrator;
         this.publishAppService = publishAppService;
         this.audit = audit;
+        this.lifecycle = lifecycle;
         this.autoStart = autoStart;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
@@ -191,6 +194,9 @@ public class RollbackService {
         long id = requireUnitId(unitId);
         DeployUnitPO unit = requireUnit(id);
         ScopeGuard.assertUnitInScope(id);
+        // The owning system is terminal once offline: no rollback may start a new pipeline.
+        // After the scope check so a forbidden caller still reads 40009, and before the lock.
+        lifecycle.assertPipelinesAllowed(unit.getSubsystemId());
         String why = requireReason(reason);
 
         List<RollbackVersionRow> rows = loadVersionRows(id);

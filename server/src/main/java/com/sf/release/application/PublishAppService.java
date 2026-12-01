@@ -30,6 +30,7 @@ import com.sf.release.domain.task.ItemStatus;
 import com.sf.release.domain.task.ReleaseItem;
 import com.sf.release.domain.task.TaskStatus;
 import com.sf.release.infra.lock.UnitLockService;
+import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.EnvDeMapper;
 import com.sf.release.infra.repo.NodeTaskMapper;
 import com.sf.release.infra.repo.PipelineInstanceMapper;
@@ -37,6 +38,7 @@ import com.sf.release.infra.repo.PipelineNodeMapper;
 import com.sf.release.infra.repo.ReleaseItemMapper;
 import com.sf.release.infra.repo.ReleaseOrderMapper;
 import com.sf.release.infra.repo.ReleaseTaskMapper;
+import com.sf.release.infra.repo.po.DeployUnitPO;
 import com.sf.release.infra.repo.po.EnvDePO;
 import com.sf.release.infra.repo.po.NodeTaskPO;
 import com.sf.release.infra.repo.po.PipelineInstancePO;
@@ -125,6 +127,7 @@ public class PublishAppService {
     static final String MISSING_PROD_DE = "PROD_DE";
 
     private final ReleaseItemMapper itemMapper;
+    private final DeployUnitMapper unitMapper;
     private final EnvDeMapper envDeMapper;
     private final ReleaseOrderMapper orderMapper;
     private final ReleaseTaskMapper releaseTaskMapper;
@@ -139,6 +142,7 @@ public class PublishAppService {
     private final AuditService audit;
     private final SettingsService settings;
     private final PipelineConfigService pipelineConfigs;
+    private final SubsystemLifecycleService lifecycle;
     private final TransactionTemplate transactionTemplate;
 
     /**
@@ -149,6 +153,7 @@ public class PublishAppService {
     private final boolean autoStart;
 
     public PublishAppService(ReleaseItemMapper itemMapper,
+                             DeployUnitMapper unitMapper,
                              EnvDeMapper envDeMapper,
                              ReleaseOrderMapper orderMapper,
                              ReleaseTaskMapper releaseTaskMapper,
@@ -163,9 +168,11 @@ public class PublishAppService {
                              AuditService audit,
                              SettingsService settings,
                              PipelineConfigService pipelineConfigs,
+                             SubsystemLifecycleService lifecycle,
                              @Value("${release.pipeline.auto-start:true}") boolean autoStart,
                              PlatformTransactionManager transactionManager) {
         this.itemMapper = itemMapper;
+        this.unitMapper = unitMapper;
         this.envDeMapper = envDeMapper;
         this.orderMapper = orderMapper;
         this.releaseTaskMapper = releaseTaskMapper;
@@ -180,6 +187,7 @@ public class PublishAppService {
         this.audit = audit;
         this.settings = settings;
         this.pipelineConfigs = pipelineConfigs;
+        this.lifecycle = lifecycle;
         this.autoStart = autoStart;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
@@ -196,6 +204,13 @@ public class PublishAppService {
     public PublishResult publish(long itemId) {
         ReleaseItem item = loadItem(itemId);
         ScopeGuard.assertUnitInScope(item.unitId());
+        // A system taken offline is terminal: neither a UNIT nor a LIB publish may start a new
+        // pipeline. Placed after the scope check (a forbidden caller still reads 40009) and before
+        // assertPublishable / any reservation, so nothing is written or locked.
+        DeployUnitPO unit = unitMapper.selectById(item.unitId());
+        if (unit != null) {
+            lifecycle.assertPipelinesAllowed(unit.getSubsystemId());
+        }
         requireTaskNotArchived(item);
         if (item.type() == UnitType.LIB) {
             return publishLib(item);

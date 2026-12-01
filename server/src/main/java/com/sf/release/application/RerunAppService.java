@@ -25,9 +25,11 @@ import com.sf.release.domain.task.ReleaseItem;
 import com.sf.release.domain.task.TaskStatus;
 import com.sf.release.domain.task.TestStatus;
 import com.sf.release.infra.lock.UnitLockService;
+import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.ReleaseItemMapper;
 import com.sf.release.infra.repo.ReleaseOrderMapper;
 import com.sf.release.infra.repo.ReleaseTaskMapper;
+import com.sf.release.infra.repo.po.DeployUnitPO;
 import com.sf.release.infra.repo.po.ReleaseItemPO;
 import com.sf.release.infra.repo.po.ReleaseOrderPO;
 import com.sf.release.infra.repo.po.ReleaseTaskPO;
@@ -95,6 +97,7 @@ public class RerunAppService {
         EnumSet.of(ItemStatus.FAILED, ItemStatus.GATE_FAILED);
 
     private final ReleaseItemMapper itemMapper;
+    private final DeployUnitMapper unitMapper;
     private final ReleaseOrderMapper orderMapper;
     private final ReleaseTaskMapper releaseTaskMapper;
     private final PipelineRepository pipelineRepository;
@@ -105,11 +108,13 @@ public class RerunAppService {
     private final PipelineOrchestrator orchestrator;
     private final GateCheckService gateCheckService;
     private final AuditService audit;
+    private final SubsystemLifecycleService lifecycle;
     /** Mirrors publish: tests turn the immediate start off and drive the nodes themselves. */
     private final boolean autoStart;
     private final TransactionTemplate transactionTemplate;
 
     public RerunAppService(ReleaseItemMapper itemMapper,
+                           DeployUnitMapper unitMapper,
                            ReleaseOrderMapper orderMapper,
                            ReleaseTaskMapper releaseTaskMapper,
                            PipelineRepository pipelineRepository,
@@ -120,9 +125,11 @@ public class RerunAppService {
                            PipelineOrchestrator orchestrator,
                            GateCheckService gateCheckService,
                            AuditService audit,
+                           SubsystemLifecycleService lifecycle,
                            @Value("${release.pipeline.auto-start:true}") boolean autoStart,
                            PlatformTransactionManager transactionManager) {
         this.itemMapper = itemMapper;
+        this.unitMapper = unitMapper;
         this.orderMapper = orderMapper;
         this.releaseTaskMapper = releaseTaskMapper;
         this.pipelineRepository = pipelineRepository;
@@ -133,6 +140,7 @@ public class RerunAppService {
         this.orchestrator = orchestrator;
         this.gateCheckService = gateCheckService;
         this.audit = audit;
+        this.lifecycle = lifecycle;
         this.autoStart = autoStart;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
@@ -155,6 +163,12 @@ public class RerunAppService {
     public RerunResult rerun(long itemId, boolean confirmRevokeTestPass) {
         ReleaseItem item = loadItem(itemId);
         ScopeGuard.assertUnitInScope(item.unitId());
+        // The owning system is terminal once offline: no rerun may start a new pipeline. Placed
+        // after the scope check so a forbidden caller still reads 40009, and before any lock.
+        DeployUnitPO unit = unitMapper.selectById(item.unitId());
+        if (unit != null) {
+            lifecycle.assertPipelinesAllowed(unit.getSubsystemId());
+        }
         requireTaskNotArchived(item);
         if (item.type() != UnitType.UNIT) {
             // The rerun decision is commit/module based and phase 1 only publishes online units;

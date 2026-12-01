@@ -21,6 +21,7 @@ import com.sf.release.domain.task.ReleaseItem;
 import com.sf.release.domain.task.TaskStatus;
 import com.sf.release.infra.repo.CodingTaskBindingMapper;
 import com.sf.release.infra.repo.DailyQueryMapper;
+import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.EnvDeMapper;
 import com.sf.release.infra.repo.NodeTaskMapper;
 import com.sf.release.infra.repo.PipelineInstanceMapper;
@@ -30,6 +31,7 @@ import com.sf.release.infra.repo.ReleaseQueryMapper;
 import com.sf.release.infra.repo.ReleaseTaskMapper;
 import com.sf.release.infra.repo.po.CodingTaskBindingPO;
 import com.sf.release.infra.repo.po.DailyInstanceRow;
+import com.sf.release.infra.repo.po.DeployUnitPO;
 import com.sf.release.infra.repo.po.EnvDePO;
 import com.sf.release.infra.repo.po.NodeTaskPO;
 import com.sf.release.infra.repo.po.PipelineInstancePO;
@@ -91,6 +93,7 @@ public class DailyReleaseService {
 
     private final ReleaseItemMapper itemMapper;
     private final ReleaseTaskMapper releaseTaskMapper;
+    private final DeployUnitMapper unitMapper;
     private final EnvDeMapper envDeMapper;
     private final CodingTaskBindingMapper bindingMapper;
     private final PipelineInstanceMapper instanceMapper;
@@ -100,6 +103,7 @@ public class DailyReleaseService {
     private final DailyQueryMapper dailyQueryMapper;
     private final PipelineAdvancer advancer;
     private final AuditService audit;
+    private final SubsystemLifecycleService lifecycle;
     private final TransactionTemplate transactionTemplate;
 
     /**
@@ -110,6 +114,7 @@ public class DailyReleaseService {
 
     public DailyReleaseService(ReleaseItemMapper itemMapper,
                                ReleaseTaskMapper releaseTaskMapper,
+                               DeployUnitMapper unitMapper,
                                EnvDeMapper envDeMapper,
                                CodingTaskBindingMapper bindingMapper,
                                PipelineInstanceMapper instanceMapper,
@@ -119,11 +124,13 @@ public class DailyReleaseService {
                                DailyQueryMapper dailyQueryMapper,
                                PipelineAdvancer advancer,
                                AuditService audit,
+                               SubsystemLifecycleService lifecycle,
                                @Value("${release.pipeline.auto-start:true}") boolean autoStart,
                                PlatformTransactionManager transactionManager) {
         this.itemMapper = Objects.requireNonNull(itemMapper, "itemMapper must not be null");
         this.releaseTaskMapper = Objects.requireNonNull(releaseTaskMapper,
             "releaseTaskMapper must not be null");
+        this.unitMapper = Objects.requireNonNull(unitMapper, "unitMapper must not be null");
         this.envDeMapper = Objects.requireNonNull(envDeMapper, "envDeMapper must not be null");
         this.bindingMapper = Objects.requireNonNull(bindingMapper, "bindingMapper must not be null");
         this.instanceMapper = Objects.requireNonNull(instanceMapper,
@@ -135,6 +142,7 @@ public class DailyReleaseService {
             "dailyQueryMapper must not be null");
         this.advancer = Objects.requireNonNull(advancer, "advancer must not be null");
         this.audit = Objects.requireNonNull(audit, "audit must not be null");
+        this.lifecycle = Objects.requireNonNull(lifecycle, "lifecycle must not be null");
         this.autoStart = autoStart;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
@@ -160,6 +168,12 @@ public class DailyReleaseService {
                 Map.of("itemId", itemId));
         }
         ScopeGuard.assertUnitInScope(unitId);
+        // The system is terminal once offline: it may not start another daily pipeline. Placed
+        // after the scope check so a forbidden caller is still answered 40009.
+        DeployUnitPO unit = unitMapper.selectById(unitId);
+        if (unit != null) {
+            lifecycle.assertPipelinesAllowed(unit.getSubsystemId());
+        }
         requireTaskNotArchived(item);
         List<EnvDe> envDes = loadEnvDes(unitId);
         requireDailyConfiguration(item, unitId, envDes);
