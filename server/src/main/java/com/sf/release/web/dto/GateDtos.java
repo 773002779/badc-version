@@ -55,7 +55,8 @@ public final class GateDtos {
             admissionOf(view.admission()),
             view.instanceId(),
             view.imageDigest(),
-            view.commitSha());
+            view.commitSha(),
+            view.advisory());
     }
 
     public static AdmissionView admissionOf(Admission admission) {
@@ -133,7 +134,8 @@ public final class GateDtos {
         AdmissionView admission,
         long instanceId,
         String imageDigest,
-        String commitSha) {
+        String commitSha,
+        boolean advisory) {
     }
 
     /** The checks of one stage ({@code IMAGE} / {@code ENV}) and their pass count. */

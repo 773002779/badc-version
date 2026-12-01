@@ -19,5 +19,5 @@ package com.sf.release.application;
  */
 public record WindowCheckView(boolean inWindow, WindowSpanView span, WindowSpanView next,
                               boolean configured, Long windowId, boolean enabled, String timezone,
-                              String scope, boolean inherited) {
+                              String scope, boolean inherited, boolean advisory) {
 }

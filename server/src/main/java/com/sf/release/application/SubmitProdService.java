@@ -122,7 +122,7 @@ public class SubmitProdService {
         }
         AdmissionPlan plan = admissionService.plan(order.getId(), plannedReleaseTime, oaTicketNo);
         requireAdmitted(plan);
-        requireCompleteMatrix(plan.subsystemId());
+        requireCompleteMatrix(plan);
         writeOrder(order, plan);
         long snapshotId = writeSnapshot(order.getId(), item.getId(), plan, user.userId());
         applySubmit(item.getId(), plan.decision().requiredRoles());
@@ -174,7 +174,7 @@ public class SubmitProdService {
         String oa = trimToNull(oaTicketNo) == null ? order.getOaTicketNo() : oaTicketNo;
         AdmissionPlan plan = admissionService.plan(order.getId(), planned, oa);
         requireAdmitted(plan);
-        requireCompleteMatrix(plan.subsystemId());
+        requireCompleteMatrix(plan);
         applyTransition(item.getId(), ItemEvent.RESUBMIT);
         writeOrder(order, plan);
         long snapshotId = writeSnapshot(order.getId(), item.getId(), plan, user.userId());
@@ -309,6 +309,7 @@ public class SubmitProdService {
         po.setTestPassBy(plan.testPassBy());
         po.setOaTicketNo(plan.oaTicketNo());
         po.setImageDigest(plan.imageDigest());
+        po.setAdvisory(plan.advisory());
         po.setChainJson(SnapshotJson.ofStrings(
             plan.decision().requiredRoles().stream().map(role -> role.name()).toList()));
         po.setCreatedAt(now);
@@ -410,8 +411,17 @@ public class SubmitProdService {
      * <p>The gate is a 40000 with the missing roles by their Chinese labels, written after the
      * admission judgement: a release that fails the gate, the OA ticket or the window answers that
      * first, and the matrix is the last "is the paperwork ready" check before any write.
+     *
+     * <p>An advisory submission (a {@code DRAFT} system, see
+     * {@link com.sf.release.domain.admission.AdmissionFacts#advisory()}) skips the completeness
+     * gate: the nine-role chain is what the system needs before it goes online, not what it needs to
+     * be prepared for one.
      */
-    private void requireCompleteMatrix(long subsystemId) {
+    private void requireCompleteMatrix(AdmissionPlan plan) {
+        if (plan.advisory()) {
+            return;
+        }
+        long subsystemId = plan.subsystemId();
         List<String> missing = Arrays.stream(SubsystemRole.values())
             .filter(role -> !subsystemRoles.existsBySubsystemAndRole(subsystemId, role.name()))
             .map(SubsystemRole::label)

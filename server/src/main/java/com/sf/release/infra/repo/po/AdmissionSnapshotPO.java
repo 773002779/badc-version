@@ -49,6 +49,7 @@ public class AdmissionSnapshotPO {
     private String testPassBy;
     private String oaTicketNo;
     private String imageDigest;
+    private Boolean advisory;
     private String chainJson;
     private Instant createdAt;
 
@@ -178,6 +179,18 @@ public class AdmissionSnapshotPO {
 
     public void setImageDigest(String imageDigest) {
         this.imageDigest = imageDigest;
+    }
+
+    /**
+     * Whether the owning system was not online yet when this snapshot was written (V41). Stored, not
+     * recomputed: a later online/offline transition must not reinterpret a past submission.
+     */
+    public Boolean getAdvisory() {
+        return advisory;
+    }
+
+    public void setAdvisory(Boolean advisory) {
+        this.advisory = advisory;
     }
 
     public String getChainJson() {

@@ -32,6 +32,7 @@ import com.sf.release.domain.task.MemberRole;
 import com.sf.release.domain.task.ReleaseItem;
 import com.sf.release.domain.task.TestStatus;
 import com.sf.release.infra.repo.GateWaiverMapper;
+import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.PipelineInstanceMapper;
 import com.sf.release.infra.repo.ReleaseItemMapper;
 import com.sf.release.infra.repo.ReleaseOrderMapper;
@@ -40,6 +41,7 @@ import com.sf.release.infra.security.CurrentUser;
 import com.sf.release.infra.security.ScopeGuard;
 import com.sf.release.infra.security.UserContext;
 import com.sf.release.infra.repo.po.GateWaiverPO;
+import com.sf.release.infra.repo.po.DeployUnitPO;
 import com.sf.release.infra.repo.po.PipelineInstancePO;
 import com.sf.release.infra.repo.po.ReleaseItemPO;
 import com.sf.release.infra.repo.po.ReleaseOrderPO;
@@ -95,6 +97,7 @@ public class GateService {
 
     private final ReleaseItemMapper itemMapper;
     private final ReleaseOrderMapper orderMapper;
+    private final DeployUnitMapper unitMapper;
     private final GateCheckService checkService;
     private final GateWaiverMapper waiverMapper;
     private final ReleaseTaskMemberMapper memberMapper;
@@ -104,9 +107,11 @@ public class GateService {
     private final PipelineAdvancer advancer;
     private final NotificationService notifications;
     private final AuditService audit;
+    private final SubsystemLifecycleService lifecycle;
 
     public GateService(ReleaseItemMapper itemMapper,
                        ReleaseOrderMapper orderMapper,
+                       DeployUnitMapper unitMapper,
                        GateCheckService checkService,
                        GateWaiverMapper waiverMapper,
                        ReleaseTaskMemberMapper memberMapper,
@@ -115,9 +120,11 @@ public class GateService {
                        ItemTransitions transitions,
                        PipelineAdvancer advancer,
                        NotificationService notifications,
-                       AuditService audit) {
+                       AuditService audit,
+                       SubsystemLifecycleService lifecycle) {
         this.itemMapper = Objects.requireNonNull(itemMapper, "itemMapper must not be null");
         this.orderMapper = Objects.requireNonNull(orderMapper, "orderMapper must not be null");
+        this.unitMapper = Objects.requireNonNull(unitMapper, "unitMapper must not be null");
         this.checkService = Objects.requireNonNull(checkService, "checkService must not be null");
         this.waiverMapper = Objects.requireNonNull(waiverMapper, "waiverMapper must not be null");
         this.memberMapper = Objects.requireNonNull(memberMapper, "memberMapper must not be null");
@@ -129,6 +136,7 @@ public class GateService {
         this.notifications = Objects.requireNonNull(notifications,
             "notifications must not be null");
         this.audit = Objects.requireNonNull(audit, "audit must not be null");
+        this.lifecycle = Objects.requireNonNull(lifecycle, "lifecycle must not be null");
     }
 
     // ------------------------------------------------------------------ decision
@@ -220,7 +228,11 @@ public class GateService {
             return false;
         }
         ReleaseItemPO po = requireItem(itemId);
-        return decide(po.toDomain(), snapshotOf(po.toDomain())).admits() && testPassed(po);
+        ReleaseItem item = po.toDomain();
+        if (advisoryOf(item)) {
+            return true;
+        }
+        return decide(item, snapshotOf(item)).admits() && testPassed(po);
     }
 
     /**
@@ -235,6 +247,9 @@ public class GateService {
         }
         ReleaseItemPO po = requireItem(itemId);
         ReleaseItem item = po.toDomain();
+        if (advisoryOf(item)) {
+            return null;
+        }
         GateDecision decision = decide(item, snapshotOf(item));
         if (finalBlock(decision)) {
             return "门禁未通过：" + decision.summary()
@@ -271,6 +286,9 @@ public class GateService {
         }
         ReleaseItemPO po = requireItem(itemId);
         ReleaseItem item = po.toDomain();
+        if (advisoryOf(item)) {
+            return true;
+        }
         List<GateCheck> checks = checkService.checks(itemId);
         Set<CheckType> enabled = effectiveChecksFor(instance.id());
         for (CheckType type : CheckType.libSecurityChecks()) {
@@ -299,6 +317,9 @@ public class GateService {
         }
         ReleaseItemPO po = requireItem(itemId);
         ReleaseItem item = po.toDomain();
+        if (advisoryOf(item)) {
+            return null;
+        }
         Set<CheckType> enabled = effectiveChecksFor(instance.id());
         boolean anyArtifactCheck = CheckType.libSecurityChecks().stream()
             .anyMatch(enabled::contains);
@@ -722,6 +743,7 @@ public class GateService {
             groups.add(new CheckGroup(stage.name(), stageLabel(stage), passed, views.size(), views));
         }
         TestStatus test = testStatusOf(po);
+        boolean advisory = advisoryOf(item);
         return new GateView(
             item.id(),
             item.crid(),
@@ -747,7 +769,8 @@ public class GateService {
             admission,
             snapshot.instanceId(),
             snapshot.imageDigest(),
-            snapshot.commitSha());
+            snapshot.commitSha(),
+            advisory);
     }
 
     private CheckView checkView(CheckType type, GateCheck check, GateDecision decision,
@@ -822,6 +845,25 @@ public class GateService {
         }
         ReleaseOrderPO order = orderMapper.selectById(context.orderId());
         return order == null || order.getItemId() == null ? 0L : order.getItemId();
+    }
+
+    /**
+     * Whether the item's owning system is not online yet, so its gates are advisory. The subject is
+     * resolved from the item itself (item → unit → subsystem), the same way for the verification
+     * panel and the {@code LIB_SECURITY} node, so the two can never disagree. A missing unit (or a
+     * unit without a subsystem) stays strict instead of silently advisory; a missing system is the
+     * lifecycle service's own 40000.
+     */
+    private boolean advisoryOf(ReleaseItem item) {
+        Long unitId = item.unitId();
+        if (unitId == null || unitId <= 0) {
+            return false;
+        }
+        DeployUnitPO unit = unitMapper.selectById(unitId);
+        if (unit == null || unit.getSubsystemId() == null) {
+            return false;
+        }
+        return lifecycle.isAdvisory(unit.getSubsystemId());
     }
 
     private ReleaseItemPO requireItem(long itemId) {
@@ -952,7 +994,8 @@ public class GateService {
         Admission admission,
         long instanceId,
         String imageDigest,
-        String commitSha) {
+        String commitSha,
+        boolean advisory) {
 
         public GateView {
             reasons = reasons == null ? List.of() : List.copyOf(reasons);

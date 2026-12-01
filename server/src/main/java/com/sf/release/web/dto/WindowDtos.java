@@ -145,12 +145,13 @@ public final class WindowDtos {
         boolean enabled,
         String timezone,
         String scope,
-        boolean inherited) {
+        boolean inherited,
+        boolean advisory) {
 
         public static WindowCheckResponse of(WindowCheckView view) {
             return new WindowCheckResponse(view.inWindow(), SpanResponse.of(view.span()),
                 SpanResponse.of(view.next()), view.configured(), view.windowId(), view.enabled(),
-                view.timezone(), view.scope(), view.inherited());
+                view.timezone(), view.scope(), view.inherited(), view.advisory());
         }
     }
 }

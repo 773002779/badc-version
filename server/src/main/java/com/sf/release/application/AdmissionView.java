@@ -71,7 +71,8 @@ public record AdmissionView(
         String oaTicketNo,
         String imageDigest,
         List<String> chain,
-        Instant createdAt) {
+        Instant createdAt,
+        boolean advisory) {
 
         public SnapshotView {
             freezeIds = freezeIds == null ? List.of() : List.copyOf(freezeIds);
@@ -103,7 +104,8 @@ public record AdmissionView(
             po.getOaTicketNo(),
             po.getImageDigest(),
             SnapshotJson.stringsOf(po.getChainJson()),
-            po.getCreatedAt());
+            po.getCreatedAt(),
+            Boolean.TRUE.equals(po.getAdvisory()));
     }
 
     /** The six judged steps of a fresh decision, flattened for the wire. */

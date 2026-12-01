@@ -32,6 +32,12 @@ import java.util.regex.Pattern;
  *   <li><strong>计划发布时间</strong> — after now, at most {@link #MAX_HORIZON} ahead.</li>
  * </ol>
  *
+ * <p><strong>Advisory before a system goes online.</strong> When {@link AdmissionFacts#advisory()}
+ * is true the system is still {@code DRAFT}: the four gates (check, test, window, freeze) are
+ * computed for the record but answered as passed with a "仅提示，不阻塞" reason, and no approval
+ * chain is raised. The OA ticket and the planned time remain mandatory — they are admission inputs,
+ * not gates, and a submission without them would leave nothing to execute.
+ *
  * <p>The judgement is a pure function of {@link AdmissionFacts}: no clock, no database, no state
  * machine. The application layer resolves the facts, and the submit use case is what actually
  * writes the snapshot, the order fields and the chain.
@@ -71,6 +77,9 @@ public final class AdmissionEvaluator {
      * operator fills it in.
      */
     private static List<ApprovalRole> requiredRoles(AdmissionFacts facts) {
+        if (facts.advisory()) {
+            return List.of();
+        }
         List<ApprovalRole> roles = new ArrayList<>(2);
         if (facts.frozen()) {
             roles.add(ApprovalRole.OPS_LEAD);
@@ -84,6 +93,9 @@ public final class AdmissionEvaluator {
     }
 
     private static AdmissionStep gateStep(AdmissionFacts facts) {
+        if (facts.advisory()) {
+            return advisoryStep(AdmissionStep.Key.GATE, "系统未上线：检查门禁仅提示，不阻塞");
+        }
         GateConclusion conclusion = facts.gateConclusion();
         if (conclusion.admits()) {
             return new AdmissionStep(AdmissionStep.Key.GATE, true,
@@ -106,6 +118,9 @@ public final class AdmissionEvaluator {
     }
 
     private static AdmissionStep testStep(AdmissionFacts facts) {
+        if (facts.advisory()) {
+            return advisoryStep(AdmissionStep.Key.TEST, "系统未上线：测试门禁仅提示，不阻塞");
+        }
         if (facts.testStatus().passed()) {
             return new AdmissionStep(AdmissionStep.Key.TEST, true,
                 "测试门禁通过：" + facts.testStatus().label(), null);
@@ -131,6 +146,9 @@ public final class AdmissionEvaluator {
     }
 
     private static AdmissionStep windowStep(AdmissionFacts facts) {
+        if (facts.advisory()) {
+            return advisoryStep(AdmissionStep.Key.WINDOW, "系统未上线：发布窗口仅提示，不阻塞");
+        }
         if (facts.plannedAt() == null) {
             return new AdmissionStep(AdmissionStep.Key.WINDOW, false,
                 "计划发布时间未填写，无法判定发布窗口", "填写计划发布时间");
@@ -147,12 +165,20 @@ public final class AdmissionEvaluator {
     }
 
     private static AdmissionStep freezeStep(AdmissionFacts facts) {
+        if (facts.advisory()) {
+            return advisoryStep(AdmissionStep.Key.FREEZE, "系统未上线：封板仅提示，不阻塞");
+        }
         if (facts.frozen()) {
             return new AdmissionStep(AdmissionStep.Key.FREEZE, true,
                 "封板生效中，需要运维部门经理（OPS_LEAD）与部门经理（DEPT_MANAGER）双签",
                 "提交后依次由 OPS_LEAD、DEPT_MANAGER 审批");
         }
         return new AdmissionStep(AdmissionStep.Key.FREEZE, true, "当前没有生效封板", null);
+    }
+
+    /** A gate that is computed but only warns while the system is not online yet. */
+    private static AdmissionStep advisoryStep(AdmissionStep.Key key, String reason) {
+        return new AdmissionStep(key, true, reason, null);
     }
 
     private static AdmissionStep plannedTimeStep(AdmissionFacts facts) {

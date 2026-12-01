@@ -18,6 +18,11 @@ import java.util.List;
  * <p>{@code gateReasons} are the {@code GateDecision.reasons()} of the check gate — the missing
  * items the operator must read. {@code waivable} says whether a waiver could still lift the block
  * (中危 only).
+ *
+ * <p>{@code advisory} is true while the owning system is {@code DRAFT} (not yet online): the
+ * check, test, window and freeze gates are still computed and recorded, but they only warn. The
+ * admission inputs {@code oaTicketNo} and {@code plannedAt} are never advisory — missing paperwork
+ * still refuses the submission.
  */
 public record AdmissionFacts(
     String oaTicketNo,
@@ -28,7 +33,8 @@ public record AdmissionFacts(
     List<String> gateReasons,
     TestStatus testStatus,
     boolean inWindow,
-    boolean frozen) {
+    boolean frozen,
+    boolean advisory) {
 
     public AdmissionFacts {
         gateConclusion = gateConclusion == null ? GateConclusion.RUNNING : gateConclusion;

@@ -108,6 +108,7 @@ public class WindowService {
     private final DeployUnitMapper unitMapper;
     private final SubsystemAuthority authority;
     private final AuditService audit;
+    private final SubsystemLifecycleService lifecycle;
 
     /**
      * The audit seam is optional in the overload below because a unit test constructs this service
@@ -120,7 +121,8 @@ public class WindowService {
                          SubsystemMapper subsystemMapper,
                          DeployUnitMapper unitMapper,
                          SubsystemAuthority authority,
-                         AuditService audit) {
+                         AuditService audit,
+                         SubsystemLifecycleService lifecycle) {
         this.windowMapper = windowMapper;
         this.ruleMapper = ruleMapper;
         this.exceptionMapper = exceptionMapper;
@@ -128,9 +130,10 @@ public class WindowService {
         this.unitMapper = unitMapper;
         this.authority = authority;
         this.audit = audit;
+        this.lifecycle = lifecycle;
     }
 
-    /** Test-only constructor without the audit seam; a save simply writes no audit row. */
+    /** Test-only constructor without the audit and lifecycle seams; a save writes no audit row. */
     public WindowService(ReleaseWindowMapper windowMapper,
                          WindowRuleMapper ruleMapper,
                          WindowExceptionMapper exceptionMapper,
@@ -138,7 +141,7 @@ public class WindowService {
                          DeployUnitMapper unitMapper,
                          SubsystemAuthority authority) {
         this(windowMapper, ruleMapper, exceptionMapper, subsystemMapper, unitMapper, authority,
-            null);
+            null, null);
     }
 
     /** One weekly slot of the save form. */
@@ -194,23 +197,26 @@ public class WindowService {
      */
     public WindowCheckView check(long subsystemId, Instant at) {
         requireNonNegative(subsystemId, "subsystemId");
-        return check(subsystemWindow(subsystemId, false), at);
+        return check(subsystemWindow(subsystemId, false), at, subsystemId);
     }
 
     /**
      * Answers "is this instant inside the effective window of the unit?" — its override, else its
-     * subsystem's window. This is the question the admission flow asks per release item.
+     * subsystem's window. This is the question the admission flow asks per release item. The
+     * advisory flag follows the unit's owning system, not the window row's scope.
      *
      * @throws BizException 40000 when the unit does not exist
      */
     public WindowCheckView checkForUnit(long unitId, Instant at) {
-        return check(unitWindow(requireUnit(unitId)), at);
+        DeployUnitPO unit = requireUnit(unitId);
+        return check(unitWindow(unit), at, unit.getSubsystemId());
     }
 
-    private WindowCheckView check(WindowHit hit, Instant at) {
+    private WindowCheckView check(WindowHit hit, Instant at, Long subsystemId) {
+        boolean advisory = advisoryOf(subsystemId);
         Instant when = at == null ? Instant.now() : at;
         if (hit == null) {
-            return toView(WindowCheck.notConfigured(), null);
+            return toView(WindowCheck.notConfigured(), null, advisory);
         }
         ReleaseWindow window = hit.window();
         WindowCheck check;
@@ -222,7 +228,19 @@ public class WindowService {
             WindowSpan next = window.nextWindow(local, ReleaseWindow.MAX_SEARCH_DAYS).orElse(null);
             check = new WindowCheck(span != null, span, next, true, true);
         }
-        return toView(check, hit);
+        return toView(check, hit, advisory);
+    }
+
+    /**
+     * Whether the owning system is not online yet. A window check about an unknown/zero system has
+     * no status to read and is not advisory; a real system is resolved by the lifecycle service,
+     * which answers its own 40000 when the row is missing.
+     */
+    private boolean advisoryOf(Long subsystemId) {
+        if (lifecycle == null || subsystemId == null || subsystemId <= 0) {
+            return false;
+        }
+        return lifecycle.isAdvisory(subsystemId);
     }
 
     /**
@@ -716,13 +734,14 @@ public class WindowService {
             hit.inherited());
     }
 
-    private static WindowCheckView toView(WindowCheck check, WindowHit hit) {
+    private static WindowCheckView toView(WindowCheck check, WindowHit hit, boolean advisory) {
         return new WindowCheckView(check.inWindow(), spanView(check.span()),
             spanView(check.next()), check.configured(), hit == null ? null : hit.id(),
             check.enabled(),
             hit == null ? null : hit.window().zoneId().getId(),
             hit == null ? null : hit.window().scope().name(),
-            hit != null && hit.inherited());
+            hit != null && hit.inherited(),
+            advisory);
     }
 
     private static WindowSpanView spanView(WindowSpan span) {

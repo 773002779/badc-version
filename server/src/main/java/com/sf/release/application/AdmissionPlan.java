@@ -45,7 +45,8 @@ public record AdmissionPlan(
     Instant waiverExpireAt,
     String testConclusion,
     String testPassBy,
-    String imageDigest) {
+    String imageDigest,
+    boolean advisory) {
 
     public AdmissionPlan {
         oaTicketNo = oaTicketNo == null ? null : oaTicketNo.trim();

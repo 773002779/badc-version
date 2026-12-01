@@ -97,7 +97,8 @@ public final class AdmissionDtos {
         String oaTicketNo,
         String imageDigest,
         List<String> chain,
-        Instant createdAt) {
+        Instant createdAt,
+        boolean advisory) {
     }
 
     /** The whole admission view of one 发布单. */
@@ -172,7 +173,8 @@ public final class AdmissionDtos {
             snapshot.oaTicketNo(),
             snapshot.imageDigest(),
             snapshot.chain(),
-            snapshot.createdAt());
+            snapshot.createdAt(),
+            snapshot.advisory());
     }
 
     private static ApprovalStepResponse stepOf(ApprovalStepView step) {

@@ -48,19 +48,22 @@ public class AdmissionService {
     private final GateService gateService;
     private final WindowService windowService;
     private final FreezeService freezeService;
+    private final SubsystemLifecycleService lifecycle;
 
     public AdmissionService(ReleaseOrderMapper orderMapper,
                             ReleaseItemMapper itemMapper,
                             DeployUnitMapper unitMapper,
                             GateService gateService,
                             WindowService windowService,
-                            FreezeService freezeService) {
+                            FreezeService freezeService,
+                            SubsystemLifecycleService lifecycle) {
         this.orderMapper = orderMapper;
         this.itemMapper = itemMapper;
         this.unitMapper = unitMapper;
         this.gateService = gateService;
         this.windowService = windowService;
         this.freezeService = freezeService;
+        this.lifecycle = lifecycle;
     }
 
     /**
@@ -100,6 +103,9 @@ public class AdmissionService {
         }
         long subsystemId = unit.getSubsystemId() == null ? 0L : unit.getSubsystemId();
         Instant now = Instant.now();
+        // A DRAFT system is still being prepared: its gates are advisory (still computed and
+        // recorded, never blocking). A missing system is the lifecycle service's own 40000.
+        boolean advisory = subsystemId > 0 && lifecycle.isAdvisory(subsystemId);
 
         // One gate read answers the check conclusion, the waiver, the test dimension and the image
         // digest of the instance the item will deploy; nothing here recomputes the gate itself.
@@ -119,7 +125,7 @@ public class AdmissionService {
         boolean frozen = !freezes.isEmpty();
         AdmissionDecision decision = AdmissionEvaluator.evaluate(new AdmissionFacts(oaTicketNo,
             plannedAt, now, GateConclusion.valueOf(gate.conclusion()), gate.waivable(),
-            gate.reasons(), TestStatus.parse(gate.testStatus()), inWindow, frozen));
+            gate.reasons(), TestStatus.parse(gate.testStatus()), inWindow, frozen, advisory));
         boolean waiverCounted = GateConclusion.WAIVED.name().equals(gate.conclusion())
             && gate.waiver() != null;
         return new AdmissionPlan(
@@ -140,7 +146,8 @@ public class AdmissionService {
             waiverCounted ? gate.waiver().expireAt() : null,
             gate.testStatus(),
             gate.testPassBy(),
-            gate.imageDigest());
+            gate.imageDigest(),
+            advisory);
     }
 
     /**

@@ -90,7 +90,7 @@ class AdmissionEvaluatorTest {
 
         AdmissionDecision block = AdmissionEvaluator.evaluate(new AdmissionFacts(OA,
             NOW.plusSeconds(3600), NOW, GateConclusion.BLOCK, false, List.of("高危检查项未通过"),
-            TestStatus.TEST_PASS, true, false));
+            TestStatus.TEST_PASS, true, false, false));
         assertThat(block.admitted()).isFalse();
         assertThat(block.steps().get(0).reason()).contains("高危检查项未通过");
         assertThat(block.steps().get(0).nextAction()).contains("不可豁免");
@@ -100,7 +100,7 @@ class AdmissionEvaluatorTest {
     void a_waivable_block_says_the_waiver_is_an_option() {
         AdmissionDecision decision = AdmissionEvaluator.evaluate(new AdmissionFacts(OA,
             NOW.plusSeconds(3600), NOW, GateConclusion.BLOCK, true, List.of("中危检查项未通过"),
-            TestStatus.TEST_PASS, true, false));
+            TestStatus.TEST_PASS, true, false, false));
 
         assertThat(decision.steps().get(0).nextAction()).contains("豁免");
     }
@@ -170,7 +170,7 @@ class AdmissionEvaluatorTest {
     void the_next_action_is_the_first_failed_step_action() {
         AdmissionDecision decision = AdmissionEvaluator.evaluate(new AdmissionFacts("bad", NOW,
             NOW, GateConclusion.BLOCK, false, List.of("高危检查项未通过"), TestStatus.TEST_PENDING,
-            true, false));
+            true, false, false));
 
         assertThat(decision.reasons()).hasSize(4);
         assertThat(decision.nextAction()).contains("不可豁免");
@@ -181,7 +181,7 @@ class AdmissionEvaluatorTest {
     private static AdmissionFacts facts(GateConclusion conclusion, TestStatus test, String oa,
                                         Instant planned, boolean inWindow, boolean frozen) {
         return new AdmissionFacts(oa, planned, NOW, conclusion, false, List.of("检查原因"), test,
-            inWindow, frozen);
+            inWindow, frozen, false);
     }
 
     private static AdmissionStep oaStep(String oa) {
