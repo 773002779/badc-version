@@ -242,6 +242,21 @@ class ReleaseQueryTest {
     }
 
     @Test
+    void the_detail_reports_the_owning_systems_advisory_state() throws Exception {
+        givenPublishedInstance();
+
+        mvc.perform(get(PATH, PUBLISH_NO).header(USER_HEADER, DEV))
+            .andExpect(jsonPath("$.data.advisory").value(false));
+
+        jdbc.update("UPDATE subsystem SET status = 'DRAFT' WHERE name = 'SCC-T16'");
+
+        mvc.perform(get(PATH, PUBLISH_NO).header(USER_HEADER, DEV))
+            .andExpect(jsonPath("$.data.advisory").value(true))
+            .andExpect(jsonPath("$.data.gateStatus").value("CHECK_RUNNING"))
+            .andExpect(jsonPath("$.data.testStatus").value("TEST_PENDING"));
+    }
+
+    @Test
     void release_detail_is_aggregated_in_at_most_four_sql_statements() throws Exception {
         givenPublishedInstance();
         sqlCounter.reset();

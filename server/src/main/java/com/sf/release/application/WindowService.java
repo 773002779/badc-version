@@ -42,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -123,14 +124,8 @@ public class WindowService {
                          SubsystemAuthority authority,
                          AuditService audit,
                          SubsystemLifecycleService lifecycle) {
-        this.windowMapper = windowMapper;
-        this.ruleMapper = ruleMapper;
-        this.exceptionMapper = exceptionMapper;
-        this.subsystemMapper = subsystemMapper;
-        this.unitMapper = unitMapper;
-        this.authority = authority;
-        this.audit = audit;
-        this.lifecycle = lifecycle;
+        this(windowMapper, ruleMapper, exceptionMapper, subsystemMapper, unitMapper, authority,
+            audit, lifecycle, true);
     }
 
     /** Test-only constructor without the audit and lifecycle seams; a save writes no audit row. */
@@ -141,7 +136,30 @@ public class WindowService {
                          DeployUnitMapper unitMapper,
                          SubsystemAuthority authority) {
         this(windowMapper, ruleMapper, exceptionMapper, subsystemMapper, unitMapper, authority,
-            null, null);
+            null, null, false);
+    }
+
+    private WindowService(ReleaseWindowMapper windowMapper,
+                          WindowRuleMapper ruleMapper,
+                          WindowExceptionMapper exceptionMapper,
+                          SubsystemMapper subsystemMapper,
+                          DeployUnitMapper unitMapper,
+                          SubsystemAuthority authority,
+                          AuditService audit,
+                          SubsystemLifecycleService lifecycle,
+                          boolean requireLifecycle) {
+        this.windowMapper = windowMapper;
+        this.ruleMapper = ruleMapper;
+        this.exceptionMapper = exceptionMapper;
+        this.subsystemMapper = subsystemMapper;
+        this.unitMapper = unitMapper;
+        this.authority = authority;
+        this.audit = audit;
+        // The production wiring must never silently disable advisory: a null lifecycle is only
+        // reachable through the test-only constructor above.
+        this.lifecycle = requireLifecycle
+            ? Objects.requireNonNull(lifecycle, "lifecycle must not be null")
+            : lifecycle;
     }
 
     /** One weekly slot of the save form. */
@@ -234,7 +252,8 @@ public class WindowService {
     /**
      * Whether the owning system is not online yet. A window check about an unknown/zero system has
      * no status to read and is not advisory; a real system is resolved by the lifecycle service,
-     * which answers its own 40000 when the row is missing.
+     * which answers its own 40000 when the row is missing. {@code null} is only possible through
+     * the test-only constructor.
      */
     private boolean advisoryOf(Long subsystemId) {
         if (lifecycle == null || subsystemId == null || subsystemId <= 0) {

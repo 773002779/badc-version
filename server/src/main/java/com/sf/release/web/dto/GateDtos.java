@@ -61,7 +61,8 @@ public final class GateDtos {
 
     public static AdmissionView admissionOf(Admission admission) {
         return new AdmissionView(admission.eligible(), admission.missing(),
-            admission.checkConclusion(), admission.checkSummary(), admission.test());
+            admission.checkConclusion(), admission.checkSummary(), admission.test(),
+            admission.advisory());
     }
 
     private static CheckGroupView groupOf(CheckGroup group) {
@@ -184,9 +185,13 @@ public final class GateDtos {
         boolean active) {
     }
 
-    /** The production admission: eligible plus every reason it is not. */
+    /**
+     * The production admission: eligible plus every reason it is not. {@code advisory} means the
+     * failures belong to a system that is not online yet, so a page may show them as warnings
+     * instead of disabling the submit button.
+     */
     public record AdmissionView(boolean eligible, List<String> missing, String checkConclusion,
-                                String checkSummary, String test) {
+                                String checkSummary, String test, boolean advisory) {
 
         public AdmissionView {
             missing = missing == null ? List.of() : List.copyOf(missing);

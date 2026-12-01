@@ -126,6 +126,21 @@ class AdmissionAdvisoryTest {
     }
 
     @Test
+    void the_snapshot_advisory_flag_is_a_write_time_fact() {
+        AdmissionView submitted = submitProdService.submit(PUBLISH_NO, planned(), OA);
+        assertThat(submitted.snapshot().advisory()).isTrue();
+
+        jdbc.update("UPDATE subsystem SET status = 'ONLINE' WHERE id = ?", subsystemId);
+
+        AdmissionView stored = submitProdService.admission(PUBLISH_NO);
+        assertThat(stored.snapshot().advisory())
+            .as("going online must not reinterpret the snapshot written while DRAFT")
+            .isTrue();
+        assertThat(stored.snapshot().checkConclusion()).isEqualTo("PASS");
+        assertThat(stored.snapshot().testConclusion()).isEqualTo("TEST_PASS");
+    }
+
+    @Test
     void the_same_failing_release_on_an_online_system_is_40002() {
         jdbc.update("UPDATE subsystem SET status = 'ONLINE' WHERE id = ?", subsystemId);
         freezes.create("GLOBAL", null, "大促封板", null, null,

@@ -84,6 +84,9 @@ public class AdmissionService {
      * <p>Package-private on purpose: it reads and writes nothing, but its result is the evidence the
      * submit use case persists, so it stays next to that use case instead of becoming a public API
      * that callers might mistake for an authorised operation.
+     *
+     * @throws BizException 40000 the order, item or deployment unit does not exist, or the unit
+     *                      points at a system that does not exist (lifecycle status read)
      */
     AdmissionPlan plan(long orderId, Instant plannedAt, String oaTicketNo) {
         ReleaseOrderPO order = orderMapper.selectById(orderId);

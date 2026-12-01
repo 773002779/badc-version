@@ -108,9 +108,37 @@ class GateAdvisoryTest {
     }
 
     @Test
+    void the_standalone_admission_is_advisory_and_keeps_the_real_reasons() {
+        GateService.Admission admission = gateService.admission(itemId);
+
+        assertThat(admission.advisory()).isTrue();
+        assertThat(admission.eligible()).as("the real verdict is still computed").isFalse();
+        assertThat(admission.missing()).as("the real failures stay renderable as warnings")
+            .isNotEmpty();
+
+        jdbc.update("UPDATE subsystem SET status = 'ONLINE' WHERE id = ?", subsystemId);
+
+        GateService.Admission strict = gateService.admission(itemId);
+        assertThat(strict.advisory()).isFalse();
+        assertThat(strict.eligible()).isFalse();
+    }
+
+    @Test
     void a_draft_system_satisfies_library_security_even_when_artifact_checks_fail() {
         givenAllLibraryChecks("FAIL", "S1");
 
+        assertThat(gateService.libSecuritySatisfied(repository.loadInstance(instanceId))).isTrue();
+        assertThat(gateService.libSecurityBlockedReason(repository.loadInstance(instanceId)))
+            .isNull();
+    }
+
+    @Test
+    void a_draft_library_item_satisfies_library_security_even_when_artifact_checks_fail() {
+        givenLibraryItem();
+        givenAllLibraryChecks("FAIL", "S1");
+
+        assertThat(jdbc.queryForObject("SELECT type FROM release_item WHERE id = ?", String.class,
+            itemId)).isEqualTo("LIB");
         assertThat(gateService.libSecuritySatisfied(repository.loadInstance(instanceId))).isTrue();
         assertThat(gateService.libSecurityBlockedReason(repository.loadInstance(instanceId)))
             .isNull();
@@ -217,6 +245,11 @@ class GateAdvisoryTest {
         insertCheck("SONAR", "IMAGE", status, severity, 2);
         insertCheck("COMPONENT_VULN", "IMAGE", status, severity, 2);
         insertCheck("VERSION_DEFECT", "IMAGE", status, severity, 2);
+    }
+
+    /** The brief's 二方库 case: the same advisory LIB_SECURITY path on an actual {@code LIB} row. */
+    private void givenLibraryItem() {
+        jdbc.update("UPDATE release_item SET type = 'LIB' WHERE id = ?", itemId);
     }
 
     private void insertCheck(String kind, String stage, String status, String severity, int issues) {

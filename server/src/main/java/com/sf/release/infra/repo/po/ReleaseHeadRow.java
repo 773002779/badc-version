@@ -39,6 +39,13 @@ public class ReleaseHeadRow {
     private String statusReason;
     private String gateStatus;
     private String testStatus;
+
+    /**
+     * Lifecycle state of the subsystem owning {@link #unitId}; {@code null} when the unit or the
+     * system row is missing. The detail view derives {@code advisory} from it without another read.
+     */
+    private String subsystemStatus;
+
     private String imageDigest;
     private String commitSha;
     private Instant startAt;
@@ -152,6 +159,14 @@ public class ReleaseHeadRow {
 
     public void setTestStatus(String testStatus) {
         this.testStatus = testStatus;
+    }
+
+    public String getSubsystemStatus() {
+        return subsystemStatus;
+    }
+
+    public void setSubsystemStatus(String subsystemStatus) {
+        this.subsystemStatus = subsystemStatus;
     }
 
     public String getStatusReason() {

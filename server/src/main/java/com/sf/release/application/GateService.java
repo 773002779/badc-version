@@ -31,8 +31,8 @@ import com.sf.release.domain.task.ItemStatus;
 import com.sf.release.domain.task.MemberRole;
 import com.sf.release.domain.task.ReleaseItem;
 import com.sf.release.domain.task.TestStatus;
-import com.sf.release.infra.repo.GateWaiverMapper;
 import com.sf.release.infra.repo.DeployUnitMapper;
+import com.sf.release.infra.repo.GateWaiverMapper;
 import com.sf.release.infra.repo.PipelineInstanceMapper;
 import com.sf.release.infra.repo.ReleaseItemMapper;
 import com.sf.release.infra.repo.ReleaseOrderMapper;
@@ -40,8 +40,8 @@ import com.sf.release.infra.repo.ReleaseTaskMemberMapper;
 import com.sf.release.infra.security.CurrentUser;
 import com.sf.release.infra.security.ScopeGuard;
 import com.sf.release.infra.security.UserContext;
-import com.sf.release.infra.repo.po.GateWaiverPO;
 import com.sf.release.infra.repo.po.DeployUnitPO;
+import com.sf.release.infra.repo.po.GateWaiverPO;
 import com.sf.release.infra.repo.po.PipelineInstancePO;
 import com.sf.release.infra.repo.po.ReleaseItemPO;
 import com.sf.release.infra.repo.po.ReleaseOrderPO;
@@ -219,8 +219,9 @@ public class GateService {
 
     /**
      * Whether the {@code VERIFY} node of {@code instance} may complete: both gates are satisfied
-     * (checks passed or waived <em>and</em> the test passed). Read-only, because the orchestrator
-     * calls it from inside its advance transaction.
+     * (checks passed or waived <em>and</em> the test passed), or the owning system is still
+     * {@code DRAFT} and the whole gate is advisory. Read-only, because the orchestrator calls it
+     * from inside its advance transaction.
      */
     public boolean verifySatisfied(PipelineInstance instance) {
         long itemId = itemIdOfInstance(instance);
@@ -666,6 +667,8 @@ public class GateService {
     /**
      * Whether the item may be submitted for production, and what is missing when it may not.
      * Requirements FR-G-05: the answer must name the missing item, never just grey the button.
+     * {@code advisory} says the missing entries belong to a system that is still {@code DRAFT}, so
+     * the page can show them as warnings instead of disabling submission.
      */
     public Admission admission(long itemId) {
         ReleaseItemPO po = requireItem(itemId);
@@ -692,7 +695,7 @@ public class GateService {
             missing.addAll(imageMismatches(itemId, snapshot.imageDigest()));
         }
         return new Admission(missing.isEmpty(), List.copyOf(missing),
-            decision.conclusion().name(), decision.summary(), testLabel(po));
+            decision.conclusion().name(), decision.summary(), testLabel(po), advisoryOf(item));
     }
 
     /** Image-level checks whose scanned object is not the image the item will deploy (C23). */
@@ -860,10 +863,14 @@ public class GateService {
             return false;
         }
         DeployUnitPO unit = unitMapper.selectById(unitId);
-        if (unit == null || unit.getSubsystemId() == null) {
+        if (unit == null) {
             return false;
         }
-        return lifecycle.isAdvisory(unit.getSubsystemId());
+        Long subsystemId = unit.getSubsystemId();
+        if (subsystemId == null || subsystemId <= 0) {
+            return false;
+        }
+        return lifecycle.isAdvisory(subsystemId);
     }
 
     private ReleaseItemPO requireItem(long itemId) {
@@ -959,9 +966,13 @@ public class GateService {
                             Instant testReadyAt, GateWaiver waiver) {
     }
 
-    /** Production admission: the verdict plus every reason it is not yet true. */
+    /**
+     * Production admission: the verdict plus every reason it is not yet true. {@code advisory}
+     * says the verdict belongs to a system that is not online yet, so a page may render the
+     * {@code missing} entries as warnings instead of disabling submission.
+     */
     public record Admission(boolean eligible, List<String> missing, String checkConclusion,
-                            String checkSummary, String test) {
+                            String checkSummary, String test, boolean advisory) {
 
         public Admission {
             missing = missing == null ? List.of() : List.copyOf(missing);

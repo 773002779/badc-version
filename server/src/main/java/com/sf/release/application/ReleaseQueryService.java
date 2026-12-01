@@ -4,6 +4,7 @@ import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
 import com.sf.release.domain.pipeline.NodeStatus;
 import com.sf.release.domain.pipeline.TriggerType;
+import com.sf.release.domain.resource.SubsystemStatus;
 import com.sf.release.domain.task.MemberRole;
 import com.sf.release.infra.repo.ReleaseQueryMapper;
 import com.sf.release.infra.repo.po.NodeTaskPO;
@@ -106,6 +107,7 @@ public class ReleaseQueryService {
             head.getStatusReason(),
             head.getGateStatus(),
             head.getTestStatus(),
+            advisoryOf(head),
             triggerType == null ? null : triggerType.name(),
             rerun ? firstExecutedNode(nodes) : null,
             rerun ? triggerType == TriggerType.RERUN_FULL : null,
@@ -215,6 +217,15 @@ public class ReleaseQueryService {
         return raw == null ? "" : raw.trim().toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * Whether the owning system is not online yet, so the detail's real gate/test statuses are
+     * advisory. Read from the same header statement as the rest of the detail (no extra query):
+     * a missing unit or system row is not advisory.
+     */
+    private static boolean advisoryOf(ReleaseHeadRow head) {
+        return SubsystemStatus.DRAFT.name().equals(head.getSubsystemStatus());
+    }
+
     /** The stored trigger vocabulary is controlled; an unrecognised value degrades to unknown. */
     private static TriggerType parseTriggerType(String raw) {
         String value = trimToNull(raw);
@@ -272,6 +283,11 @@ public class ReleaseQueryService {
         String statusReason,
         String gateStatus,
         String testStatus,
+        /**
+         * The owning system is still {@code DRAFT}: {@code gateStatus}/{@code testStatus} are the
+         * real recorded dimensions but must be rendered as warnings until the system goes online.
+         */
+        boolean advisory,
         String triggerType,
         String rerunFromNode,
         Boolean fullRerun,

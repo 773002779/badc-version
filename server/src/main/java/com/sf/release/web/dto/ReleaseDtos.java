@@ -57,6 +57,7 @@ public final class ReleaseDtos {
             view.statusReason(),
             view.gateStatus(),
             view.testStatus(),
+            view.advisory(),
             view.triggerType(),
             view.rerunFromNode(),
             view.fullRerun(),
@@ -152,6 +153,11 @@ public final class ReleaseDtos {
         String statusReason,
         String gateStatus,
         String testStatus,
+        /**
+         * The owning system is still {@code DRAFT}: {@code gateStatus}/{@code testStatus} are real
+         * recorded values, but the page must show 「系统未上线，门禁仅提示」 instead of blocking.
+         */
+        boolean advisory,
         String triggerType,
         String rerunFromNode,
         Boolean fullRerun,

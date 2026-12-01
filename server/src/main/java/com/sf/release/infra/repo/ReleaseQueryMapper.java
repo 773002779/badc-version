@@ -44,6 +44,7 @@ public interface ReleaseQueryMapper {
                i.task_id              AS taskId,
                i.gate_status          AS gateStatus,
                i.test_status          AS testStatus,
+               s.status               AS subsystemStatus,
                pi.id                  AS instanceId,
                pi.pipeline_no         AS pipelineNo,
                pi.trigger_type        AS triggerType,
@@ -55,6 +56,8 @@ public interface ReleaseQueryMapper {
                pi.end_at              AS endAt
         FROM release_order o
         JOIN release_item i ON i.id = o.item_id
+        LEFT JOIN deploy_unit du ON du.id = i.unit_id
+        LEFT JOIN subsystem s ON s.id = du.subsystem_id
         LEFT JOIN pipeline_instance pi ON pi.order_id = o.id
         WHERE o.publish_no = #{publishNo}
         ORDER BY pi.id DESC
