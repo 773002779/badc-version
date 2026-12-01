@@ -49,6 +49,16 @@ public enum AuditAction {
     SETTING_UPDATE("更新设置", AuditObjectType.SETTING, true),
     WINDOW_UPDATE("更新发布窗口", AuditObjectType.SETTING, true),
     RESOURCE_UPDATE("更新资源", AuditObjectType.SUBSYSTEM, false),
+    // System lifecycle: a DRAFT system went online and an ONLINE system was taken offline. The
+    // object is the system; before/after carry only the lifecycle status.
+    SYSTEM_ONLINE("系统上线", AuditObjectType.SUBSYSTEM, false),
+    SYSTEM_OFFLINE("系统下线", AuditObjectType.SUBSYSTEM, false),
+    /**
+     * Deleting a deployment unit (Task 8). Declared here so the audit vocabulary is fixed, but no
+     * use case writes it yet; the deletion path and the {@code deleted_unit} tombstone arrive with
+     * the unit-layout task.
+     */
+    RESOURCE_DELETE("删除资源", AuditObjectType.UNIT, false),
 
     // ---------------------------------------------------------------- P5 actions
     DAILY_START("日常发布开始", AuditObjectType.ORDER, false),

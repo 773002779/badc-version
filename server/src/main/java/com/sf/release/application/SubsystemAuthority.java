@@ -6,9 +6,12 @@ import com.sf.release.common.BizException;
 import com.sf.release.common.security.Permissions;
 import com.sf.release.common.security.Roles;
 import com.sf.release.domain.matrix.SubsystemRole;
+import com.sf.release.domain.resource.SubsystemStatus;
 import com.sf.release.infra.repo.DeployUnitMapper;
+import com.sf.release.infra.repo.SubsystemMapper;
 import com.sf.release.infra.repo.SubsystemRoleMapper;
 import com.sf.release.infra.repo.po.DeployUnitPO;
+import com.sf.release.infra.repo.po.SubsystemPO;
 import com.sf.release.infra.repo.po.SubsystemRolePO;
 import com.sf.release.infra.security.CurrentUser;
 import com.sf.release.infra.security.UserContext;
@@ -49,9 +52,15 @@ import java.util.Set;
  * the UI's {@link CapabilitiesView}. When a role matches both a management relation and the
  * caller's own role, {@code FULL} wins, so it appears only in {@code editableRoles} (the page then
  * offers whole replacement, not handover). The other flags are the documented single-purpose
- * answers: base info is 主运维/运维组长, level is 运维组长, and the release window keeps the
+ * answers: base info is 运维组长 only, level is 运维组长, and the release window keeps the
  * {@code window:manage} permission point. {@code ADMIN} does not appear in the base-info or level
  * answers: its fallback is limited to duty-matrix personnel changes, not system attributes.
+ *
+ * <p><strong>Lifecycle capabilities.</strong> {@code canOnline} is 主运维 on a {@code DRAFT} system,
+ * {@code canOffline} is 运维组长 on an {@code ONLINE} system, and {@code canManageUnits} is any of the
+ * four operations roles while the system is not {@code OFFLINE}. These are computed from the state
+ * here instead of calling the guards of {@link SubsystemLifecycleService}, so the page never has to
+ * probe by causing an error.
  */
 @Service
 public class SubsystemAuthority {
@@ -70,10 +79,16 @@ public class SubsystemAuthority {
      * @param canEditLevel    the caller may change the subsystem's level
      * @param canEditWindow   the caller holds {@code window:manage}
      * @param admin           the caller is a platform {@code ADMIN}
+     * @param canOnline       the caller is 主运维 and the system is {@code DRAFT}
+     * @param canOffline      the caller is 运维组长 and the system is {@code ONLINE}
+     * @param canManageUnits  the caller holds one of the four operations roles and the system is
+     *                        not {@code OFFLINE}
      */
     public record CapabilitiesView(List<String> editableRoles, List<String> selfRoles,
                                    boolean canEditBaseInfo, boolean canEditLevel,
-                                   boolean canEditWindow, boolean admin) {
+                                   boolean canEditWindow, boolean admin,
+                                   boolean canOnline, boolean canOffline,
+                                   boolean canManageUnits) {
     }
 
     /**
@@ -94,10 +109,13 @@ public class SubsystemAuthority {
 
     private final SubsystemRoleMapper roleMapper;
     private final DeployUnitMapper unitMapper;
+    private final SubsystemMapper subsystemMapper;
 
-    public SubsystemAuthority(SubsystemRoleMapper roleMapper, DeployUnitMapper unitMapper) {
+    public SubsystemAuthority(SubsystemRoleMapper roleMapper, DeployUnitMapper unitMapper,
+                              SubsystemMapper subsystemMapper) {
         this.roleMapper = roleMapper;
         this.unitMapper = unitMapper;
+        this.subsystemMapper = subsystemMapper;
     }
 
     /**
@@ -135,17 +153,17 @@ public class SubsystemAuthority {
 
     /**
      * Asserts that the caller may edit the subsystem's basic information: its
-     * {@code PRIMARY_OPS} or {@code OPS_MASTER}.
+     * {@code OPS_MASTER} only.
      *
-     * <p>{@code ADMIN} is deliberately not admitted: the platform fallback covers duty-matrix
-     * personnel only, never the system's own attributes.
+     * <p>{@code PRIMARY_OPS} manages the duty matrix but not the system's own attributes, and
+     * {@code ADMIN} is deliberately not admitted: the platform fallback covers duty-matrix
+     * personnel only, never the system's attributes.
      *
      * @throws BizException 40009 otherwise
      */
     public void assertCanEditBaseInfo(long subsystemId) {
         CurrentUser me = UserContext.current();
-        Set<SubsystemRole> held = heldRoles(subsystemId, me.userId());
-        if (held.contains(SubsystemRole.PRIMARY_OPS) || held.contains(SubsystemRole.OPS_MASTER)) {
+        if (heldRoles(subsystemId, me.userId()).contains(SubsystemRole.OPS_MASTER)) {
             return;
         }
         throw forbidden("无权编辑该系统的基本信息", subsystemId);
@@ -167,6 +185,46 @@ public class SubsystemAuthority {
         throw forbidden("无权修改该系统级别", subsystemId);
     }
 
+    /**
+     * Role-only lifecycle guard: the caller is the subsystem's {@code PRIMARY_OPS}.
+     *
+     * <p>The state gate ({@code DRAFT}) belongs to {@link SubsystemLifecycleService#online}, which
+     * applies it <em>before</em> this check so a repeat online is 40001, not 40009.
+     *
+     * @throws BizException 40009 otherwise
+     */
+    public void assertCanOnline(long subsystemId) {
+        if (heldRoles(subsystemId, UserContext.current().userId())
+                .contains(SubsystemRole.PRIMARY_OPS)) {
+            return;
+        }
+        throw forbidden("无权上线该系统", subsystemId);
+    }
+
+    /**
+     * Role-only lifecycle guard: the caller is the subsystem's {@code OPS_MASTER}.
+     *
+     * <p>State gate ({@code ONLINE}) first, in {@link SubsystemLifecycleService#offline}, for the
+     * same reason as {@link #assertCanOnline}.
+     *
+     * @throws BizException 40009 otherwise
+     */
+    public void assertCanOffline(long subsystemId) {
+        if (heldRoles(subsystemId, UserContext.current().userId())
+                .contains(SubsystemRole.OPS_MASTER)) {
+            return;
+        }
+        throw forbidden("无权下线该系统", subsystemId);
+    }
+
+    /**
+     * Whether the caller holds one of the four operations roles on the subsystem. It answers the
+     * role only, not the lifecycle state: {@code canManageUnits} combines it with "not OFFLINE".
+     */
+    public boolean isOpsMember(long subsystemId) {
+        return isOpsMember(heldRoles(subsystemId, UserContext.current().userId()));
+    }
+
     /** The UI capability summary of one subsystem for the current caller. */
     public CapabilitiesView capabilities(long subsystemId) {
         CurrentUser me = UserContext.current();
@@ -183,11 +241,15 @@ public class SubsystemAuthority {
                 }
             }
         }
+        SubsystemStatus status = statusOf(subsystemId);
         return new CapabilitiesView(List.copyOf(editableRoles), List.copyOf(selfRoles),
-            held.contains(SubsystemRole.PRIMARY_OPS) || held.contains(SubsystemRole.OPS_MASTER),
+            held.contains(SubsystemRole.OPS_MASTER),
             held.contains(SubsystemRole.OPS_MASTER),
             me.hasPerm(Permissions.WINDOW_MANAGE),
-            admin);
+            admin,
+            status == SubsystemStatus.DRAFT && held.contains(SubsystemRole.PRIMARY_OPS),
+            status == SubsystemStatus.ONLINE && held.contains(SubsystemRole.OPS_MASTER),
+            isOpsMember(held) && status != SubsystemStatus.OFFLINE);
     }
 
     /**
@@ -205,6 +267,24 @@ public class SubsystemAuthority {
     }
 
     // ------------------------------------------------------------------ internals
+
+    /** The four operations roles of the duty matrix (主运维/备运维/运维组长/运维部门经理). */
+    private static boolean isOpsMember(Set<SubsystemRole> held) {
+        return held.contains(SubsystemRole.OPS_LEAD)
+            || held.contains(SubsystemRole.OPS_MASTER)
+            || held.contains(SubsystemRole.PRIMARY_OPS)
+            || held.contains(SubsystemRole.BACKUP_OPS);
+    }
+
+    /**
+     * The lifecycle state of the system, or {@code DRAFT} when the id has no row (the capabilities
+     * endpoint stays open to any authenticated caller, and a caller cannot hold a matrix role on a
+     * missing system, so no capability becomes true by accident).
+     */
+    private SubsystemStatus statusOf(long subsystemId) {
+        SubsystemPO po = subsystemMapper.selectById(subsystemId);
+        return po == null ? SubsystemStatus.DRAFT : po.toDomain().status();
+    }
 
     private static RoleMode modeOf(SubsystemRole role, Set<SubsystemRole> held, boolean admin) {
         if (admin || !Collections.disjoint(held, MANAGERS.get(role))) {

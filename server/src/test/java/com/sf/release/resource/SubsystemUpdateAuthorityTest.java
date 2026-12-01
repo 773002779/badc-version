@@ -16,9 +16,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Base-info edit authority ({@code PUT /subsystems/{id}}) through the real interceptor: the
- * system's {@code PRIMARY_OPS} and {@code OPS_MASTER} may edit, an unrelated caller and
- * {@code ADMIN} may not (40009, spec: ADMIN only backstops matrix personnel).
+ * Base-info edit authority ({@code PUT /subsystems/{id}}) through the real interceptor: only the
+ * system's {@code OPS_MASTER} may edit; {@code PRIMARY_OPS}, an unrelated caller and {@code ADMIN}
+ * may not (40009, spec: ADMIN only backstops matrix personnel).
  *
  * <p>The request body has no {@code level} any more: base-info editing must leave the level
  * untouched (the level endpoint owns that field).
@@ -61,13 +61,15 @@ class SubsystemUpdateAuthorityTest {
     }
 
     @Test
-    void primary_ops_edits_base_info_without_touching_the_level() throws Exception {
-        update("UA-TARGET-RENAMED", PRIMARY_OPS)
+    void primary_ops_may_not_edit_base_info() throws Exception {
+        // Task 2 narrows base-info editing to OPS_MASTER; PRIMARY_OPS manages the matrix only.
+        update("UA-HIJACKED", PRIMARY_OPS)
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.code").value(0));
+            .andExpect(jsonPath("$.code").value(FORBIDDEN_CODE))
+            .andExpect(jsonPath("$.data.subsystemId").value(target));
 
-        assertThat(nameOf(target)).isEqualTo("UA-TARGET-RENAMED");
-        assertThat(levelOf(target)).as("base-info editing never changes the level").isEqualTo("L2");
+        assertThat(nameOf(target)).isEqualTo("UA-TARGET");
+        assertThat(levelOf(target)).as("a rejected edit never changes the level").isEqualTo("L2");
     }
 
     @Test

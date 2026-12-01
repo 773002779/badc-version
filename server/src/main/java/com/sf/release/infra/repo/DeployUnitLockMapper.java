@@ -53,4 +53,13 @@ public interface DeployUnitLockMapper extends BaseMapper<DeployUnitLockPO> {
         + " WHERE pi.status IN ('RUNNING', 'PAUSED')"
         + " ORDER BY l.unit_id LIMIT #{limit}")
     List<LockedInstanceRow> selectLiveOwners(@Param("limit") int limit);
+
+    /**
+     * Number of unit locks held by the units of one system. Taking a system offline is refused
+     * while any of them is held, because a live publisher still owns the unit.
+     */
+    @Select("SELECT COUNT(*) FROM deploy_unit_lock l"
+        + " JOIN deploy_unit u ON u.id = l.unit_id"
+        + " WHERE u.subsystem_id = #{subsystemId}")
+    long countBySubsystem(@Param("subsystemId") long subsystemId);
 }

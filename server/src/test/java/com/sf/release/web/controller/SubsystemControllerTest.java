@@ -31,6 +31,7 @@ class SubsystemControllerTest {
     private static final String ADMIN = "t4-admin";
     private static final String DEV = "t4-dev";
     private static final String OPS_LEAD = "t4-ops-lead";
+    private static final String OPS_MASTER = "t4-ops-master";
     private static final String OWNER = "01388007";
 
     @Autowired MockMvc mvc;
@@ -41,11 +42,14 @@ class SubsystemControllerTest {
     void resetFixtures() {
         jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM subsystem");
-        jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?, ?)", ADMIN, DEV, OPS_LEAD);
-        jdbc.update("DELETE FROM app_user WHERE id IN (?, ?, ?, ?)", ADMIN, DEV, OPS_LEAD, OWNER);
+        jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?, ?, ?)", ADMIN, DEV, OPS_LEAD,
+            OPS_MASTER);
+        jdbc.update("DELETE FROM app_user WHERE id IN (?, ?, ?, ?, ?)", ADMIN, DEV, OPS_LEAD,
+            OPS_MASTER, OWNER);
         givenUser(ADMIN, "ADMIN");
         givenUser(DEV, "DEV");
         givenUser(OPS_LEAD, "OPS_LEAD");
+        givenUser(OPS_MASTER);
         givenUser(OWNER);
         // V40 grants creation to OPS/OPS_LEAD; re-seed so a cached context that ran another
         // class first cannot hide the shipped grant.
@@ -56,7 +60,8 @@ class SubsystemControllerTest {
     @Test
     void create_read_update_and_page_through_http() throws Exception {
         // Creation is an ops responsibility (system:create); the creator becomes the new
-        // system's PRIMARY_OPS, who is the caller allowed to edit its base info (ADMIN is not).
+        // system's PRIMARY_OPS. Base-info editing is OPS_MASTER only (Task 2), so the seeded
+        // matrix member below performs the update.
         MvcResult created = mvc.perform(post("/subsystems")
                 .header(USER_HEADER, OPS_LEAD)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -77,8 +82,10 @@ class SubsystemControllerTest {
             .andExpect(jsonPath("$.data.status").value("DRAFT"))
             .andExpect(jsonPath("$.data.description").value("核心门户"));
 
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role) VALUES (?, ?, ?)",
+            id, OPS_MASTER, "OPS_MASTER");
         mvc.perform(put("/subsystems/{id}", id)
-                .header(USER_HEADER, OPS_LEAD)
+                .header(USER_HEADER, OPS_MASTER)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"SCC-PORTAL-CORE-OS-V2\",\"ownerId\":\"" + OWNER + "\","
                     + "\"description\":\"新版\"}"))

@@ -9,6 +9,7 @@ import com.sf.release.application.SubsystemAppService.SubsystemView;
 import com.sf.release.application.SubsystemAppService.UpdateCmd;
 import com.sf.release.application.SubsystemAuthority;
 import com.sf.release.application.SubsystemAuthority.CapabilitiesView;
+import com.sf.release.application.SubsystemLifecycleService;
 import com.sf.release.common.ApiResponse;
 import com.sf.release.common.security.Permissions;
 import com.sf.release.common.security.RequirePerm;
@@ -44,10 +45,14 @@ public class SubsystemController {
 
     private final SubsystemAppService subsystemAppService;
     private final SubsystemAuthority authority;
+    private final SubsystemLifecycleService lifecycle;
 
-    public SubsystemController(SubsystemAppService subsystemAppService, SubsystemAuthority authority) {
+    public SubsystemController(SubsystemAppService subsystemAppService,
+                               SubsystemAuthority authority,
+                               SubsystemLifecycleService lifecycle) {
         this.subsystemAppService = subsystemAppService;
         this.authority = authority;
+        this.lifecycle = lifecycle;
     }
 
     @GetMapping
@@ -119,6 +124,24 @@ public class SubsystemController {
                                          @Valid @RequestBody UpdateLevelRequest request) {
         authority.assertCanEditLevel(id);
         subsystemAppService.updateLevel(id, request.level());
+        return ApiResponse.ok(null);
+    }
+
+    /**
+     * Takes a {@code DRAFT} system online. The authority is the system's {@code PRIMARY_OPS}, not a
+     * platform permission, so the service applies the state gate first (40001) and the role second
+     * (40009); the caller must be authenticated, which the interceptor guarantees.
+     */
+    @PostMapping("/{id}/online")
+    public ApiResponse<Void> online(@PathVariable long id) {
+        lifecycle.online(id);
+        return ApiResponse.ok(null);
+    }
+
+    /** Takes an {@code ONLINE} system offline (terminal); guarded by {@code OPS_MASTER} and 40002. */
+    @PostMapping("/{id}/offline")
+    public ApiResponse<Void> offline(@PathVariable long id) {
+        lifecycle.offline(id);
         return ApiResponse.ok(null);
     }
 }

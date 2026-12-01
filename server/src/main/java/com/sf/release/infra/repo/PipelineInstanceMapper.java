@@ -74,4 +74,18 @@ public interface PipelineInstanceMapper extends BaseMapper<PipelineInstancePO> {
         + "             AND i2.task_id = #{taskId}))"
         + " ORDER BY pi.id")
     List<PipelineInstancePO> selectActiveByTask(@Param("taskId") long taskId);
+
+    /**
+     * Every in-flight instance of one system, the guard against taking it offline. A daily
+     * instance names its unit directly ({@code pi.unit_id}); an online instance reaches it through
+     * {@code order -> item -> unit}.
+     */
+    @Select("SELECT pi.* FROM pipeline_instance pi"
+        + " WHERE pi.status IN ('PENDING', 'RUNNING', 'PAUSED')"
+        + "   AND (pi.unit_id IN (SELECT id FROM deploy_unit WHERE subsystem_id = #{subsystemId})"
+        + "     OR EXISTS (SELECT 1 FROM release_order o JOIN release_item i ON i.id = o.item_id"
+        + "                JOIN deploy_unit u ON u.id = i.unit_id"
+        + "                WHERE o.id = pi.order_id AND u.subsystem_id = #{subsystemId}))"
+        + " ORDER BY pi.id")
+    List<PipelineInstancePO> selectActiveBySubsystem(@Param("subsystemId") long subsystemId);
 }

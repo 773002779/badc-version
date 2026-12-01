@@ -255,17 +255,20 @@ class SubsystemAuthorityTest {
     // ------------------------------------------------------------------ capabilities
 
     @Test
-    void primary_ops_capabilities_allow_base_info_but_not_level_or_window() {
+    void primary_ops_capabilities_allow_neither_base_info_nor_level_nor_offline() {
         givenMatrixMember("sa-primary", SubsystemRole.PRIMARY_OPS);
 
         CapabilitiesView caps = authority.capabilities(alpha);
 
         assertThat(caps.editableRoles()).containsExactly("PM", "DEV_LEAD", "OPS_LEAD");
         assertThat(caps.selfRoles()).containsExactly("PRIMARY_OPS");
-        assertThat(caps.canEditBaseInfo()).isTrue();
+        assertThat(caps.canEditBaseInfo()).as("base info belongs to OPS_MASTER").isFalse();
         assertThat(caps.canEditLevel()).as("level belongs to OPS_MASTER").isFalse();
         assertThat(caps.canEditWindow()).isFalse();
         assertThat(caps.admin()).isFalse();
+        assertThat(caps.canOnline()).as("the system is already ONLINE").isFalse();
+        assertThat(caps.canOffline()).as("offline belongs to OPS_MASTER").isFalse();
+        assertThat(caps.canManageUnits()).isTrue();
     }
 
     @Test
@@ -281,6 +284,9 @@ class SubsystemAuthorityTest {
         assertThat(caps.canEditLevel()).isTrue();
         assertThat(caps.canEditWindow()).isTrue();
         assertThat(caps.admin()).isFalse();
+        assertThat(caps.canOnline()).as("the system is already ONLINE").isFalse();
+        assertThat(caps.canOffline()).isTrue();
+        assertThat(caps.canManageUnits()).isTrue();
     }
 
     @Test
@@ -317,7 +323,12 @@ class SubsystemAuthorityTest {
     @Test
     void base_info_and_level_guards_accept_exactly_the_documented_roles() {
         givenMatrixMember("sa-primary", SubsystemRole.PRIMARY_OPS);
-        assertThatCode(() -> authority.assertCanEditBaseInfo(alpha)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> authority.assertCanEditBaseInfo(alpha))
+            .as("Task 2 narrows base info to OPS_MASTER")
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN);
+                assertThat(ex.getMessage()).contains("基本信息");
+            });
         assertThatThrownBy(() -> authority.assertCanEditLevel(alpha))
             .isInstanceOfSatisfying(BizException.class, ex -> {
                 assertThat(ex.getError()).isEqualTo(BizError.FORBIDDEN);
@@ -373,10 +384,13 @@ class SubsystemAuthorityTest {
                 .header(USER_HEADER, "sa-primary"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(0))
-            .andExpect(jsonPath("$.data.canEditBaseInfo").value(true))
+            .andExpect(jsonPath("$.data.canEditBaseInfo").value(false))
             .andExpect(jsonPath("$.data.canEditLevel").value(false))
             .andExpect(jsonPath("$.data.canEditWindow").value(false))
             .andExpect(jsonPath("$.data.admin").value(false))
+            .andExpect(jsonPath("$.data.canOnline").value(false))
+            .andExpect(jsonPath("$.data.canOffline").value(false))
+            .andExpect(jsonPath("$.data.canManageUnits").value(true))
             .andExpect(jsonPath("$.data.editableRoles[0]").value("PM"))
             .andExpect(jsonPath("$.data.selfRoles[0]").value("PRIMARY_OPS"));
     }

@@ -44,7 +44,11 @@ public enum NotificationEventKey {
     // System workspace: one duty-matrix role changed. The audience is the union of the role's
     // members before and after the change, minus the actor; the click target is the system's
     // matrix section.
-    MATRIX_CHANGED("职责矩阵变更", NotificationObjectType.SUBSYSTEM);
+    MATRIX_CHANGED("职责矩阵变更", NotificationObjectType.SUBSYSTEM),
+    // System lifecycle: the system moved to ONLINE / OFFLINE. The audience is the whole duty
+    // matrix minus the actor, and the click target is the system workspace.
+    SUBSYSTEM_ONLINE("系统上线", NotificationObjectType.SUBSYSTEM),
+    SUBSYSTEM_OFFLINE("系统下线", NotificationObjectType.SUBSYSTEM);
 
     private final String label;
     private final NotificationObjectType objectType;
