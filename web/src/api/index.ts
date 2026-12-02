@@ -47,6 +47,8 @@ import type {
   TaskView,
   TodoBoardView,
   UnitView,
+  UnitWindowInput,
+  UnitWindowView,
   UserBriefView,
   WaiverSettingView,
   WindowCheckView,
@@ -215,7 +217,19 @@ export const createUnit = (body: {
   /** LIB only: required by the backend for a LIB and ignored for a UNIT. */
   artifactGroupId?: string
   artifactArtifactId?: string
+  /**
+   * Task 7: the optional unit-scope window created with the unit. Omit the whole field for an
+   * inherited unit — the backend would treat an empty object as a configured but never-open window.
+   */
+  window?: UnitWindowInput
 }) => api<number>('/units', { method: 'POST', body: JSON.stringify(body) })
+
+/**
+ * Hard-deletes a unit with no in-flight work. The system's duty matrix authorises it (40009 when
+ * the caller is not an ops member or the system is `OFFLINE`); an in-flight pipeline, a blocking
+ * item or a held lock answers 40002 with its own operator-facing message.
+ */
+export const deleteUnit = (id: number) => api<void>(`/units/${id}`, { method: 'DELETE' })
 
 export const listCodingTasks = (unitId: number) =>
   api<BindingView[]>(`/units/${unitId}/coding-tasks`)
@@ -597,6 +611,13 @@ export const getWindow = (subsystemId?: number) =>
 /** The effective window of a unit: its own override, else its subsystem's (`inherited:true`). */
 export const getUnitWindow = (unitId: number) =>
   api<WindowView>(`/api/v1/windows/unit/${unitId}`)
+
+/**
+ * The effective window of every unit of a subsystem, plus whether each unit has its own override
+ * (`configured`). Readable by any logged-in caller; the duty matrix's 部署单元窗口 table renders it.
+ */
+export const listUnitWindows = (subsystemId: number) =>
+  api<UnitWindowView[]>(`/api/v1/windows/subsystem/${subsystemId}/units`)
 
 /** Save the subsystem window (`window:manage`). */
 export const saveWindow = (body: {

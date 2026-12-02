@@ -570,8 +570,46 @@ const form = reactive({
   modulePath: '',
   frameworkTemplate: 'spring-boot',
   artifactGroupId: '',
-  artifactArtifactId: ''
+  artifactArtifactId: '',
+  // Task 10: an optional unit-scope release window created together with the unit. Off by default:
+  // the unit then inherits the owning system's window instead of owning a possibly never-open one.
+  windowEnabled: false,
+  windowRules: [] as Array<{ dayOfWeek: number; start: string; end: string }>
 })
+
+/** The backend caps a create-form window at 16 rules (`UnitDtos`); mirror it here. */
+const WINDOW_RULE_LIMIT = 16
+const WINDOW_DAYS = [
+  { value: 1, label: '周一' },
+  { value: 2, label: '周二' },
+  { value: 3, label: '周三' },
+  { value: 4, label: '周四' },
+  { value: 5, label: '周五' },
+  { value: 6, label: '周六' },
+  { value: 7, label: '周日' }
+]
+
+function addWindowRule() {
+  if (form.windowRules.length >= WINDOW_RULE_LIMIT) {
+    ElMessage.warning(`窗口规则最多 ${WINDOW_RULE_LIMIT} 条`)
+    return
+  }
+  form.windowRules.push({ dayOfWeek: 1, start: '22:00', end: '23:00' })
+}
+
+function removeWindowRule(index: number) {
+  form.windowRules.splice(index, 1)
+}
+
+/** The create-form window body; `undefined` when the switch is off (the unit inherits). */
+function buildWindow(): { enabled: boolean; timezone: string; rules: Array<{ dayOfWeek: number; start: string; end: string }> } | undefined {
+  if (!form.windowEnabled) return undefined
+  return {
+    enabled: true,
+    timezone: 'Asia/Shanghai',
+    rules: form.windowRules.filter((rule) => rule.start && rule.end)
+  }
+}
 
 // A UNIT has no artifact (P6-A design §1); switching back clears what was typed so the form never
 // carries hidden coordinates into a UNIT create.
@@ -603,6 +641,13 @@ async function submit() {
     return
   }
   if (form.type === 'LIB' && !libCoordinatesValid()) return
+  // An enabled window with no complete rule would create a configured-but-never-open window, so the
+  // form refuses it instead of letting the server store it (or send an empty `window: {}`).
+  const windowInput = buildWindow()
+  if (form.windowEnabled && (!windowInput || windowInput.rules.length === 0)) {
+    ElMessage.warning('至少一条窗口规则，或关闭单独设置')
+    return
+  }
   try {
     await createUnit({
       subsystemId: id.value,
@@ -612,12 +657,15 @@ async function submit() {
       modulePath: form.modulePath || undefined,
       frameworkTemplate: form.frameworkTemplate || undefined,
       artifactGroupId: form.type === 'LIB' ? form.artifactGroupId.trim() : undefined,
-      artifactArtifactId: form.type === 'LIB' ? form.artifactArtifactId.trim() : undefined
+      artifactArtifactId: form.type === 'LIB' ? form.artifactArtifactId.trim() : undefined,
+      window: windowInput
     })
     dialog.value = false
     form.name = ''
     form.artifactGroupId = ''
     form.artifactArtifactId = ''
+    form.windowEnabled = false
+    form.windowRules = []
     ElMessage.success('部署单元已创建')
     await loadWorkspace()
   } catch (e) {
@@ -1088,6 +1136,64 @@ async function submit() {
         <el-form-item label="框架模板">
           <el-input v-model="form.frameworkTemplate" maxlength="64" />
         </el-form-item>
+        <el-divider content-position="left">发版窗口</el-divider>
+        <div class="window-create">
+          <div class="window-create-switch">
+            <span class="weak small">单独设置发版窗口</span>
+            <el-switch v-model="form.windowEnabled" class="unit-window-enabled" />
+            <span class="weak small">
+              {{ form.windowEnabled ? '按本单元规则判定' : '关闭时继承所属系统窗口' }}
+            </span>
+          </div>
+          <template v-if="form.windowEnabled">
+            <p class="weak small" style="margin: 8px 0 4px">
+              时区 Asia/Shanghai；只有计划时间落在规则内才免审批。最多 {{ WINDOW_RULE_LIMIT }} 条规则。
+            </p>
+            <div
+              v-for="(rule, index) in form.windowRules"
+              :key="`wr-${index}`"
+              class="window-rule-row"
+            >
+              <el-select v-model="rule.dayOfWeek" size="small" style="width: 96px">
+                <el-option
+                  v-for="day in WINDOW_DAYS"
+                  :key="day.value"
+                  :label="day.label"
+                  :value="day.value"
+                />
+              </el-select>
+              <el-time-picker
+                v-model="rule.start"
+                size="small"
+                format="HH:mm"
+                value-format="HH:mm"
+                placeholder="开始"
+                style="width: 110px"
+              />
+              <span class="weak">→</span>
+              <el-time-picker
+                v-model="rule.end"
+                size="small"
+                format="HH:mm"
+                value-format="HH:mm"
+                placeholder="结束"
+                style="width: 110px"
+              />
+              <el-button link type="danger" size="small" @click="removeWindowRule(index)">删除</el-button>
+            </div>
+            <p v-if="!form.windowRules.length" class="weak small" style="margin: 6px 0 0">
+              还没有规则；开启窗口时至少需要一条，或关闭单独设置。
+            </p>
+            <el-button
+              size="small"
+              class="unit-window-add"
+              :disabled="form.windowRules.length >= WINDOW_RULE_LIMIT"
+              @click="addWindowRule"
+            >
+              加一条规则
+            </el-button>
+          </template>
+        </div>
       </el-form>
       <template #footer>
         <el-button @click="dialog = false">取消</el-button>
@@ -1244,6 +1350,27 @@ async function submit() {
 .coord-hint {
   margin: -2px 0 12px;
   line-height: 1.6;
+}
+
+/* Create-unit window (task 10): the optional rules next to the unit details. */
+.window-create {
+  padding: 0 0 4px;
+}
+.window-create-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.window-rule-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0;
+}
+.unit-window-add {
+  margin-top: 8px;
 }
 
 .override-input {

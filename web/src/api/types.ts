@@ -609,6 +609,31 @@ export interface WindowView {
   warnings: string[]
 }
 
+/**
+ * The optional release window of the unit-creation form. `rules` use `HH:mm` strings (the backend
+ * parses them and rejects a bad value with 40000); the backend caps a create-form window at 16
+ * rules. Omitting the whole block means "no override" — the unit inherits its system's window.
+ */
+export interface UnitWindowInput {
+  enabled?: boolean
+  timezone?: string
+  rules: Array<{ dayOfWeek: number; start: string; end: string }>
+}
+
+/**
+ * One unit of the duty matrix's unit-window list
+ * (`GET /api/v1/windows/subsystem/{subsystemId}/units`). `configured` is true only when the unit has
+ * its own `UNIT`-scope window; `window` is the *effective* view, so an unconfigured unit may still
+ * carry its system's window (`inherited: true`) or `null` when neither level has one.
+ */
+export interface UnitWindowView {
+  unitId: number
+  unitName: string
+  type: string
+  configured: boolean
+  window: WindowView | null
+}
+
 export interface WindowSpan {
   start: string
   end: string

@@ -5,13 +5,21 @@ import {
   getCapabilities,
   getMatrix,
   getSubsystem,
+  listUnitWindows,
   saveLevel,
   saveMatrixRole,
   searchUsers
 } from '../api'
-import type { CapabilitiesView, MatrixRowView, UserBriefView } from '../api/types'
+import type {
+  CapabilitiesView,
+  MatrixRowView,
+  UnitWindowView,
+  UserBriefView,
+  WindowView
+} from '../api/types'
 import { ApiError, currentUser } from '../api/http'
 import DataSection from './DataSection.vue'
+import EmptyState from './EmptyState.vue'
 import WindowPanel from './WindowPanel.vue'
 import { MATRIX_ROLES, type MatrixRoleName } from '../utils/matrix'
 
@@ -480,6 +488,13 @@ function resetPanel() {
   levelLoaded.value = false
   levelError.value = null
   currentCaps.value = props.caps
+  unitWindows.value = []
+  unitWindowsLoading.value = false
+  unitWindowsError.value = null
+  unitDrawerOpen.value = false
+  editingUnitId.value = null
+  editingUnitName.value = ''
+  unitWindowsToken += 1
 }
 
 async function loadPanel() {
@@ -489,7 +504,7 @@ async function loadPanel() {
     matrixError.value = '系统不存在'
     return
   }
-  await Promise.all([loadMatrix(false), loadCaps(), loadLevel()])
+  await Promise.all([loadMatrix(false), loadCaps(), loadLevel(), reloadUnitWindows()])
 }
 
 async function retryLoad() {
@@ -498,6 +513,66 @@ async function retryLoad() {
 
 function onWindowChanged() {
   emit('changed')
+}
+
+// ------------------------------------------------- unit windows (task 10)
+// The effective window of every unit of the system, plus whether the unit has its own override
+// (`configured`). Editing one opens the shared `WindowPanel` for that unit in a drawer, so the
+// editor here is the same component as the unit page used to show — no second implementation.
+const unitWindows = ref<UnitWindowView[]>([])
+const unitWindowsLoading = ref(false)
+const unitWindowsError = ref<string | null>(null)
+const unitDrawerOpen = ref(false)
+const editingUnitId = ref<number | null>(null)
+const editingUnitName = ref('')
+let unitWindowsToken = 0
+
+const WEEKDAY_LABELS = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日']
+
+function weekdayLabel(day: number): string {
+  return WEEKDAY_LABELS[day] ?? `星期 ${day}`
+}
+
+/** One line per unit: the effective window, or why every planned time is outside it. */
+function windowSummary(window: WindowView | null): string {
+  if (!window) return '未配置（任何时间都在窗口外）'
+  if (!window.enabled) return '限制已关闭（恒在窗口内）'
+  if (!window.rules.length) return '无星期规则（任何时间都在窗口外）'
+  const rules = window.rules
+    .map((rule) => `${weekdayLabel(rule.dayOfWeek)} ${rule.start.slice(0, 5)}–${rule.end.slice(0, 5)}`)
+    .join('、')
+  const exceptions = window.exceptions.length ? `；${window.exceptions.length} 条例外` : ''
+  return `${rules}${exceptions}`
+}
+
+function openUnitWindow(row: UnitWindowView) {
+  editingUnitId.value = row.unitId
+  editingUnitName.value = row.unitName
+  unitDrawerOpen.value = true
+}
+
+function closeUnitWindow() {
+  unitDrawerOpen.value = false
+  editingUnitId.value = null
+  editingUnitName.value = ''
+}
+
+async function reloadUnitWindows() {
+  const systemId = props.subsystemId
+  const token = ++unitWindowsToken
+  unitWindowsLoading.value = true
+  unitWindowsError.value = null
+  try {
+    const rows = await listUnitWindows(systemId)
+    if (token !== unitWindowsToken || props.subsystemId !== systemId) return
+    unitWindows.value = rows
+  } catch (e) {
+    if (token !== unitWindowsToken || props.subsystemId !== systemId) return
+    unitWindows.value = []
+    unitWindowsError.value = e instanceof ApiError ? e.message : '读取部署单元窗口失败'
+  } finally {
+    if (token === unitWindowsToken) unitWindowsLoading.value = false
+  }
 }
 
 watch(
@@ -571,6 +646,70 @@ defineExpose({ reload: loadPanel })
       :can-edit="currentCaps.canEditWindow"
       @changed="onWindowChanged"
     />
+
+    <!-- 部署单元窗口 (task 10): each unit's effective window, with the shared editor in a drawer. -->
+    <DataSection
+      class="matrix-unit-windows"
+      title="部署单元窗口"
+      :subtitle="unitWindowsLoading ? '读取中…' : `${unitWindows.length} 个单元`"
+      flush
+    >
+      <div v-if="unitWindowsError" class="matrix-error">
+        <el-alert type="error" :closable="false" show-icon :title="unitWindowsError" />
+        <el-button size="small" @click="reloadUnitWindows">重试</el-button>
+      </div>
+      <div v-else-if="unitWindowsLoading && !unitWindows.length" class="matrix-loading">
+        <el-skeleton :rows="3" animated />
+      </div>
+      <el-table v-else-if="unitWindows.length" :data="unitWindows" row-key="unitId" style="width: 100%">
+        <el-table-column prop="unitName" label="部署单元" min-width="160">
+          <template #default="{ row }">
+            <span class="strong">{{ row.unitName }}</span>
+            <span class="weak small mono" style="margin-left: 8px">{{ row.type }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="生效窗口" min-width="260">
+          <template #default="{ row }">
+            <span class="matrix-window-summary">{{ windowSummary(row.window) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="来源" width="110">
+          <template #default="{ row }">
+            <el-tag v-if="row.configured" size="small" effect="plain" type="success">单元覆盖</el-tag>
+            <el-tag v-else-if="row.window" size="small" effect="plain" type="info">继承系统</el-tag>
+            <el-tag v-else size="small" effect="plain" type="warning">未配置</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="100">
+          <template #default="{ row }">
+            <el-button
+              v-if="currentCaps.canEditWindow"
+              text
+              class="matrix-unit-window-edit"
+              @click="openUnitWindow(row)"
+            >
+              配置
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <EmptyState v-else title="还没有部署单元" hint="部署单元创建后会出现在这里。" />
+    </DataSection>
+
+    <el-drawer
+      v-model="unitDrawerOpen"
+      :title="editingUnitName ? `部署单元窗口 · ${editingUnitName}` : '部署单元窗口'"
+      size="720px"
+      @closed="closeUnitWindow"
+    >
+      <WindowPanel
+        v-if="editingUnitId"
+        scope="UNIT"
+        :scope-id="editingUnitId"
+        :can-edit="currentCaps.canEditWindow"
+        @changed="reloadUnitWindows"
+      />
+    </el-drawer>
 
     <!-- 九角色矩阵: seven single roles + the 运维 group (主/备). -->
     <DataSection title="职责矩阵" :subtitle="matrixSubtitle" flush>
@@ -788,6 +927,13 @@ defineExpose({ reload: loadPanel })
 
 .matrix-loading {
   padding: 20px 18px;
+}
+
+.matrix-window-summary {
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.6;
+  word-break: break-word;
 }
 
 .matrix-role-list {

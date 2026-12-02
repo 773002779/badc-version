@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   addEnvDe,
   bindCodingTasks,
+  deleteUnit,
+  getCapabilities,
   getLibDependents,
   getMe,
   getPipelineConfig,
   getSubsystem,
   getUnit,
+  getUnitReleaseSummary,
   listAudit,
   listCodingJobs,
   listCodingTasks,
@@ -20,10 +23,12 @@ import {
 import type {
   AuditRow,
   BindingView,
+  CapabilitiesView,
   CodingJobView,
   EnvDeView,
   LibDependentsView,
   PipelineConfigView,
+  UnitReleaseSummaryView,
   UnitView
 } from '../api/types'
 import { ApiError } from '../api/http'
@@ -32,21 +37,44 @@ import DataSection from '../components/DataSection.vue'
 import EmptyState from '../components/EmptyState.vue'
 import KeyValue from '../components/KeyValue.vue'
 import StatusDot from '../components/StatusDot.vue'
-import WindowPanel from '../components/WindowPanel.vue'
-import { formatDateTime } from '../utils/format'
+import { formatDateTime, shortSha } from '../utils/format'
 import { shortTraceId } from '../utils/audit'
 import { ARTIFACT_COORDINATE_HINT, artifactCoordinateError } from '../utils/artifact'
 
 const route = useRoute()
+const router = useRouter()
 const id = Number(route.params.id)
 
 const unit = ref<UnitView | null>(null)
 const subsystemName = ref<string | null>(null)
-const envDes = ref<EnvDeView[]>([])
-const savedBindings = ref<Record<string, BindingView>>({})
+const caps = ref<CapabilitiesView | null>(null)
+const summary = ref<UnitReleaseSummaryView | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
 const savingBindings = ref(false)
+
+// Five tabs, synced with `?tab=` (default `overview`; an unknown value falls back to it).
+const TABS = ['overview', 'pipeline', 'app', 'deploy', 'audit'] as const
+type TabKey = (typeof TABS)[number]
+const tab = ref<TabKey>('overview')
+
+watch(
+  () => route.query.tab,
+  (raw) => {
+    const key = Array.isArray(raw) ? raw[0] : raw
+    if (key && TABS.includes(key as TabKey)) tab.value = key as TabKey
+  },
+  { immediate: true }
+)
+watch(tab, (value) => {
+  if (route.query.tab === value) return
+  router.replace({ query: { ...route.query, tab: value } })
+})
+
+const canManageUnits = computed(() => caps.value?.canManageUnits === true)
+
+const envDes = ref<EnvDeView[]>([])
+const savedBindings = ref<Record<string, BindingView>>({})
 
 const KINDS = ['BUILD', 'TEST_DEPLOY', 'PROD_DEPLOY', 'DAILY_DEPLOY'] as const
 type Kind = (typeof KINDS)[number] | 'LIB_PUBLISH'
@@ -72,20 +100,6 @@ const bindingSummary = computed(() => {
   const bound = KINDS.filter(hasBinding).length
   return bound ? `已绑定 ${bound} / 4` : '尚未绑定'
 })
-
-const PROD_FAMILY = ['PROD', 'DR', 'BLUE']
-const checks = computed(() => [
-  { label: '构建任务', hint: 'BUILD', ok: hasBinding('BUILD') },
-  { label: '测试部署任务', hint: 'TEST_DEPLOY', ok: hasBinding('TEST_DEPLOY') },
-  { label: '生产部署任务', hint: 'PROD_DEPLOY', ok: hasBinding('PROD_DEPLOY') },
-  { label: '测试环境 DE', hint: 'envKind = TEST', ok: envDes.value.some((d) => d.envKind === 'TEST') },
-  {
-    label: '生产族环境 DE',
-    hint: PROD_FAMILY.join(' / '),
-    ok: envDes.value.some((d) => PROD_FAMILY.includes(d.envKind))
-  }
-])
-const missing = computed(() => checks.value.filter((c) => !c.ok).length)
 
 // ---- second-party library (P6-A) ------------------------------------------
 // A LIB unit additionally shows its artifact coordinates and the documented dependents heuristic.
@@ -429,15 +443,28 @@ async function load() {
     applyBindings(bs)
     await loadLib()
     if (u.subsystemId) {
-      getSubsystem(u.subsystemId)
-        .then((s) => (subsystemName.value = s.name))
-        .catch(() => (subsystemName.value = null))
+      void loadContext(u.subsystemId)
     }
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : '加载失败'
   } finally {
     loading.value = false
   }
+}
+
+/**
+ * The header's edit/delete gate and the overview's release summary. Both are best-effort: a failed
+ * read only hides the entries or leaves dashes, it never blocks the page.
+ */
+async function loadContext(subsystemId: number) {
+  const [system, capabilities, releaseSummary] = await Promise.all([
+    getSubsystem(subsystemId).catch(() => null),
+    getCapabilities(subsystemId).catch(() => null),
+    getUnitReleaseSummary(id).catch(() => null)
+  ])
+  subsystemName.value = system?.name ?? null
+  caps.value = capabilities
+  summary.value = releaseSummary
 }
 
 // ---- audit log (P4-C) ------------------------------------------------------
@@ -479,6 +506,35 @@ function reloadAll() {
   load()
   loadPipeline()
   loadAudit()
+}
+
+/**
+ * Deletes the unit and returns to the owning system's 部署单元 section (the `?section=units` deep
+ * link). A rejection is shown with the server's own message — 40002 names the blocking in-flight
+ * pipeline/item/lock, and 40009 explains the missing ops role or the OFFLINE system.
+ */
+async function removeUnit() {
+  const subsystemId = unit.value?.subsystemId
+  try {
+    await ElMessageBox.confirm(
+      '删除后不可恢复，历史记录只保留名称快照。确认删除？',
+      '删除部署单元',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  try {
+    await deleteUnit(id)
+    ElMessage.success('部署单元已删除')
+    if (subsystemId) {
+      router.push({ path: `/subsystems/${subsystemId}`, query: { section: 'units' } })
+    } else {
+      router.push('/units')
+    }
+  } catch (e) {
+    ElMessage.error(e instanceof ApiError ? e.message : '删除失败')
+  }
 }
 
 onMounted(() => {
@@ -550,12 +606,15 @@ async function submitDe() {
       :title="unit?.name ?? '部署单元'"
       :description="unit ? `${unit.type} · ${subsystemName ?? '系统 #' + unit.subsystemId} · owner ${unit.ownerId}` : ''"
     >
-      <el-button type="primary" @click="openEdit">编辑</el-button>
+      <el-button v-if="canManageUnits" type="primary" @click="openEdit">编辑</el-button>
+      <el-button v-if="canManageUnits" type="danger" plain @click="removeUnit">删除</el-button>
       <el-button @click="reloadAll">刷新</el-button>
     </PageHeader>
 
     <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" style="margin-bottom: 16px" />
 
+    <el-tabs v-model="tab" class="unit-tabs">
+      <el-tab-pane label="概述" name="overview">
     <div class="grid" style="grid-template-columns: 360px minmax(0, 1fr)">
       <div class="stack">
         <DataSection title="基本信息">
@@ -652,6 +711,37 @@ async function submitDe() {
       </div>
 
       <div class="stack">
+        <DataSection title="最近发布" subtitle="生产环境最近一次成功部署">
+          <template v-if="summary?.latest">
+            <KeyValue label="版本">
+              <span class="mono" :title="summary.latest.digest">{{ shortSha(summary.latest.digest) }}</span>
+            </KeyValue>
+            <KeyValue label="发布单">
+              <router-link :to="`/releases/${summary.latest.publishNo}`" class="mono">
+                {{ summary.latest.publishNo }}
+              </router-link>
+            </KeyValue>
+            <KeyValue label="完成时间" :value="formatDateTime(summary.latest.finishedAt)" mono />
+            <KeyValue label="执行人" :value="summary.latest.executedBy" />
+          </template>
+          <EmptyState
+            v-else
+            title="暂无生产发布"
+            hint="该单元还没有成功的生产部署记录。"
+          />
+          <KeyValue v-if="summary?.lock" label="占用锁">
+            <el-tag type="warning" disable-transitions>实例 #{{ summary.lock.instanceId }}</el-tag>
+            <span class="weak small" style="margin-left: 8px">
+              到期 {{ formatDateTime(summary.lock.expireAt) }}
+            </span>
+          </KeyValue>
+        </DataSection>
+      </div>
+    </div>
+      </el-tab-pane>
+
+      <el-tab-pane label="流水线配置" name="pipeline">
+        <div class="stack">
         <DataSection title="CODING 任务绑定" :subtitle="bindingSummary">
           <template #actions>
             <el-button text :loading="jobsLoading" @click="loadJobs">刷新候选</el-button>
@@ -796,7 +886,7 @@ async function submitDe() {
             <template v-if="isLib">
               二方库发布需「制品坐标 + 构建任务 + 入库发布任务」齐全；缺少 BUILD 分支会在创建变更项时返回 40011。
             </template>
-            <template v-else>首次发布需三类绑定齐全，缺少 BUILD 分支会在创建变更项时返回 40011。</template>
+            <template v-else>缺少 BUILD 分支会在创建变更项时返回 40011；部署绑定按发布阶段校验。</template>
           </p>
         </DataSection>
 
@@ -916,30 +1006,18 @@ async function submitDe() {
             </p>
           </template>
         </DataSection>
+        </div>
+      </el-tab-pane>
 
-        <DataSection v-if="!isLib" title="发布前置条件" :subtitle="missing ? `缺 ${missing} 项` : '已就绪'">
-          <div class="check-list">
-            <div v-for="c in checks" :key="c.label" class="check-row">
-              <span class="check-mark" :class="c.ok ? 'ok' : 'no'" />
-              <span class="check-label">{{ c.label }}</span>
-              <span class="weak small mono">{{ c.hint }}</span>
-            </div>
-          </div>
-          <p v-if="missing" class="weak small" style="margin: 10px 0 0">
-            缺少任一条件时，创建变更项会被拒绝（40011）；BUILD 的只读分支用于把变更项锁定到固定分支。
-          </p>
-        </DataSection>
-      </div>
-    </div>
+      <el-tab-pane label="应用配置" name="app">
+        <EmptyState title="应用配置" hint="二期实现" />
+      </el-tab-pane>
 
-    <!-- Slice ①: the unit's own window override and the effective window it currently gets. -->
-    <WindowPanel
-      class="unit-window"
-      scope="UNIT"
-      :scope-id="id"
-      style="margin-bottom: 16px"
-    />
+      <el-tab-pane label="部署配置" name="deploy">
+        <EmptyState title="部署配置" hint="二期实现" />
+      </el-tab-pane>
 
+      <el-tab-pane label="操作日志" name="audit">
     <DataSection class="unit-audit" title="操作日志" :subtitle="`${auditTotal} 条`" flush>
       <template #actions>
         <span class="weak small">仅本单元</span>
@@ -1005,6 +1083,8 @@ async function submitDe() {
         />
       </div>
     </DataSection>
+      </el-tab-pane>
+    </el-tabs>
 
     <p class="weak small footnote">
       CODING 连接在「设置 → CODING 对接」维护；任务候选只来自所属系统的 CODING 项目，系统未绑定时查询会报错（请先在系统详情绑定）。
@@ -1161,51 +1241,6 @@ async function submitDe() {
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
-}
-
-.check-list {
-  display: flex;
-  flex-direction: column;
-}
-.check-row {
-  display: grid;
-  grid-template-columns: 16px 1fr auto;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 0;
-  border-bottom: 1px dashed var(--border);
-  font-size: 13px;
-}
-.check-row:last-child {
-  border-bottom: none;
-}
-.check-label {
-  color: var(--text);
-}
-.check-mark {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 9px;
-  line-height: 1;
-}
-.check-mark.ok {
-  background: var(--accent-weak);
-  color: var(--accent);
-}
-.check-mark.ok::after {
-  content: '✓';
-}
-.check-mark.no {
-  background: var(--danger-weak);
-  color: var(--danger);
-}
-.check-mark.no::after {
-  content: '!';
-  font-weight: 700;
 }
 
 .footnote {
