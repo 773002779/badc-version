@@ -42,7 +42,7 @@ public interface TaskQueryMapper {
         SELECT i.id             AS id,
                i.crid           AS crid,
                i.unit_id        AS unitId,
-               u.name           AS unitName,
+               COALESCE(u.name, du.name) AS unitName,
                i.type           AS type,
                i.version        AS version,
                i.source_branch  AS sourceBranch,
@@ -53,6 +53,7 @@ public interface TaskQueryMapper {
                i.updated_at     AS updatedAt
         FROM release_item i
         LEFT JOIN deploy_unit u ON u.id = i.unit_id
+        LEFT JOIN deleted_unit du ON du.id = i.unit_id
         WHERE i.task_id = #{taskId}
         ORDER BY i.id DESC
         """)

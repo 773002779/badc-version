@@ -25,4 +25,14 @@ public interface ReleaseItemMapper extends BaseMapper<ReleaseItemPO> {
         + " AND i.status NOT IN ('DONE','GATE_FAILED','FAILED','REJECTED','CLOSED',"
         + "                      'TERMINATED','ROLLED_BACK')")
     List<ReleaseItemPO> selectBlockingBySubsystem(@Param("subsystemId") long subsystemId);
+
+    /**
+     * The 变更项 of one deployment unit that still block hard-deleting it. The status list is
+     * exactly {@link com.sf.release.domain.task.ItemStatus#isBlocking()} ({@code !isDone() &&
+     * !isTerminal()}), the same list as {@link #selectBlockingBySubsystem}; keep the two in sync.
+     */
+    @Select("SELECT * FROM release_item WHERE unit_id = #{unitId}"
+        + " AND status NOT IN"
+        + " ('DONE','GATE_FAILED','FAILED','REJECTED','CLOSED','TERMINATED','ROLLED_BACK')")
+    List<ReleaseItemPO> selectBlockingByUnit(@Param("unitId") long unitId);
 }

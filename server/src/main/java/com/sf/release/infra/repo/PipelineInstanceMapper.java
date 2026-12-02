@@ -88,4 +88,18 @@ public interface PipelineInstanceMapper extends BaseMapper<PipelineInstancePO> {
         + "                WHERE o.id = pi.order_id AND u.subsystem_id = #{subsystemId}))"
         + " ORDER BY pi.id")
     List<PipelineInstancePO> selectActiveBySubsystem(@Param("subsystemId") long subsystemId);
+
+    /**
+     * Every in-flight instance of one deployment unit, the guard against hard-deleting it. A daily
+     * instance names its unit directly ({@code pi.unit_id}); an online instance reaches it through
+     * {@code order -> item -> unit}.
+     */
+    @Select("""
+        SELECT pi.* FROM pipeline_instance pi
+        WHERE pi.status IN ('PENDING','RUNNING','PAUSED')
+          AND (pi.unit_id = #{unitId}
+            OR EXISTS (SELECT 1 FROM release_order o JOIN release_item i ON i.id = o.item_id
+                       WHERE o.id = pi.order_id AND i.unit_id = #{unitId}))
+        """)
+    List<PipelineInstancePO> selectActiveByUnit(@Param("unitId") long unitId);
 }

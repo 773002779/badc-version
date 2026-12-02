@@ -30,6 +30,11 @@ public interface ReleaseQueryMapper {
      * The 发布单 header with the newest pipeline instance of the order. The {@code LEFT JOIN}
      * keeps an order that has no execution readable, and {@code ORDER BY pi.id DESC LIMIT 1}
      * picks the newest one (the order id is the creation order, which is the execution order).
+     *
+     * <p>The unit and subsystem joins fall back to {@code deleted_unit}: after a unit is
+     * hard-deleted the historical item keeps its {@code unit_id}, so the tombstone still resolves
+     * the subsystem (and therefore {@code subsystemStatus}/{@code advisory}) instead of leaving it
+     * null. The alias {@code du} is already the live unit, so the tombstone uses {@code del}.
      */
     @Select("""
         SELECT o.publish_no            AS publishNo,
@@ -57,7 +62,8 @@ public interface ReleaseQueryMapper {
         FROM release_order o
         JOIN release_item i ON i.id = o.item_id
         LEFT JOIN deploy_unit du ON du.id = i.unit_id
-        LEFT JOIN subsystem s ON s.id = du.subsystem_id
+        LEFT JOIN deleted_unit del ON del.id = i.unit_id
+        LEFT JOIN subsystem s ON s.id = COALESCE(du.subsystem_id, del.subsystem_id)
         LEFT JOIN pipeline_instance pi ON pi.order_id = o.id
         WHERE o.publish_no = #{publishNo}
         ORDER BY pi.id DESC

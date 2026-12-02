@@ -125,16 +125,17 @@ public interface NotificationMapper extends BaseMapper<NotificationPO> {
                o.publish_no   AS publishNo,
                i.task_id      AS taskId,
                i.status       AS itemStatus,
-               u.subsystem_id AS subsystemId,
+               COALESCE(u.subsystem_id, du.subsystem_id) AS subsystemId,
                s.name         AS subsystemName,
-               u.name         AS unitName
+               COALESCE(u.name, du.name) AS unitName
         FROM release_order o
         JOIN release_item i ON i.id = o.item_id
-        JOIN deploy_unit u ON u.id = i.unit_id
-        JOIN subsystem s ON s.id = u.subsystem_id
+        LEFT JOIN deploy_unit u ON u.id = i.unit_id
+        LEFT JOIN deleted_unit du ON du.id = i.unit_id
+        LEFT JOIN subsystem s ON s.id = COALESCE(u.subsystem_id, du.subsystem_id)
         WHERE (o.status IN ('READY', 'PENDING_APPROVAL', 'SUBMITTED', 'EXECUTING')
                OR i.status IN ('PROD_DEPLOYING', 'GATE_PENDING'))
-          AND (#{subsystemId} = 0 OR u.subsystem_id = #{subsystemId})
+          AND (#{subsystemId} = 0 OR COALESCE(u.subsystem_id, du.subsystem_id) = #{subsystemId})
         ORDER BY o.id
         """)
     List<NotificationOrderRow> selectFreezeAudience(@Param("subsystemId") long subsystemId);

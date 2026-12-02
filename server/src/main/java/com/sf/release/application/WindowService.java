@@ -505,6 +505,28 @@ public class WindowService {
             unitId, windowId, ruleCount, exceptionCount);
     }
 
+    /**
+     * Removes the {@code UNIT} window of {@code unitId} together with its rules and exceptions as
+     * part of a unit deletion.
+     *
+     * <p>Unlike {@link #clearUnitOverride} this performs <strong>no scope, authority or existence
+     * check</strong>: the caller ({@code UnitAppService.delete}) has already loaded and authorised
+     * the unit, and it owns the surrounding transaction. A unit without an override is a no-op —
+     * deleting a unit that never configured a window must not fail. The delete is deliberately not
+     * audited separately: the unit's {@code RESOURCE_DELETE} row already describes the deletion.
+     */
+    @Transactional
+    public void deleteUnitOverrideQuietly(long unitId) {
+        ReleaseWindowPO stored = windowMapper.selectByScope(WindowScope.UNIT.name(), unitId);
+        if (stored == null) {
+            return;
+        }
+        long windowId = stored.getId();
+        ruleMapper.deleteByWindow(windowId);
+        exceptionMapper.deleteByWindow(windowId);
+        windowMapper.deleteById(windowId);
+    }
+
     // ------------------------------------------------------------------ effective window
 
     /**

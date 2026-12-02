@@ -31,7 +31,8 @@ public interface ReleaseRecordsMapper {
         SELECT COUNT(*)
         FROM release_order o
         JOIN release_item i ON i.id = o.item_id
-        JOIN deploy_unit u ON u.id = i.unit_id
+        LEFT JOIN deploy_unit u ON u.id = i.unit_id
+        LEFT JOIN deleted_unit du ON du.id = i.unit_id
         <where>
           <if test="criteria.keyword != null">
             AND (o.publish_no LIKE CONCAT('%', #{criteria.keyword}, '%')
@@ -41,7 +42,7 @@ public interface ReleaseRecordsMapper {
             AND o.status = #{criteria.status}
           </if>
           <if test="criteria.subsystemId != null">
-            AND u.subsystem_id = #{criteria.subsystemId}
+            AND COALESCE(u.subsystem_id, du.subsystem_id) = #{criteria.subsystemId}
           </if>
           <if test="criteria.unitId != null">
             AND i.unit_id = #{criteria.unitId}
@@ -69,10 +70,10 @@ public interface ReleaseRecordsMapper {
                i.id                    AS itemId,
                i.crid                  AS crid,
                i.version               AS version,
-               u.subsystem_id          AS subsystemId,
+               COALESCE(u.subsystem_id, du.subsystem_id) AS subsystemId,
                s.name                  AS subsystemName,
-               u.id                    AS unitId,
-               u.name                  AS unitName,
+               i.unit_id               AS unitId,
+               COALESCE(u.name, du.name) AS unitName,
                o.status                AS orderStatus,
                i.status                AS itemStatus,
                o.planned_release_time  AS plannedReleaseTime,
@@ -86,8 +87,9 @@ public interface ReleaseRecordsMapper {
                pi.status               AS pipelineStatus
         FROM release_order o
         JOIN release_item i ON i.id = o.item_id
-        JOIN deploy_unit u ON u.id = i.unit_id
-        JOIN subsystem s ON s.id = u.subsystem_id
+        LEFT JOIN deploy_unit u ON u.id = i.unit_id
+        LEFT JOIN deleted_unit du ON du.id = i.unit_id
+        LEFT JOIN subsystem s ON s.id = COALESCE(u.subsystem_id, du.subsystem_id)
         LEFT JOIN pipeline_instance pi ON pi.id = (
           SELECT MAX(latest.id) FROM pipeline_instance latest WHERE latest.order_id = o.id)
         <where>
@@ -99,7 +101,7 @@ public interface ReleaseRecordsMapper {
             AND o.status = #{criteria.status}
           </if>
           <if test="criteria.subsystemId != null">
-            AND u.subsystem_id = #{criteria.subsystemId}
+            AND COALESCE(u.subsystem_id, du.subsystem_id) = #{criteria.subsystemId}
           </if>
           <if test="criteria.unitId != null">
             AND i.unit_id = #{criteria.unitId}

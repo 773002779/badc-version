@@ -25,6 +25,7 @@ import com.sf.release.web.dto.UnitDtos.UnitWindowRequest;
 import com.sf.release.web.dto.UnitDtos.UnitWindowRuleRequest;
 import com.sf.release.web.dto.UnitDtos.UpdateUnitRequest;
 import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -130,6 +131,18 @@ public class UnitController {
             request.artifactGroupId(),
             request.artifactArtifactId(),
             request.level()));
+        return ApiResponse.ok(null);
+    }
+
+    /**
+     * Hard-deletes a deployment unit with no in-flight work. The cascade and guard order live in
+     * {@link UnitAppService#delete(long)}; authorisation is the owning system's duty matrix, not a
+     * platform permission.
+     */
+    @DataScope
+    @DeleteMapping("/{id}")
+    public ApiResponse<Void> delete(@PathVariable long id) {
+        unitAppService.delete(id);
         return ApiResponse.ok(null);
     }
 

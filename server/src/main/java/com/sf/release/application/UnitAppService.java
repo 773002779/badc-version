@@ -22,10 +22,15 @@ import com.sf.release.domain.resource.UnitType;
 import com.sf.release.domain.window.WindowScope;
 import com.sf.release.infra.repo.AppUserRepository;
 import com.sf.release.infra.repo.CodingTaskBindingMapper;
+import com.sf.release.infra.repo.DeletedUnitMapper;
+import com.sf.release.infra.repo.DeployUnitLockMapper;
 import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.EnvDeMapper;
+import com.sf.release.infra.repo.PipelineInstanceMapper;
+import com.sf.release.infra.repo.ReleaseItemMapper;
 import com.sf.release.infra.repo.SubsystemMapper;
 import com.sf.release.infra.repo.po.CodingTaskBindingPO;
+import com.sf.release.infra.repo.po.DeletedUnitPO;
 import com.sf.release.infra.repo.po.DeployUnitPO;
 import com.sf.release.infra.repo.po.EnvDePO;
 import com.sf.release.infra.repo.po.SubsystemPO;
@@ -110,6 +115,10 @@ public class UnitAppService {
     private final SubsystemAuthority authority;
     private final SubsystemLifecycleService lifecycle;
     private final WindowService windowService;
+    private final PipelineInstanceMapper pipelineInstanceMapper;
+    private final ReleaseItemMapper releaseItemMapper;
+    private final DeployUnitLockMapper unitLockMapper;
+    private final DeletedUnitMapper deletedUnitMapper;
 
     public UnitAppService(DeployUnitMapper unitMapper,
                           EnvDeMapper envDeMapper,
@@ -120,7 +129,11 @@ public class UnitAppService {
                           AuditService audit,
                           SubsystemAuthority authority,
                           SubsystemLifecycleService lifecycle,
-                          WindowService windowService) {
+                          WindowService windowService,
+                          PipelineInstanceMapper pipelineInstanceMapper,
+                          ReleaseItemMapper releaseItemMapper,
+                          DeployUnitLockMapper unitLockMapper,
+                          DeletedUnitMapper deletedUnitMapper) {
         this.unitMapper = unitMapper;
         this.envDeMapper = envDeMapper;
         this.bindingMapper = bindingMapper;
@@ -131,6 +144,10 @@ public class UnitAppService {
         this.authority = authority;
         this.lifecycle = lifecycle;
         this.windowService = windowService;
+        this.pipelineInstanceMapper = pipelineInstanceMapper;
+        this.releaseItemMapper = releaseItemMapper;
+        this.unitLockMapper = unitLockMapper;
+        this.deletedUnitMapper = deletedUnitMapper;
     }
 
     /** Creates a unit under an existing subsystem and returns its id. */
@@ -306,6 +323,66 @@ public class UnitAppService {
             .after(after)
             .scopeUnitId(id)
             .scopeSubsystemId(existing.subsystemId())
+            .build());
+    }
+
+    /**
+     * Hard-deletes a deployment unit and writes its {@code deleted_unit} tombstone.
+     *
+     * <p><strong>Guards before the first delete.</strong> The whole sequence is one transaction and
+     * every guard runs before anything is written, so a rejection leaves the unit and all of its
+     * children untouched: data scope ({@link #loadScoped}), the system's four operations roles plus
+     * the lifecycle state ({@link #requireUnitWritable}), then no in-flight pipeline instance, no
+     * blocking 变更项 and no held unit lock (each {@link BizError#CONFLICT} 40002).
+     *
+     * <p><strong>Cascade.</strong> The unit's {@code env_de}, {@code coding_task_binding} and
+     * {@code UNIT} release window (with its rules and exceptions) go first, then the unit row
+     * itself. Release orders, items and pipeline instances are history: they are deliberately kept,
+     * and the tombstone makes their {@code unit_id} keep resolving a name and a subsystem.
+     *
+     * <p><strong>Tombstone.</strong> Its id is the deleted unit id ({@code IdType.INPUT}); unit ids
+     * are never reused, so a plain insert is correct. The audit row is {@code RESOURCE_DELETE} on
+     * {@code UNIT}, carrying the deleted unit's snapshot and both scope columns.
+     */
+    @Transactional
+    public void delete(long id) {
+        DeployUnit unit = loadScoped(id);
+        requireUnitWritable(unit);
+        if (!pipelineInstanceMapper.selectActiveByUnit(id).isEmpty()) {
+            throw new BizException(BizError.CONFLICT,
+                "该单元有发布中的流水线，请完成或取消后再删除", Map.of("unitId", id));
+        }
+        if (!releaseItemMapper.selectBlockingByUnit(id).isEmpty()) {
+            throw new BizException(BizError.CONFLICT,
+                "该单元有未结束的变更项，请完成或取消后再删除", Map.of("unitId", id));
+        }
+        if (unitLockMapper.selectById(id) != null) {
+            throw new BizException(BizError.CONFLICT,
+                "该单元仍被发布占用，请释放后再删除", Map.of("unitId", id));
+        }
+
+        DeletedUnitPO tombstone = new DeletedUnitPO();
+        tombstone.setId(id);
+        tombstone.setSubsystemId(unit.subsystemId());
+        tombstone.setName(unit.name());
+        tombstone.setType(unit.type().name());
+        tombstone.setDeletedBy(UserContext.current().userId());
+        tombstone.setDeletedAt(Instant.now());
+        deletedUnitMapper.insert(tombstone);
+
+        envDeMapper.delete(Wrappers.<EnvDePO>lambdaQuery().eq(EnvDePO::getUnitId, id));
+        bindingMapper.delete(Wrappers.<CodingTaskBindingPO>lambdaQuery()
+            .eq(CodingTaskBindingPO::getUnitId, id));
+        windowService.deleteUnitOverrideQuietly(id);
+        unitMapper.deleteById(id);
+
+        audit.record(AuditCommand.of(AuditAction.RESOURCE_DELETE, String.valueOf(id), unit.name(),
+                "删除部署单元：" + unit.name())
+            .objectType(AuditObjectType.UNIT)
+            .before(Map.of("unitId", id, "name", unit.name(),
+                "subsystemId", unit.subsystemId(), "type", unit.type().name()))
+            .scopeUnitId(id)
+            .scopeSubsystemId(unit.subsystemId())
             .build());
     }
 
