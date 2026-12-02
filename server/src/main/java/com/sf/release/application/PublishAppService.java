@@ -68,8 +68,8 @@ import java.util.UUID;
 
 /**
  * The publish use case of an online 变更项 (tech design §4, §5.1):
- * {@code ScopeGuard → assertPublishable → require DE configuration → observe the base commit →
- * acquire the unit lock → one transaction that moves the item PENDING -PUBLISH-> BUILDING and
+ * {@code ScopeGuard → assertPublishable → require test-DE configuration → observe the base commit
+ * → acquire the unit lock → one transaction that moves the item PENDING -PUBLISH-> BUILDING and
  * creates the release order, the pipeline instance and every node/task}.
  *
  * <p><strong>Why the lock comes first.</strong> The unit lock is the mutual exclusion of the

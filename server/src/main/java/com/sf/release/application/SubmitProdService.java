@@ -3,6 +3,7 @@ package com.sf.release.application;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.sf.release.application.audit.AuditCommand;
 import com.sf.release.application.audit.AuditService;
+import com.sf.release.application.settings.PipelineConfigService;
 import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
 import com.sf.release.common.security.Permissions;
@@ -10,14 +11,29 @@ import com.sf.release.domain.admission.AdmissionDecision;
 import com.sf.release.domain.approval.ApprovalRole;
 import com.sf.release.domain.audit.AuditAction;
 import com.sf.release.domain.matrix.SubsystemRole;
+import com.sf.release.domain.pipeline.BatchOrder;
+import com.sf.release.domain.pipeline.InstanceStatus;
+import com.sf.release.domain.pipeline.NodeStatus;
+import com.sf.release.domain.pipeline.NodeTask;
+import com.sf.release.domain.pipeline.NodeType;
+import com.sf.release.domain.pipeline.PipelineFactory;
+import com.sf.release.domain.pipeline.PipelineInstance;
+import com.sf.release.domain.pipeline.PipelineNode;
+import com.sf.release.domain.pipeline.UnitPipelineConfig;
+import com.sf.release.domain.pipeline.port.PipelineRepository;
+import com.sf.release.domain.resource.EnvDe;
 import com.sf.release.domain.resource.UnitType;
 import com.sf.release.domain.task.ItemEvent;
 import com.sf.release.domain.task.ItemStatus;
 import com.sf.release.infra.repo.AdmissionSnapshotMapper;
+import com.sf.release.infra.repo.EnvDeMapper;
+import com.sf.release.infra.repo.NodeTaskMapper;
 import com.sf.release.infra.repo.ReleaseItemMapper;
 import com.sf.release.infra.repo.ReleaseOrderMapper;
 import com.sf.release.infra.repo.SubsystemRoleMapper;
 import com.sf.release.infra.repo.po.AdmissionSnapshotPO;
+import com.sf.release.infra.repo.po.EnvDePO;
+import com.sf.release.infra.repo.po.NodeTaskPO;
 import com.sf.release.infra.repo.po.ReleaseItemPO;
 import com.sf.release.infra.repo.po.ReleaseOrderPO;
 import com.sf.release.infra.security.CurrentUser;
@@ -80,6 +96,10 @@ public class SubmitProdService {
     private final ReviewService reviewService;
     private final AuditService audit;
     private final UnitAppService unitAppService;
+    private final PipelineRepository pipelineRepository;
+    private final NodeTaskMapper nodeTaskMapper;
+    private final EnvDeMapper envDeMapper;
+    private final PipelineConfigService pipelineConfigs;
 
     public SubmitProdService(ReleaseOrderMapper orderMapper,
                              ReleaseItemMapper itemMapper,
@@ -90,7 +110,11 @@ public class SubmitProdService {
                              ItemTransitions transitions,
                              ReviewService reviewService,
                              AuditService audit,
-                             UnitAppService unitAppService) {
+                             UnitAppService unitAppService,
+                             PipelineRepository pipelineRepository,
+                             NodeTaskMapper nodeTaskMapper,
+                             EnvDeMapper envDeMapper,
+                             PipelineConfigService pipelineConfigs) {
         this.orderMapper = orderMapper;
         this.itemMapper = itemMapper;
         this.snapshotMapper = snapshotMapper;
@@ -101,6 +125,10 @@ public class SubmitProdService {
         this.reviewService = reviewService;
         this.audit = audit;
         this.unitAppService = unitAppService;
+        this.pipelineRepository = pipelineRepository;
+        this.nodeTaskMapper = nodeTaskMapper;
+        this.envDeMapper = envDeMapper;
+        this.pipelineConfigs = pipelineConfigs;
     }
 
     /**
@@ -131,6 +159,10 @@ public class SubmitProdService {
         requireProductionConfigured(item);
         requireAdmitted(plan);
         requireCompleteMatrix(plan);
+        // Only after every admission/authorisation validation passed: a rejected submission must
+        // leave the instance untouched. Still inside this transaction, so a later write failing
+        // rolls the materialized tasks back with everything else.
+        materializeProductionTasks(item);
         writeOrder(order, plan);
         long snapshotId = writeSnapshot(order.getId(), item.getId(), plan, user.userId());
         applySubmit(item.getId(), plan.decision().requiredRoles());
@@ -185,6 +217,7 @@ public class SubmitProdService {
         requireProductionConfigured(item);
         requireAdmitted(plan);
         requireCompleteMatrix(plan);
+        materializeProductionTasks(item);
         applyTransition(item.getId(), ItemEvent.RESUBMIT);
         writeOrder(order, plan);
         long snapshotId = writeSnapshot(order.getId(), item.getId(), plan, user.userId());
@@ -397,6 +430,74 @@ public class SubmitProdService {
         if (UnitType.UNIT.name().equals(item.getType())) {
             unitAppService.assertProductionConfigured(unitIdOf(item));
         }
+    }
+
+    /**
+     * Fills in the production deploy tasks of the latest pipeline instance when the release was
+     * published before production was configured.
+     *
+     * <p><strong>Why this exists.</strong> 发起上线 no longer requires a production binding/DE, so
+     * publishing first creates a {@code PROD_DEPLOY} node with zero tasks. The online pipeline is
+     * otherwise pre-generated at publish time, and a node with zero tasks cannot pause at the
+     * production boundary — {@code ProdDeployNodeHandler.start} finds no batch and returns, leaving
+     * the instance unable to reach {@code PAUSED}/{@code PROD_DEPLOY} and therefore unable to
+     * execute. Submitting for production is the moment the configuration is guaranteed to exist,
+     * so the node's tasks are materialized here with the same construction publish uses (see
+     * {@link PipelineFactory#productionTasks}).
+     *
+     * <p><strong>No-op unless it is the exact gap.</strong> Only the latest instance's
+     * {@code PROD_DEPLOY} node that is still {@code PENDING} and has <em>zero</em> tasks is
+     * filled. Tasks already present are left alone (a resubmission must not duplicate them, and the
+     * table's unique key would reject a duplicate anyway); a node that is already running or
+     * finished, a missing node (not an online pipeline) and a terminal instance are left to the
+     * existing guards. A unit without production-family DEs produces no task; the caller has
+     * already refused that with 40011.
+     *
+     * <p><strong>Only a UNIT item.</strong> A second-party library has no production DE concept and
+     * its own submission rule, so its instance is never touched.
+     */
+    private void materializeProductionTasks(ReleaseItemPO item) {
+        if (!UnitType.UNIT.name().equals(item.getType())) {
+            return;
+        }
+        long itemId = item.getId() == null ? 0L : item.getId();
+        PipelineInstance instance = pipelineRepository.latestInstanceOf(itemId);
+        if (instance == null || isTerminal(instance.status())) {
+            return;
+        }
+        PipelineNode production = instance.node(NodeType.PROD_DEPLOY);
+        if (production == null || production.status() != NodeStatus.PENDING
+                || !production.tasks().isEmpty()) {
+            return;
+        }
+        long unitId = unitIdOf(item);
+        List<EnvDe> envDes = envDeMapper.selectList(Wrappers.<EnvDePO>lambdaQuery()
+                .eq(EnvDePO::getUnitId, unitId)
+                .orderByAsc(EnvDePO::getDeployBatchNo)
+                .orderByAsc(EnvDePO::getId))
+            .stream()
+            .map(EnvDePO::toDomain)
+            .toList();
+        // Same batch order a publish of this unit would use now (P6-C), so a materialized node is
+        // indistinguishable from one pre-generated at publish time.
+        UnitPipelineConfig config = pipelineConfigs.configOfUnit(unitId);
+        BatchOrder batchOrder = config == null ? BatchOrder.FORWARD : config.batchOrder();
+        List<NodeTask> tasks = PipelineFactory.productionTasks(envDes, batchOrder);
+        if (tasks.isEmpty()) {
+            // assertProductionConfigured guarantees a production DE; this is a defensive guard.
+            return;
+        }
+        for (NodeTask task : tasks) {
+            nodeTaskMapper.insert(NodeTaskPO.of(task, instance.id()));
+        }
+        log.info("production deploy tasks materialized at submit: itemId={}, unitId={},"
+            + " instanceId={}, tasks={}", itemId, unitId, instance.id(), tasks.size());
+    }
+
+    /** A finished instance is history: its rows are never repaired by a later submission. */
+    private static boolean isTerminal(InstanceStatus status) {
+        return status == InstanceStatus.DONE || status == InstanceStatus.FAILED
+            || status == InstanceStatus.CLOSED || status == InstanceStatus.TERMINATED;
     }
 
     /**

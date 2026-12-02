@@ -112,29 +112,13 @@ public final class PipelineFactory {
         List<EnvDe> des = envDes == null ? List.of() : List.copyOf(envDes);
 
         Instant now = Instant.now();
-        Comparator<EnvDe> deOrder = Comparator
-            .comparingInt(EnvDe::deployBatchNo)
-            .thenComparing(de -> de.id() == null ? 0L : de.id());
 
         List<EnvDe> testDes = des.stream()
             .filter(de -> de.envKind() == EnvKind.TEST)
-            .sorted(deOrder)
+            .sorted(deOrder())
             .toList();
         BatchOrder batchOrderOrDefault =
             batchOrder == null ? BatchOrder.FORWARD : batchOrder;
-        int maxBatch = des.stream()
-            .filter(PipelineFactory::isProductionFamily)
-            .mapToInt(EnvDe::deployBatchNo)
-            .max().orElse(0);
-        List<EnvDe> prodDes = des.stream()
-            .filter(PipelineFactory::isProductionFamily)
-            // Reverse numbering runs the highest original batch first; the pre-generation order
-            // follows the effective batch number so the persisted rows are already deterministic.
-            .sorted(batchOrderOrDefault == BatchOrder.REVERSE
-                ? Comparator.comparingInt((EnvDe de) -> reversedBatch(de, maxBatch))
-                    .thenComparing(de -> de.id() == null ? 0L : de.id())
-                : deOrder)
-            .toList();
 
         List<PipelineNode> nodes = new ArrayList<>(4);
         nodes.add(PipelineNode.pending(NodeType.BUILD, 0, List.of(
@@ -159,18 +143,51 @@ public final class PipelineFactory {
         }
         nodes.add(PipelineNode.pending(NodeType.VERIFY, 2, checkTasks));
 
-        List<NodeTask> prodTasks = new ArrayList<>(prodDes.size());
-        for (EnvDe de : prodDes) {
-            prodTasks.add(NodeTask.pending(NodeType.PROD_DEPLOY, TaskType.DEPLOY,
-                batchOrderOrDefault == BatchOrder.REVERSE
-                    ? reversedBatch(de, maxBatch) : de.deployBatchNo(),
-                targetId(de)));
-        }
+        List<NodeTask> prodTasks = productionTasks(des, batchOrderOrDefault);
         nodes.add(PipelineNode.pending(NodeType.PROD_DEPLOY, 3, prodTasks));
 
         return new PipelineInstance(null, order.id(), newPipelineNo(now),
             ExecType.ONLINE, TriggerType.INITIAL, NodeType.BUILD, InstanceStatus.PENDING,
             null, null, null, null, now, null, nodes);
+    }
+
+    /**
+     * The tasks of the {@code PROD_DEPLOY} node: one {@code DEPLOY} per production-family
+     * ({@code PROD}/{@code DR}/{@code BLUE}) DE, carrying the DE's {@code deploy_batch_no} (or its
+     * reversed number) and the DE id as {@code target_id}, ordered by batch then id so the serial
+     * deployment is deterministic (C14).
+     *
+     * <p><strong>One source of truth.</strong> {@link #createOnline} calls this when it
+     * pre-generates a pipeline at publish time, and {@code SubmitProdService} calls it to
+     * materialize a production node that was published before production was configured. The two
+     * paths must produce exactly the same rows, so the construction lives here only.
+     *
+     * @param envDes     the unit's DEs; non-production families are ignored
+     * @param batchOrder {@code null} means {@link BatchOrder#FORWARD}
+     */
+    public static List<NodeTask> productionTasks(List<EnvDe> envDes, BatchOrder batchOrder) {
+        List<EnvDe> des = envDes == null ? List.of() : envDes;
+        BatchOrder order = batchOrder == null ? BatchOrder.FORWARD : batchOrder;
+        int maxBatch = des.stream()
+            .filter(PipelineFactory::isProductionFamily)
+            .mapToInt(EnvDe::deployBatchNo)
+            .max().orElse(0);
+        List<EnvDe> prodDes = des.stream()
+            .filter(PipelineFactory::isProductionFamily)
+            // Reverse numbering runs the highest original batch first; the order follows the
+            // effective batch number so the persisted rows are already deterministic.
+            .sorted(order == BatchOrder.REVERSE
+                ? Comparator.comparingInt((EnvDe de) -> reversedBatch(de, maxBatch))
+                    .thenComparing(de -> de.id() == null ? 0L : de.id())
+                : deOrder())
+            .toList();
+        List<NodeTask> tasks = new ArrayList<>(prodDes.size());
+        for (EnvDe de : prodDes) {
+            tasks.add(NodeTask.pending(NodeType.PROD_DEPLOY, TaskType.DEPLOY,
+                order == BatchOrder.REVERSE ? reversedBatch(de, maxBatch) : de.deployBatchNo(),
+                targetId(de)));
+        }
+        return tasks;
     }
 
     /**
@@ -392,16 +409,13 @@ public final class PipelineFactory {
                 "the daily pipeline requires a UNIT item, got " + item.type());
         }
         Instant when = now == null ? Instant.now() : now;
-        Comparator<EnvDe> deOrder = Comparator
-            .comparingInt(EnvDe::deployBatchNo)
-            .thenComparing(de -> de.id() == null ? 0L : de.id());
         List<EnvDe> des = envDes == null ? List.<EnvDe>of() : List.copyOf(envDes);
         List<EnvDe> dailyDes = des.stream()
             .filter(de -> de.envKind() == EnvKind.DAILY)
-            .sorted(deOrder)
+            .sorted(deOrder())
             .toList();
         List<EnvDe> targets = dailyDes.isEmpty()
-            ? des.stream().filter(de -> de.envKind() == EnvKind.TEST).sorted(deOrder).toList()
+            ? des.stream().filter(de -> de.envKind() == EnvKind.TEST).sorted(deOrder()).toList()
             : dailyDes;
         if (targets.isEmpty()) {
             throw new IllegalArgumentException(
@@ -551,6 +565,12 @@ public final class PipelineFactory {
 
     /** Latest-attempt identity of one production deploy task. */
     private record DeployKey(int batchNo, long targetId) {
+    }
+
+    /** Deterministic DE order: batch number, then id (a pre-insert DE has no id yet). */
+    private static Comparator<EnvDe> deOrder() {
+        return Comparator.comparingInt(EnvDe::deployBatchNo)
+            .thenComparing(de -> de.id() == null ? 0L : de.id());
     }
 
     /** {@code PROD}, {@code DR} and {@code BLUE} DEs are deployed by the PROD_DEPLOY node. */

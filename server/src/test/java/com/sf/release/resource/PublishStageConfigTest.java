@@ -1,5 +1,6 @@
 package com.sf.release.resource;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.sf.release.application.DailyReleaseService;
 import com.sf.release.application.ItemAppService;
 import com.sf.release.application.ItemAppService.CreateItemCmd;
@@ -14,8 +15,15 @@ import com.sf.release.common.BizError;
 import com.sf.release.common.BizException;
 import com.sf.release.common.security.Permissions;
 import com.sf.release.domain.matrix.SubsystemRole;
+import com.sf.release.domain.pipeline.BatchOrder;
 import com.sf.release.domain.pipeline.ExecType;
+import com.sf.release.domain.pipeline.PipelineFactory;
+import com.sf.release.domain.pipeline.handler.ProdDeployNodeHandler;
 import com.sf.release.domain.pipeline.port.GitCommitProbe;
+import com.sf.release.domain.pipeline.port.PipelineRepository;
+import com.sf.release.domain.resource.EnvDe;
+import com.sf.release.infra.repo.EnvDeMapper;
+import com.sf.release.infra.repo.po.EnvDePO;
 import com.sf.release.infra.security.TestUserContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,6 +73,9 @@ class PublishStageConfigTest {
     @Autowired SubmitProdService submitProdService;
     @Autowired DailyReleaseService dailyService;
     @Autowired UnitAppService unitService;
+    @Autowired ProdDeployNodeHandler prodDeployHandler;
+    @Autowired PipelineRepository pipelineRepository;
+    @Autowired EnvDeMapper envDeMapper;
     @Autowired JdbcTemplate jdbc;
     @MockBean GitCommitProbe commitProbe;
 
@@ -213,6 +224,221 @@ class PublishStageConfigTest {
         assertThat(itemStatus(itemId)).isEqualTo("GATE_PENDING");
     }
 
+    /** The positive control of the precedence test: with production configured, 40002 answers. */
+    @Test
+    void a_fully_configured_unit_with_a_blocking_gate_is_refused_with_40002() {
+        long subsystemId = givenSubsystem("STAGE-PRECEDENCE-OK", "ONLINE");
+        long taskId = givenTask(subsystemId, "STAGE-PRECEDENCE-OK-TASK");
+        long unitId = givenUnit(subsystemId, "stage-precedence-ok-api");
+        bind(unitId, "BUILD", "P-BUILD");
+        bind(unitId, "TEST_DEPLOY", "P-TEST");
+        bind(unitId, "PROD_DEPLOY", "P-PROD");
+        addDe(unitId, "TEST", "stage-precedence-ok-sit");
+        addDe(unitId, "PROD", "stage-precedence-ok-prod");
+        long itemId = createItem(taskId, unitId);
+        givenGatePendingRelease(itemId, subsystemId, "FAIL", "S1", 2);
+
+        assertThatThrownBy(() -> submitProdService.submit(publishNoOf(itemId), planned(), OA))
+            .as("production is configured now, so the admission conflict is the answer")
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.GATE_BLOCKED);
+                assertThat(ex.getError().getCode()).isEqualTo(40002);
+            });
+        assertThat(count("admission_snapshot")).isZero();
+        assertThat(itemStatus(itemId)).isEqualTo("GATE_PENDING");
+    }
+
+    @Test
+    void resubmit_requires_the_production_configuration_too() {
+        long subsystemId = givenSubsystem("STAGE-RESUBMIT-CONFIG", "ONLINE");
+        long taskId = givenTask(subsystemId, "STAGE-RESUBMIT-CONFIG-TASK");
+        long unitId = givenUnit(subsystemId, "stage-resubmit-config-api");
+        bind(unitId, "BUILD", "P-BUILD");
+        bind(unitId, "TEST_DEPLOY", "P-TEST");
+        addDe(unitId, "TEST", "stage-resubmit-config-sit");
+        long itemId = createItem(taskId, unitId);
+        PublishResult published = publishService.publish(itemId);
+        long instanceId = instanceIdOf(published.pipelineNo());
+        jdbc.update("UPDATE release_item SET status = 'REJECTED' WHERE id = ?", itemId);
+
+        assertThatThrownBy(() -> submitProdService.resubmit(publishNoOf(itemId), planned(), OA))
+            .as("the resubmit path performs the same production-configuration check")
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.UNIT_NOT_CONFIGURED);
+                assertThat(ex.getError().getCode()).isEqualTo(UNIT_NOT_CONFIGURED_CODE);
+                assertThat(payload(ex)).containsEntry("missing", List.of("PROD_DEPLOY"));
+            });
+        assertThat(count("admission_snapshot")).isZero();
+        assertThat(itemStatus(itemId)).isEqualTo("REJECTED");
+        assertThat(productionTasks(instanceId)).isEmpty();
+    }
+
+    @Test
+    void a_library_submission_is_not_checked_for_production_configuration() {
+        long subsystemId = givenSubsystem("STAGE-LIB", "ONLINE");
+        long taskId = givenTask(subsystemId, "STAGE-LIB-TASK");
+        long libUnitId = givenLibUnit(subsystemId, "stage-lib-sdk");
+        bind(libUnitId, "BUILD", "P-LIB-BUILD");
+        long itemId = createItem(taskId, libUnitId);
+        givenGatePendingRelease(itemId, subsystemId, "PASS", "S3", 0);
+
+        // No PROD_DEPLOY binding and no production-family DE: a UNIT item would receive 40011.
+        var view = submitProdService.submit(publishNoOf(itemId), planned(), OA);
+
+        assertThat(view.snapshot()).isNotNull();
+        assertThat(count("admission_snapshot")).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------ materialize at submit
+
+    /**
+     * The regression this task exists for: a release published before production is configured
+     * must still reach the production boundary after production is added. Publishing pre-generates
+     * an empty {@code PROD_DEPLOY} node, so the tasks have to appear when the release is submitted;
+     * otherwise the handler finds no batch and the instance can never pause at {@code PROD_DEPLOY}.
+     */
+    @Test
+    void publishing_without_production_then_submitting_materializes_the_production_node() {
+        long subsystemId = givenSubsystem("STAGE-MATERIALIZE", "ONLINE");
+        long taskId = givenTask(subsystemId, "STAGE-MATERIALIZE-TASK");
+        long unitId = givenUnit(subsystemId, "stage-materialize-api");
+        bind(unitId, "BUILD", "P-BUILD");
+        bind(unitId, "TEST_DEPLOY", "P-TEST");
+        addDe(unitId, "TEST", "stage-materialize-sit");
+
+        long itemId = createItem(taskId, unitId);
+        PublishResult published = publishService.publish(itemId);
+        long instanceId = instanceIdOf(published.pipelineNo());
+        assertThat(productionTasks(instanceId))
+            .as("publish creates the PROD_DEPLOY node with no task while production is unset")
+            .isEmpty();
+
+        bind(unitId, "PROD_DEPLOY", "P-PROD");
+        long prodDe = addDe(unitId, "PROD", "stage-materialize-prod", 1);
+        long drDe = addDe(unitId, "DR", "stage-materialize-dr", 2);
+        givenGatePendingOnLatestOrder(itemId, subsystemId, "PASS", "S3", 0);
+
+        var view = submitProdService.submit(publishNoOf(itemId), planned(), OA);
+
+        assertThat(view.snapshot()).isNotNull();
+        assertThat(productionTasks(instanceId))
+            .as("submit fills the same rows a publish with production configured would generate")
+            .containsExactly(prodDe + ":1", drDe + ":2");
+
+        // Drive the real production handler with the same fixture the handler tests use: the
+        // earlier nodes already succeeded and the instance is about to run PROD_DEPLOY. Before the
+        // fix the node had no task, so the handler found no batch and returned without pausing.
+        intoProductionReady(instanceId);
+        prodDeployHandler.start(pipelineRepository.loadInstance(instanceId));
+
+        assertThat(instanceStatus(instanceId))
+            .as("the instance must stop at the production boundary, not run through it")
+            .isEqualTo("PAUSED");
+        assertThat(currentNode(instanceId)).isEqualTo("PROD_DEPLOY");
+        assertThat(nodeStatus(instanceId, "PROD_DEPLOY")).isEqualTo("RUNNING");
+        assertThat(statusReason(instanceId)).contains("等待「执行生产」");
+        assertThat(productionTasks(instanceId)).containsExactly(prodDe + ":1", drDe + ":2");
+    }
+
+    @Test
+    void resubmitting_does_not_duplicate_the_materialized_production_tasks() {
+        long subsystemId = givenSubsystem("STAGE-MATERIALIZE-TWICE", "ONLINE");
+        long taskId = givenTask(subsystemId, "STAGE-MATERIALIZE-TWICE-TASK");
+        long unitId = givenUnit(subsystemId, "stage-materialize-twice-api");
+        bind(unitId, "BUILD", "P-BUILD");
+        bind(unitId, "TEST_DEPLOY", "P-TEST");
+        addDe(unitId, "TEST", "stage-materialize-twice-sit");
+        long itemId = createItem(taskId, unitId);
+        PublishResult published = publishService.publish(itemId);
+        long instanceId = instanceIdOf(published.pipelineNo());
+        bind(unitId, "PROD_DEPLOY", "P-PROD");
+        addDe(unitId, "PROD", "stage-materialize-twice-prod", 1);
+        givenGatePendingOnLatestOrder(itemId, subsystemId, "PASS", "S3", 0);
+
+        submitProdService.submit(publishNoOf(itemId), planned(), OA);
+        List<String> afterSubmit = productionTasks(instanceId);
+        long taskRowsAfterSubmit = count("node_task");
+
+        // The second write path: a rejected release is resubmitted and runs the materialization
+        // again. The node already has its tasks, so it must be a no-op.
+        jdbc.update("UPDATE release_item SET status = 'REJECTED' WHERE id = ?", itemId);
+        submitProdService.resubmit(publishNoOf(itemId), planned(), OA);
+
+        assertThat(productionTasks(instanceId)).containsExactlyElementsOf(afterSubmit);
+        assertThat(count("node_task"))
+            .as("a resubmit must not duplicate the production deploy tasks")
+            .isEqualTo(taskRowsAfterSubmit);
+    }
+
+    @Test
+    void an_admission_rejected_submit_does_not_materialize_production_tasks() {
+        long subsystemId = givenSubsystem("STAGE-MATERIALIZE-BLOCKED", "ONLINE");
+        long taskId = givenTask(subsystemId, "STAGE-MATERIALIZE-BLOCKED-TASK");
+        long unitId = givenUnit(subsystemId, "stage-materialize-blocked-api");
+        bind(unitId, "BUILD", "P-BUILD");
+        bind(unitId, "TEST_DEPLOY", "P-TEST");
+        addDe(unitId, "TEST", "stage-materialize-blocked-sit");
+        long itemId = createItem(taskId, unitId);
+        PublishResult published = publishService.publish(itemId);
+        long instanceId = instanceIdOf(published.pipelineNo());
+
+        // The configuration exists, so the 40011 check passes; the admission gate still blocks.
+        bind(unitId, "PROD_DEPLOY", "P-PROD");
+        addDe(unitId, "PROD", "stage-materialize-blocked-prod", 1);
+        givenGatePendingOnLatestOrder(itemId, subsystemId, "FAIL", "S1", 2);
+
+        assertThatThrownBy(() -> submitProdService.submit(publishNoOf(itemId), planned(), OA))
+            .isInstanceOfSatisfying(BizException.class, ex ->
+                assertThat(ex.getError()).isEqualTo(BizError.GATE_BLOCKED));
+
+        assertThat(productionTasks(instanceId))
+            .as("a rejected submission must leave the instance untouched")
+            .isEmpty();
+        assertThat(count("admission_snapshot")).isZero();
+        assertThat(itemStatus(itemId)).isEqualTo("GATE_PENDING");
+    }
+
+    @Test
+    void production_tasks_are_unchanged_when_production_was_configured_at_publish() {
+        long subsystemId = givenSubsystem("STAGE-MATERIALIZE-NATIVE", "ONLINE");
+        long taskId = givenTask(subsystemId, "STAGE-MATERIALIZE-NATIVE-TASK");
+        long unitId = givenUnit(subsystemId, "stage-materialize-native-api");
+        bind(unitId, "BUILD", "P-BUILD");
+        bind(unitId, "TEST_DEPLOY", "P-TEST");
+        bind(unitId, "PROD_DEPLOY", "P-PROD");
+        addDe(unitId, "TEST", "stage-materialize-native-sit");
+        long prodDe = addDe(unitId, "PROD", "stage-materialize-native-prod", 1);
+        long blueDe = addDe(unitId, "BLUE", "stage-materialize-native-blue", 1);
+        long drDe = addDe(unitId, "DR", "stage-materialize-native-dr", 2);
+        long itemId = createItem(taskId, unitId);
+
+        PublishResult published = publishService.publish(itemId);
+        long instanceId = instanceIdOf(published.pipelineNo());
+        List<String> publishedTasks = productionTasks(instanceId);
+        assertThat(publishedTasks)
+            .as("the publish path still pre-generates the production node (C14 order)")
+            .containsExactly(prodDe + ":1", blueDe + ":1", drDe + ":2");
+
+        // The same rows the shared factory produces for this unit, in the same order.
+        List<EnvDe> envDes = envDeMapper.selectList(Wrappers.<EnvDePO>lambdaQuery()
+                .eq(EnvDePO::getUnitId, unitId))
+            .stream()
+            .map(EnvDePO::toDomain)
+            .toList();
+        assertThat(publishedTasks).containsExactlyElementsOf(
+            PipelineFactory.productionTasks(envDes, BatchOrder.FORWARD).stream()
+                .map(task -> task.targetId() + ":" + task.batchNo())
+                .toList());
+
+        // Submitting an instance that already carries its tasks changes nothing.
+        long taskRows = count("node_task");
+        givenGatePendingOnLatestOrder(itemId, subsystemId, "PASS", "S3", 0);
+        submitProdService.submit(publishNoOf(itemId), planned(), OA);
+
+        assertThat(productionTasks(instanceId)).containsExactlyElementsOf(publishedTasks);
+        assertThat(count("node_task")).isEqualTo(taskRows);
+    }
+
     // ------------------------------------------------------------------ 日常发布: its own binding/DE
 
     @Test
@@ -299,12 +525,22 @@ class PublishStageConfigTest {
         return unitService.create(new CreateCmd(subsystemId, name, OWNER));
     }
 
+    /** A second-party library unit: it carries artifact coordinates and has no DEs. */
+    private long givenLibUnit(long subsystemId, String name) {
+        return unitService.create(new CreateCmd(subsystemId, name, "LIB", null, OWNER, null, null,
+            null, null, null, null, null, null, null, "com.example", name));
+    }
+
     private void bind(long unitId, String kind, String taskId) {
         unitService.bindCodingTasks(unitId, List.of(new BindingCmd(kind, taskId)));
     }
 
-    private void addDe(long unitId, String kind, String deName) {
-        unitService.addEnvDe(unitId, new EnvDeCmd(kind, deName));
+    private long addDe(long unitId, String kind, String deName) {
+        return unitService.addEnvDe(unitId, new EnvDeCmd(kind, deName));
+    }
+
+    private long addDe(long unitId, String kind, String deName, int batchNo) {
+        return unitService.addEnvDe(unitId, new EnvDeCmd(kind, deName, batchNo));
     }
 
     private long createItem(long taskId, long unitId) {
@@ -328,14 +564,44 @@ class PublishStageConfigTest {
                 + " VALUES (?, ?, 'ONLINE', 'INITIAL', 'VERIFY', 'RUNNING', 'sha256:stage',"
                 + " '0123456789abcdef0123456789abcdef01234567', NOW(3), NOW(3))",
             orderId, "PL-STAGE-" + itemId);
+        givenGatePendingOnLatestOrder(itemId, subsystemId, checkStatus, severity, issues);
+    }
+
+    /**
+     * Puts an already-published release into the state the gate hands over: {@code GATE_PENDING}
+     * with a passing/blocking check row on its latest order and a complete duty matrix. Used by the
+     * materialization tests, whose instance is the real one published above.
+     */
+    private void givenGatePendingOnLatestOrder(long itemId, long subsystemId, String checkStatus,
+                                               String severity, int issues) {
         jdbc.update("UPDATE release_item SET status = 'GATE_PENDING', gate_status = 'CHECK_PASS',"
             + " test_status = 'TEST_PASS', last_test_pass_by = 'stage-tester',"
             + " last_test_pass_at = NOW(3) WHERE id = ?", itemId);
+        Long orderId = jdbc.queryForObject("SELECT id FROM release_order WHERE item_id = ?"
+            + " ORDER BY id DESC LIMIT 1", Long.class, itemId);
         jdbc.update("INSERT INTO gate_check (item_id, order_id, check_kind, stage, status, severity,"
                 + " issues, attempt, created_at, updated_at)"
                 + " VALUES (?, ?, 'SONAR', 'IMAGE', ?, ?, ?, 1, NOW(3), NOW(3))",
             itemId, orderId, checkStatus, severity, issues);
         givenCompleteMatrix(subsystemId);
+    }
+
+    /**
+     * Moves a freshly published instance to "the earlier nodes succeeded, {@code PROD_DEPLOY} is
+     * about to run": the same hand-built state the production handler tests use, so calling the
+     * real handler is the exact step the pipeline would take on entering the node.
+     */
+    private void intoProductionReady(long instanceId) {
+        jdbc.update("UPDATE pipeline_instance SET status = 'RUNNING', current_node = 'PROD_DEPLOY',"
+            + " image_digest = 'sha256:stage', start_at = NOW(3) WHERE id = ?", instanceId);
+        jdbc.update("UPDATE pipeline_node SET status = 'SUCCESS', started_at = NOW(3),"
+            + " finished_at = NOW(3) WHERE instance_id = ? AND node_type IN"
+            + " ('BUILD', 'TEST_DEPLOY', 'VERIFY')", instanceId);
+        jdbc.update("UPDATE pipeline_node SET status = 'RUNNING', started_at = NOW(3)"
+            + " WHERE instance_id = ? AND node_type = 'PROD_DEPLOY'", instanceId);
+        jdbc.update("UPDATE node_task SET status = 'SUCCESS', started_at = NOW(3),"
+            + " finished_at = NOW(3) WHERE instance_id = ? AND node_type IN"
+            + " ('BUILD', 'TEST_DEPLOY', 'VERIFY')", instanceId);
     }
 
     /** One holder per nine roles: the completeness gate is not the variable of these tests. */
@@ -357,6 +623,40 @@ class PublishStageConfigTest {
     private String publishNoOf(long itemId) {
         return jdbc.queryForObject("SELECT publish_no FROM release_order WHERE item_id = ?",
             String.class, itemId);
+    }
+
+    private long instanceIdOf(String pipelineNo) {
+        Long id = jdbc.queryForObject("SELECT id FROM pipeline_instance WHERE pipeline_no = ?",
+            Long.class, pipelineNo);
+        return id == null ? 0L : id;
+    }
+
+    /** The production deploy tasks as {@code targetId:batchNo}, in the handler's batch order. */
+    private List<String> productionTasks(long instanceId) {
+        return jdbc.queryForList(
+            "SELECT CONCAT(target_id, ':', batch_no) FROM node_task WHERE instance_id = ?"
+                + " AND node_type = 'PROD_DEPLOY' ORDER BY batch_no, target_id",
+            String.class, instanceId);
+    }
+
+    private String instanceStatus(long instanceId) {
+        return jdbc.queryForObject("SELECT status FROM pipeline_instance WHERE id = ?",
+            String.class, instanceId);
+    }
+
+    private String currentNode(long instanceId) {
+        return jdbc.queryForObject("SELECT current_node FROM pipeline_instance WHERE id = ?",
+            String.class, instanceId);
+    }
+
+    private String statusReason(long instanceId) {
+        return jdbc.queryForObject("SELECT status_reason FROM pipeline_instance WHERE id = ?",
+            String.class, instanceId);
+    }
+
+    private String nodeStatus(long instanceId, String nodeType) {
+        return jdbc.queryForObject("SELECT status FROM pipeline_node WHERE instance_id = ?"
+            + " AND node_type = ?", String.class, instanceId, nodeType);
     }
 
     private String itemStatus(long itemId) {
