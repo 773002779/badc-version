@@ -82,15 +82,17 @@ public class SubsystemAppService {
     private final AppUserRepository appUserRepository;
     private final DictAppService dictService;
     private final AuditService audit;
+    private final SubsystemLifecycleService lifecycle;
 
     public SubsystemAppService(SubsystemMapper subsystemMapper, SubsystemRoleMapper roleMapper,
                                AppUserRepository appUserRepository, DictAppService dictService,
-                               AuditService audit) {
+                               AuditService audit, SubsystemLifecycleService lifecycle) {
         this.subsystemMapper = subsystemMapper;
         this.roleMapper = roleMapper;
         this.appUserRepository = appUserRepository;
         this.dictService = dictService;
         this.audit = audit;
+        this.lifecycle = lifecycle;
     }
 
     /** Creates a {@code DRAFT} subsystem (not yet online) and returns its id. */
@@ -182,6 +184,7 @@ public class SubsystemAppService {
             throw new BizException(BizError.PARAM_INVALID, "更新参数不能为空");
         }
         Subsystem existing = load(id);
+        lifecycle.assertSystemEditable(id);
         String name = requireName(cmd.name());
         requireNameAvailable(name, id);
         String ownerId = requireActiveEmployee(cmd.ownerId(), "ownerId", "负责人");
@@ -243,6 +246,7 @@ public class SubsystemAppService {
     @Transactional
     public void updateLevel(long id, String level) {
         Subsystem existing = load(id);
+        lifecycle.assertSystemEditable(id);
         String normalized = requireLevel(level);
         if (normalized.equals(existing.level())) {
             return;

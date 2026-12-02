@@ -324,7 +324,9 @@ public class WindowService {
      * @return the stored window and the warnings (short/long slots) the page shows
      * @throws BizException 40000 for a bad scope, a missing subsystem/unit, a bad zone, a rule with
      *                      equal start and end, overlapping rules of one weekday, or two exceptions
-     *                      on the same date
+     *                      on the same date; 40001 when the subsystem window belongs to an
+     *                      {@code OFFLINE} system; 40009 when the target is outside the caller's
+     *                      data scope
      */
     @Transactional
     public SaveResult save(SaveCommand command) {
@@ -335,6 +337,11 @@ public class WindowService {
         WindowScope scope = parseScope(command.scope());
         long scopeId = requireScopeId(scope, command.scopeId());
         assertSaveInScope(scope, scopeId);
+        if (scope == WindowScope.SUBSYSTEM && lifecycle != null) {
+            // An OFFLINE system freezes its own window (40001). The UNIT scope is deliberately not
+            // checked here: units already pass the unit lifecycle guard (assertUnitsWritable).
+            lifecycle.assertSystemEditable(scopeId);
+        }
         return doSave(scope, scopeId, command);
     }
 

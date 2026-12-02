@@ -8,7 +8,6 @@ import {
   deleteUnit,
   getCapabilities,
   getLibDependents,
-  getMe,
   getPipelineConfig,
   getSubsystem,
   getUnit,
@@ -168,12 +167,13 @@ const optionLabel = (job: CodingJobView) => (job.name ? `${job.name} · ${job.ta
 
 // ---- pipeline configuration (P6-C) -----------------------------------------
 // The unit-level safe subset of GAP-09 (design §4): environment checks, build/deploy timeouts and the
-// batch order. Both endpoints require `setting:manage`, so a non-manage caller gets the read-only
-// branch with the reason and never calls them (the API rejects it with 40009) — the same pattern as
-// the settings page's blocks. `configured:false` means the unit never saved a row, so the form starts
-// on the documented defaults and the page says so.
+// batch order. The pane follows the same `canManageUnits` capability as the edit/delete buttons: the
+// four operations matrix roles maintain it and platform ADMIN does not. A caller without it gets the
+// neutral read-only branch and never calls the endpoint (the save would be 40009). The platform
+// `setting:manage` permission no longer gates unit writes. `configured:false` means the unit never
+// saved a row, so the form starts on the documented defaults and the page says so.
 const pipelineView = ref<PipelineConfigView | null>(null)
-const pipelineCanManage = ref(false)
+const pipelineCanManage = computed(() => canManageUnits.value)
 const pipelineLoading = ref(false)
 const pipelineError = ref<string | null>(null)
 const pipelineSaving = ref(false)
@@ -197,7 +197,7 @@ const DEPLOY_LIMITS = { min: 1, max: 120 }
 
 const pipelineSubtitle = computed(() => {
   if (pipelineLoading.value) return '读取中…'
-  if (!pipelineCanManage.value) return '仅平台管理员可见'
+  if (!pipelineCanManage.value) return '只读'
   const view = pipelineView.value
   if (!view || !view.configured) return '当前为默认配置'
   const state = isLib.value
@@ -226,10 +226,16 @@ async function loadPipeline() {
   pipelineLoading.value = true
   pipelineError.value = null
   try {
-    const me = await getMe()
-    pipelineCanManage.value = me.perms.includes('setting:manage')
+    // The capabilities call may still be in flight when the page mounts, so resolve it here when
+    // needed: the pane must not be driven by the platform `setting:manage` permission any more.
+    if (!caps.value) {
+      const current = unit.value ?? (await getUnit(id))
+      if (current.subsystemId) {
+        caps.value = await getCapabilities(current.subsystemId).catch(() => null)
+      }
+    }
     if (!pipelineCanManage.value) {
-      // No permission means no read either: the endpoint rejects it with 40009, so do not call it.
+      // No unit-management authority: do not call the endpoint, show the neutral read-only branch.
       pipelineView.value = null
       return
     }
@@ -948,10 +954,9 @@ async function submitDe() {
           />
 
           <div v-if="!pipelineLoading && !pipelineCanManage" class="restricted">
-            <span class="strong">需要平台管理员权限</span>
+            <span class="strong">只读</span>
             <span class="weak small">
-              流水线配置决定该单元的检查、超时与批次顺序，只有具备 <code class="mono">setting:manage</code>
-              的账号可以查看和修改；当前账号无权读取该配置。
+              流水线配置由本系统的运维角色维护；当前账号无维护权限，面板为只读。
             </span>
           </div>
 

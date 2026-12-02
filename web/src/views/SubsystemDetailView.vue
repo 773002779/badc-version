@@ -890,7 +890,7 @@ async function submit() {
               </KeyValue>
               <KeyValue label="描述" :value="subsystem?.description" />
               <p v-if="!canEditBaseInfo" class="weak small" style="margin: 12px 0 0">
-                编辑基础信息需要本系统的主运维或运维组长权限。
+                编辑基础信息需要本系统的运维组长（OPS_MASTER）权限。
               </p>
             </DataSection>
 

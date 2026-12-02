@@ -29,7 +29,7 @@ export type SubsystemStatus = 'DRAFT' | 'ONLINE' | 'OFFLINE'
 /**
  * The caller's capabilities on one subsystem (`GET /subsystems/{id}/capabilities`). The workspace
  * uses it to show the right edit entries: `editableRoles` wins over `selfRoles` when a role is in
- * both, base info is 主运维/运维组长 only, and `ADMIN` is not admitted to base info or level.
+ * both, base info is 运维组长（OPS_MASTER）only, and `ADMIN` is not admitted to base info or level.
  * The lifecycle flags are answered from the system's state on the server, so the page never probes
  * an action by causing an error: `canOnline` = 主运维 on a `DRAFT` system, `canOffline` = 运维组长
  * on an `ONLINE` system, and `canManageUnits` = an operations role on a system that is not

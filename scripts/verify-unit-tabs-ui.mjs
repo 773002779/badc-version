@@ -8,6 +8,8 @@
 //     `?tab=` in sync;
 //   * 概述 carries neither 发版窗口 nor 发布前置条件;
 //   * 应用配置 / 部署配置 are placeholders (`二期实现`);
+//   * 流水线配置 is editable (save action) for a matrix ops member (lc-primary, PRIMARY_OPS) and
+//     read-only with a neutral message for platform ADMIN (lc-admin, no matrix row);
 //   * 流水线配置 shows the CODING binding fields plus the build timeout and batch-order controls;
 //   * a matrix ops member (lc-primary, PRIMARY_OPS) sees 编辑/删除, while platform ADMIN
 //     (lc-admin, no matrix row) sees neither;
@@ -154,9 +156,16 @@ async function visibleActions(page) {
   })
 }
 
+/** Whether the 流水线配置 pane offers its save action (i.e. the caller may maintain units). */
+async function pipelineEditable(page) {
+  return page.evaluate(() => {
+    const button = document.querySelector('.unit-pipeline .pipeline-save')
+    return Boolean(button && button.getBoundingClientRect().width > 0)
+  })
+}
+
 /** Clicks an active tab by its exact label and returns the resulting `?tab=` value. */
-async function clickTab(page, label) {
-  const clicked = await page.evaluate((label) => {
+async function clickTab(page, label) {  const clicked = await page.evaluate((label) => {
     const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
     const tab = Array.from(document.querySelectorAll('.unit-tabs .el-tabs__item')).find(
       (n) => clean(n.textContent) === label && n.getBoundingClientRect().width > 0
@@ -283,12 +292,10 @@ try {
     }
 
     // ------------------------------------------------ tab switches keep ?tab= in sync
-    // Pipeline content is read as lc-admin: the unit page still gates its pipeline-config block
-    // on the platform `setting:manage` permission even though the API now admits matrix ops
-    // (Task 6). That stale frontend gate is a known defect; this task must not patch the app, so
-    // the block itself is exercised with the account that can currently see it. The matrix ops
-    // account's edit/delete visibility is asserted separately below.
-    await setUser(page, ADMIN)
+    // The pipeline pane follows the unit's `canManageUnits` capability (the four operations matrix
+    // roles), not the platform `setting:manage` permission. A matrix ops member must get the
+    // editable pane; platform ADMIN (no matrix row) must get the neutral read-only block.
+    await setUser(page, WRITER)
     await open(page, `/units/${UNIT}?tab=pipeline`, theme)
     await page.waitForSelector('.unit-tabs', { timeout: 20000 })
     await sleep(700)
@@ -296,6 +303,11 @@ try {
     const pipelineTab = await page.evaluate(() => new URLSearchParams(location.search).get('tab'))
     const pipelineSynced = await waitTab(page, 'pipeline')
     expect(pipelineTab === 'pipeline' && pipelineSynced, `流水线配置 tab query (${pipelineTab})`)
+    const writerPipelineEditable = await pipelineEditable(page)
+    expect(
+      writerPipelineEditable,
+      `a matrix ops member (${WRITER}) should be able to edit 流水线配置`
+    )
     expect(
       pipelineText.includes('CODING 任务绑定'),
       `流水线配置 misses the CODING binding block (${pipelineText.slice(0, 160)})`
@@ -309,6 +321,23 @@ try {
     expect(
       pipelineText.includes('构建超时') && pipelineText.includes('批次顺序'),
       `流水线配置 misses timeout/batch controls (${pipelineText.slice(0, 200)})`
+    )
+
+    // Platform ADMIN does not maintain units after Task 6: the pane must be read-only, and the old
+    // "需要平台管理员权限" copy must be gone (it was backwards).
+    await setUser(page, ADMIN)
+    await open(page, `/units/${UNIT}?tab=pipeline`, theme)
+    await page.waitForSelector('.unit-tabs', { timeout: 20000 })
+    await sleep(700)
+    const adminPipelineEditable = await pipelineEditable(page)
+    const adminPipelineText = await activePaneText(page)
+    expect(
+      !adminPipelineEditable,
+      `platform ADMIN (no matrix row) must not edit 流水线配置 (save button visible)`
+    )
+    expect(
+      adminPipelineText.includes('只读') && !adminPipelineText.includes('需要平台管理员权限'),
+      `ADMIN pipeline pane should show a neutral read-only block (${adminPipelineText.slice(0, 200)})`
     )
 
     const appTab = await clickTab(page, '应用配置')
@@ -392,7 +421,8 @@ try {
       `unit-tabs-${theme}: tabs=${labels.join('/')} overviewClean=` +
         `${!overviewText.includes('发版窗口') && !overviewText.includes('发布前置条件')} ` +
         `pipeline=${pipelineText.includes('CODING 任务绑定')}/${pipelineText.includes('构建超时')}/` +
-        `${pipelineText.includes('批次顺序')} placeholders=` +
+        `${pipelineText.includes('批次顺序')} pipelineEditable=` +
+        `${writerPipelineEditable}/${!adminPipelineEditable} placeholders=` +
         `${appText.includes('二期实现')}/${deployText.includes('二期实现')} ` +
         `writer=${writerActions.includes('编辑')}/${writerActions.includes('删除')} ` +
         `admin=${adminActions.includes('编辑')}/${adminActions.includes('删除')} ` +

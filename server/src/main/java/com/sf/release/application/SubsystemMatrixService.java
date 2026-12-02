@@ -94,11 +94,13 @@ public class SubsystemMatrixService {
     private final AuditService audit;
     private final SubsystemAuthority authority;
     private final NotificationService notifications;
+    private final SubsystemLifecycleService lifecycle;
 
     public SubsystemMatrixService(SubsystemMapper subsystemMapper, DeployUnitMapper unitMapper,
                                   SubsystemRoleMapper roleMapper, AppUserRepository users,
                                   AuditService audit, SubsystemAuthority authority,
-                                  NotificationService notifications) {
+                                  NotificationService notifications,
+                                  SubsystemLifecycleService lifecycle) {
         this.subsystemMapper = subsystemMapper;
         this.unitMapper = unitMapper;
         this.roleMapper = roleMapper;
@@ -106,6 +108,7 @@ public class SubsystemMatrixService {
         this.audit = audit;
         this.authority = authority;
         this.notifications = notifications;
+        this.lifecycle = lifecycle;
     }
 
     /** One matrix row as the page shows it: persisted role name + Chinese label + member name. */
@@ -152,7 +155,8 @@ public class SubsystemMatrixService {
      *             matrix, {@code null} is a 40000 (an omitted body must never wipe data)
      * @return the saved matrix (same shape as {@link #view})
      * @throws BizException 40000 a null row set, unknown subsystem/role/user, a duplicate pair or a
-     *                      blank member; 40002 more than one {@code PRIMARY_OPS}; 40009 no data scope
+     *                      blank member; 40002 more than one {@code PRIMARY_OPS}; 40009 no data
+     *                      scope; 40001 the system is {@code OFFLINE} (matrix frozen)
      */
     @Transactional
     public List<MatrixRow> save(long subsystemId, List<Row> rows) {
@@ -162,6 +166,9 @@ public class SubsystemMatrixService {
         }
         SubsystemPO subsystem = requireSubsystemForUpdate(subsystemId);
         assertInScope(subsystemId);
+        // An OFFLINE system freezes its duty matrix too: the caller may hold the role, but the
+        // system is terminal and read-only (40001, not 40009).
+        lifecycle.assertSystemEditable(subsystemId);
         List<SubsystemRolePO> current = roleMapper.selectBySubsystem(subsystemId);
         List<SubsystemRolePO> replacements = validate(subsystemId, rows);
         Map<SubsystemRole, Set<String>> before = byRole(current);
@@ -213,7 +220,8 @@ public class SubsystemMatrixService {
      * @return the complete saved matrix (same shape as {@link #view})
      * @throws BizException 40000 a null role, a null set, a blank member, a self-appointment, a
      *                      self-handover violation, an invalid/inactive/duplicate member; 40002
-     *                      more than one {@code PRIMARY_OPS}; 40009 no authority for the role
+     *                      more than one {@code PRIMARY_OPS}; 40009 no authority for the role;
+     *                      40001 the system is {@code OFFLINE} (matrix frozen)
      */
     @Transactional
     public List<MatrixRow> saveRole(long subsystemId, SubsystemRole role, List<String> userIds) {
@@ -247,6 +255,9 @@ public class SubsystemMatrixService {
         if (mode == SubsystemAuthority.RoleMode.READ) {
             throw forbiddenRole(subsystemId, role);
         }
+        // An OFFLINE system freezes its duty matrix (40001): state first once the caller's role is
+        // known to admit the action, so an unauthorised caller still sees 40009.
+        lifecycle.assertSystemEditable(subsystemId);
 
         List<SubsystemRolePO> current = roleMapper.selectBySubsystem(subsystemId);
         Set<String> before = userIdsOf(current, role);

@@ -131,6 +131,26 @@ public class SubsystemLifecycleService {
         }
     }
 
+    /**
+     * Refuses a system-level edit of an {@code OFFLINE} system (40001): base info, level, the
+     * subsystem release window and the duty matrix all freeze once the system is offline.
+     *
+     * <p>This is a <strong>state restriction, not a permission gap</strong>: the caller's matrix
+     * role is expected to have passed its own check already (the controller applies it before this
+     * guard on the HTTP paths). An {@code OFFLINE} system is terminal and read-only, so the answer
+     * is {@link BizError#STATE_NOT_ALLOWED} rather than {@code FORBIDDEN}; {@code DRAFT} and
+     * {@code ONLINE} pass unchanged.
+     *
+     * @throws BizException 40000 the system does not exist, 40001 it is {@code OFFLINE}
+     */
+    public void assertSystemEditable(long subsystemId) {
+        if (statusOf(subsystemId) == SubsystemStatus.OFFLINE) {
+            throw new BizException(BizError.STATE_NOT_ALLOWED,
+                "系统已下线，系统信息只读",
+                Map.of("subsystemId", subsystemId, "status", SubsystemStatus.OFFLINE.name()));
+        }
+    }
+
     /** Role-only: the caller holds {@code PRIMARY_OPS} on the system (40009 otherwise). */
     public void assertCanOnline(long subsystemId) {
         authority.assertCanOnline(subsystemId);
