@@ -1889,3 +1889,73 @@ GAP-12 / J7 的前端是设置页的**第四块**「审批时效」：一个开�
   分区时加载，其他分区不触发。
 - 部署单元创建/编辑未下放给主运维/运维组长，仍为 `setting:manage`；单元页「新建」按钮不做权限隐藏。
 - 人员变更只通知、不阻塞，没有审批/同意/拒绝状态。
+
+## 33. 切片 ⑦ · 系统上下线、未上线提示与单元五页签（2026-12-03）
+
+契约见 `docs/superpowers/specs/2026-12-01-system-lifecycle-gates-unit-layout-design.md`，后端落点见技术方案 §8.29。
+
+### 33.1 系统列表
+
+- 状态筛选：全部（清空）/ 未上线 / 已上线 / 已下线，查询参数 `status=DRAFT|ONLINE|OFFLINE`。
+- 状态列沿用 `StatusDot`，三态文案来自 `utils/format.ts`：`DRAFT 未上线` / `ONLINE 已上线` / `OFFLINE 已下线`。
+- 行内不加「上线/下线」快捷操作；新建按钮仍只按 `system:create` 显示。
+
+### 33.2 系统工作台（`/subsystems/:id`）
+
+- 页头状态徽标（`.head-badge`）直接显示系统三态；按钮全部来自 capabilities：
+  `canOnline → 上线`、`canOffline → 下线`（danger plain）、`canEditBaseInfo → 编辑`。
+- 上线二次确认：「上线后窗口、封板、测试与安全检查将开始阻塞，确认上线？」；成功后刷新工作台。
+- 下线二次确认：「下线后该系统全部流水线动作冻结，且不可重新上线。确认下线？」；服务端 40002 在途提示
+  用 `ApiError.message` 原文展示。
+- 概览删除「矩阵缺位 / 九角色齐全」整块；发版窗口保持只读并标注「在职责矩阵配置」。
+- 「编辑系统属性」弹窗只保留部署环境、业务线与 CODING 项目，不再有状态与级别字段。
+- 部署单元分区的新建弹窗可折叠设置「发版窗口」：启用开关 + 周一至周日 + 起止时间；关闭时完全不传
+  `window`（继承系统），开启但无完整规则时阻止提交并提示「至少一条窗口规则，或关闭单独设置」。
+
+### 33.3 门禁仅提示（advisory）
+
+- `ReleaseView` 在 `detail.advisory` 为 true 时显示 info 横幅「系统未上线：窗口、封板、测试与安全检查
+  仅提示，不阻塞发布」；`AdmissionPanel` 按 `snapshot.advisory`、`VerifyPanel` 按 `gate.advisory` 显示同文。
+- 失败检查、测试结论、门禁状态仍按真实值渲染（失败色不改成成功），横幅只解释阻塞语义。
+
+### 33.4 部署单元详情五页签
+
+- 路由 `/units/:id?tab=overview|pipeline|app|deploy|audit`，默认 `overview`；页签切换用
+  `router.replace` 同步 `?tab=`，非法值回落到 `overview`。
+- 概述：基本信息、二方库制品坐标/依赖单元、环境 DE、最近发布摘要；不再有发版窗口与「发布前置条件」。
+- 流水线配置：CODING 任务绑定（构建/测试/生产/日常，二方库为构建/入库）+ 环境级检查、构建/部署超时、
+  批次顺序。
+- 应用配置 / 部署配置：`EmptyState` 占位，`hint="二期实现"`。
+- 操作日志：既有单元审计。
+- 页头「编辑」「删除」只在 `caps.canManageUnits` 时显示；删除确认「删除后不可恢复，历史记录只保留名称
+  快照。确认删除？」，成功提示后 `router.replace` 到 `/subsystems/{id}?section=units`，失败展示服务端原文
+  （40002 在途/阻塞/占用，40009 权限或 OFFLINE）。系统 `OFFLINE` 时 `canManageUnits=false`，按钮隐藏。
+
+### 33.5 职责矩阵的部署单元窗口
+
+- `MatrixPanel` 在系统发布配置下新增「部署单元窗口」表：单元名 + 类型、生效窗口摘要、来源
+  （单元覆盖 / 继承系统 / 未配置）、「配置」按钮（`caps.canEditWindow`）。
+- 「配置」打开 `el-drawer`，内嵌共用 `WindowPanel scope="UNIT"`；保存或「恢复继承」后刷新表。
+- 保存系统窗口也会刷新该表，避免「继承系统」行显示旧生效窗口。
+
+### 33.6 探针与截图
+
+- 新增 `scripts/verify-lifecycle-ui.mjs`、`scripts/verify-unit-tabs-ui.mjs` 与种子 `scripts/demo-lifecycle.sql`
+  （LC-DRAFT 98001 / LC-ONLINE 98002 / LC-OFFLINE 98003，账号 `lc-primary`/`lc-master`/`lc-dev`/`lc-admin`）：
+  上线→已上线、下线→已下线、OFFLINE 无上下线按钮与单元只读、advisory 横幅、五页签与 `?tab=`、概述无窗口/
+  无前置条件、占位页、流水线配置、运维可见编辑/删除而 ADMIN 不可见、在途删除 40002 文案；双主题 0 console error。
+- `verify-window-ui` 改为断言单元页无 `WindowPanel`、矩阵单元窗口继承/覆盖与试算；`verify-matrix-ui` 增加
+  部署单元窗口列表并截图；`verify-system-workspace-ui` 断言状态徽标、上下线按钮与概览无矩阵缺位；
+  `verify-attrs-ui` 断言主运维不见「编辑系统属性」、弹窗无状态/级别；`verify-p1b-ui`/`verify-p3-ui` 断言
+  系统状态为「已上线」。
+- 截图：`lifecycle-{light,dark}.png`、`unit-tabs-{light,dark}.png`、`unit-delete-{light,dark}.png`、
+  `matrix-unit-window-{light,dark}.png`。
+
+### 33.7 已知限制
+
+- 应用配置、部署配置仅为占位页签，二期实现。
+- 单元窗口只能在创建单元时直接设置；之后统一进入职责矩阵维护，且只有 `OPS_MASTER`（`window:manage`）可改。
+- **已记录缺陷（本轮未修）**：单元详情的「流水线配置」块仍按平台 `setting:manage` 判定
+  `pipelineCanManage`，而 Task 6 已把该读接口放宽为数据范围、写接口改为四类运维。因此只有矩阵运维角色
+  （如 `PRIMARY_OPS`）的账号会看到「需要平台管理员权限」而读不到超时/批次配置；平台 ADMIN 反而能看到。
+  探针暂以 ADMIN 验证该块内容，缺陷证据见 `.superpowers/sdd/task-11-report.md`。

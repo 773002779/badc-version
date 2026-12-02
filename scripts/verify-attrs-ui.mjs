@@ -435,8 +435,23 @@ try {
     expect(filtered.demo, 'filtering by env ALI dropped the demo row (which owns ALI)')
     expect(filtered.rows === 1, `the filter kept ${filtered.rows} rows (expected only the demo row)`)
 
-    // ------------- level left the system edit dialog and lives in the matrix section
+    // ------------- base info belongs to OPS_MASTER now; level lives in the matrix section
     await setUser(page, 'attrs-primary')
+    await open(page, '/subsystems/92001?section=resources', theme)
+    await page.waitForSelector('.coding-override', { timeout: 20000 })
+    await sleep(400)
+    const primaryEdit = await page.evaluate(() => {
+      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+      return Array.from(document.querySelectorAll('button')).some(
+        (b) => clean(b.textContent) === '编辑系统属性' && b.getBoundingClientRect().width > 0
+      )
+    })
+    expect(
+      !primaryEdit,
+      'a 主运维 must no longer see 编辑系统属性 (base info is OPS_MASTER only)'
+    )
+
+    await setUser(page, 'attrs-ops-master')
     await open(page, '/subsystems/92001?section=resources', theme)
     await page.waitForSelector('.coding-override', { timeout: 20000 })
     await sleep(400)
@@ -449,14 +464,19 @@ try {
       return Array.from(dialog?.querySelectorAll('.el-form-item__label') ?? []).map((n) =>
         clean(n.textContent))
     })
-    expect(openedSystemEdit, 'a 主运维 could not open 编辑系统属性')
+    expect(openedSystemEdit, 'the 运维组长 could not open 编辑系统属性')
     expect(
       !editLabels.some((label) => label.includes('级别')),
       `the system edit dialog still carries 级别 (${editLabels.join('/')})`
     )
+    expect(
+      !editLabels.some((label) => label.includes('状态')),
+      `the system edit dialog still carries 状态 (${editLabels.join('/')})`
+    )
     await clickButton(page, '取消', 'dialog')
     await sleep(300)
 
+    await setUser(page, 'attrs-primary')
     await open(page, '/subsystems/92001?section=matrix', theme)
     await page.waitForSelector('.matrix-panel .matrix-row', { timeout: 20000 })
     await sleep(400)
@@ -478,7 +498,8 @@ try {
     )
     expect(matrixLevel.text.includes('L2'), 'the matrix section should show the system level L2')
 
-    await setUser(page, ADMIN)
+    // The unit edit path needs one of the four matrix ops roles; ADMIN no longer manages units.
+    await setUser(page, 'attrs-primary')
 
     resetDemoUnitLevel()
     await open(page, `/units/${UNIT}`, theme)

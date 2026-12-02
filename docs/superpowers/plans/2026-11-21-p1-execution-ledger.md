@@ -923,3 +923,28 @@ Follow-up: 系统详情「CODING 项目」可编辑（P1 只有创建表单有�
   双主题通过、0 console error；截图 `workspace-{light,dark}.png`、`matrix-authority-{light,dark}.png`。
   残留：单元创建/编辑仍 `setting:manage`；人员变更只通知不阻塞；部署状态 N 次 summary；`canEditWindow`
   是全局权限粗判（越权保存由 WindowService 拒绝）；单元新建按钮不做前端权限隐藏。
+
+- Ruling R157: 系统上下线、未上线门禁与部署单元布局（切片⑦，`f288a96..b83a81f`，task-11 文档提交另计）。
+  `V41__system_lifecycle_units.sql` 把系统状态迁为 `DRAFT/ONLINE/OFFLINE`（`ACTIVE→ONLINE`、
+  `INACTIVE→OFFLINE`，默认 `DRAFT`），新增 `admission_snapshot.advisory` 与 `deleted_unit` 墓碑；只追加，
+  不改 V1–V40。新增 `SubsystemLifecycleService` 集中 `statusOf/isAdvisory/assertPipelinesAllowed/
+  assertUnitsWritable/assertCanOnline/assertCanOffline`，`POST /subsystems/{id}/online` 限本系统
+  `PRIMARY_OPS`、`POST /subsystems/{id}/offline` 限本系统 `OPS_MASTER`（终态，下线前须无在途实例/
+  阻塞变更项/占用锁，否则 40002）；capabilities 增加 `canOnline/canOffline/canManageUnits`，
+  `canEditBaseInfo` 收窄为 `OPS_MASTER`。未上线时 `AdmissionFacts.advisory` 贯穿准入快照、GateView、
+  WindowCheckView 与 ReleaseDetail：窗口/封板/检查/测试只提示不阻塞、`VERIFY`/`LIB_SECURITY` 放行、
+  提交生产跳过九角色完备性，OA 与计划时间仍必填，因此不生成审批链；上线后恢复。`OFFLINE` 冻结
+  任务/变更项/发布/日常/重跑/回滚/恢复（40001），停止/退出/关闭/归档保留。分阶段校验：创建变更项
+  `BUILD`、发起上线 `BUILD+TEST_DEPLOY`+测试 DE、提交生产 `PROD_DEPLOY`+生产族 DE（40011）、日常
+  自己的绑定/DE；提交生产时若缺生产任务则补齐 `PROD_DEPLOY` 并停在正常生产前态。单元写权限改为四类运维
+  （`ADMIN` 40009），`GET pipeline-config` 放宽为数据范围；单元硬删除写 `deleted_unit` 名称快照并级联
+  `env_de`/`coding_task_binding`/UNIT 窗口，历史通过 `COALESCE(u.name,du.name)` 回填且对所属系统矩阵成员
+  可读。前端：系统列表三态筛选、工作台状态徽标与上线/下线/编辑、advisory 横幅、单元五页签、创建带窗口、
+  矩阵单元窗口表/抽屉、删除冲突文案。证据：新增生命周期/advisory/冻结/分阶段/单元权限/删除/窗口等后端
+  测试；探针 `verify-lifecycle-ui`、`verify-unit-tabs-ui` 新增，`verify-attrs-ui`/`verify-window-ui`/
+  `verify-matrix-ui`/`verify-system-workspace-ui`/`verify-p1b-ui`/`verify-p3-ui` 适配；双主题 0 console
+  error，截图 `lifecycle-*`、`unit-tabs-*`、`unit-delete-*`、`matrix-unit-window-*`；全量回归与探针数字见
+  `.superpowers/sdd/task-11-report.md`。残留：应用/部署配置占位、`OFFLINE` 终态无强制下线/恢复、单元窗口
+  仅创建时可设且无日期例外、`WindowView` 未改、矩阵单元窗口接口登录可读、最后单元删除后系统审计行
+  under-grant、`d0f723f` 不可单独 bisect；并记录「单元详情流水线配置仍按 `setting:manage` 判定」的前端
+  缺陷（按本轮要求未修，证据见 task-11 报告）。

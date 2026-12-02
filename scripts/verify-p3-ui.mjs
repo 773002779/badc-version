@@ -15,7 +15,7 @@ const SUBSYSTEM = 2 // the fixture the demo seeds use (see verify-p1b-ui.mjs)
 const targets = [
   { name: 'release', path: RELEASE, checks: ['.admission', '.admission-title'], text: ['生产准入'] },
   { name: 'control', path: '/control', checks: ['.freeze-list, .empty-state, .panel'], text: ['生产管控'], absentText: ['发布窗口'] },
-  { name: 'subsystem-window', path: `/subsystems/${SUBSYSTEM}?section=matrix`, checks: ['.matrix-window.window-panel', '.window-effective'], text: ['发版窗口'] }
+  { name: 'subsystem-window', path: `/subsystems/${SUBSYSTEM}?section=matrix`, checks: ['.matrix-window.window-panel', '.window-effective'], text: ['发版窗口', '已上线'] }
 ]
 
 function withTheme(path, theme) {

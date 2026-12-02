@@ -1,17 +1,22 @@
-// Asserts the two-level 发版窗口 delivery (slice ①) in a real browser, in both themes, against
-// the dev database. `scripts/demo-window.sql` seeds the probe rows (system 93001 with a Tuesday
-// 22:00-23:00 window, unit 93002 without an override) and the probe's finally block deletes them.
+// Asserts the two-level 发版窗口 delivery after the unit-window editor moved into the duty
+// matrix, in a real browser, in both themes, against the dev database. `scripts/demo-window.sql`
+// seeds system 93001 with a Tuesday 22:00-23:00 window and unit 93002 without an override; the
+// probe's finally block deletes those rows again.
 //
-//   * the unit detail renders 「发版窗口」 with 「未设置 · 沿用所属系统窗口」 and the effective
-//     window shows the inherited Tuesday 22:00–23:00 rule (source: system);
-//   * a real UI save creates the unit's own override (Wednesday 10:00–11:00); the API read-back
-//     answers scope=UNIT / inherited=false and the page switches to 「本单元窗口」;
-//   * a second real UI save on the seeded system's 职责矩阵 section adds a Thursday 09:00–10:00
-//     rule to its SUBSYSTEM window (the panel moved there with MatrixPanel); GET
-//     /windows?subsystemId reads it back;
-//   * the window试算 puts Wednesday 10:30 inside (the override) and Tuesday 22:30 outside —
+// Covered assertions:
+//
+//   * the unit detail has NO 发版窗口 panel (the old unit WindowPanel is gone);
+//   * the system's 职责矩阵 shows the 部署单元窗口 list; unit 93002 inherits the system window
+//     (来源 继承系统, effective summary shows 周二 22:00-23:00);
+//   * the matrix drawer edits the UNIT window: adding Wednesday 10:00-11:00 and saving writes
+//     scope=UNIT / inherited=false, the list switches to 单元覆盖, and the page's effective
+//     summary switches to 本单元窗口;
+//   * the window试算 in the drawer puts Wednesday 10:30 inside and Tuesday 22:30 outside —
 //     proving the override shadows the system window;
-//   * a user without window:manage sees the panel read-only (no save/add buttons);
+//   * a user without window:manage sees the matrix unit-window list with no 配置 action and the
+//     shared panel read-only (no save/add buttons, the 只读 hint names window:manage);
+//   * a user with window:manage saves a Thursday 09:00-10:00 rule on the SUBSYSTEM window from
+//     the matrix section (light theme) and the API reads it back;
 //   * 0 console errors.
 //
 // The browser runs with an emulated Asia/Shanghai timezone so the checks do not depend on the
@@ -39,8 +44,8 @@ const SHOTS_FLAG = process.argv.indexOf('--shots')
 const SHOTS = SHOTS_FLAG > 0 ? resolve(process.argv[SHOTS_FLAG + 1]) : null
 
 const ADMIN = 'dev'
-// V39: the platform ADMIN keeps personnel/config only; window:manage comes from the duty matrix's
-// OPS_MASTER. The seed binds this probe account to the probe subsystem/unit.
+// V39: window:manage comes from the duty matrix's OPS_MASTER. The seed binds this account to
+// the probe subsystem/unit.
 const WRITER = 'probe-ops-master'
 const READONLY_USER = 'window-viewer'
 const SUBSYSTEM = 93001
@@ -77,8 +82,6 @@ function runSql(statements, label) {
 }
 
 function seed() {
-  // Repository copy: relative to the repository root (run from there). Set WINDOW_SEED to an
-  // absolute path when the probe runs from the scratch directory.
   const res = mysql(`source ${SEED}`)
   if (res.error || res.status !== 0) {
     throw new Error(`seed failed: ${res.stderr || res.error?.message}`)
@@ -107,6 +110,8 @@ function cleanup() {
       ") OR (scope = 'UNIT' AND scope_id = " + UNIT + ")); " +
       "DELETE FROM release_window WHERE (scope = 'SUBSYSTEM' AND scope_id = " + SUBSYSTEM +
       ") OR (scope = 'UNIT' AND scope_id = " + UNIT + "); " +
+      "DELETE FROM audit_log WHERE scope_unit_id = " + UNIT + " OR scope_subsystem_id = " +
+      SUBSYSTEM + " OR object_id IN ('" + UNIT + "', '" + SUBSYSTEM + "'); " +
       "DELETE FROM deploy_unit WHERE id = " + UNIT + "; " +
       "DELETE FROM subsystem WHERE id = " + SUBSYSTEM + "; " +
       "DELETE FROM subsystem_role WHERE subsystem_id = " + SUBSYSTEM + "; " +
@@ -160,45 +165,47 @@ async function waitMessage(page, text, timeout = 10000) {
   }
 }
 
-async function clickButton(page, text) {
-  return page.evaluate((text) => {
+/** Clicks a visible button by exact text inside `rootSelector` (default: whole document). */
+async function clickButton(page, text, rootSelector = 'body') {
+  return page.evaluate((text, rootSelector) => {
     const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-    const button = Array.from(document.querySelectorAll('button')).find(
+    const root = document.querySelector(rootSelector)
+    const button = Array.from(root?.querySelectorAll('button') ?? []).find(
       (b) => clean(b.textContent) === text && b.getBoundingClientRect().width > 0
     )
     if (!button) return false
     button.click()
     return true
-  }, text)
+  }, text, rootSelector)
 }
 
-async function panelSubtitle(page) {
-  return page.evaluate(() => {
+const UNIT_PANEL = '.el-drawer .window-panel[data-scope="UNIT"]'
+
+async function panelText(page, selector) {
+  return page.evaluate((selector) => {
     const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-    const subtitle = Array.from(
-      document.querySelectorAll('.window-panel .panel-head .weak')
-    ).find((n) => n.getBoundingClientRect().width > 0)
-    return clean(subtitle?.textContent)
-  })
+    return clean(document.querySelector(selector)?.textContent)
+  }, selector)
 }
 
-async function effectiveText(page) {
-  return page.evaluate(() => {
+async function effectiveText(page, selector) {
+  return page.evaluate((selector) => {
     const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-    return clean(document.querySelector('.window-effective-text')?.textContent)
-  })
+    return clean(document.querySelector(`${selector} .window-effective-text`)?.textContent)
+  }, selector)
 }
 
-/** Opens the weekday select of the first rule row. */
-async function openRuleDay(page) {
-  return page.evaluate(() => {
-    const wrapper = document.querySelector('.window-rule-row .window-rule-day .el-select__wrapper')
+/** Opens the weekday select of the last rule row inside the panel. */
+async function openLastRuleDay(page, panelSelector) {
+  return page.evaluate((panelSelector) => {
+    const rows = Array.from(document.querySelectorAll(`${panelSelector} .window-rule-row`))
+    const wrapper = rows[rows.length - 1]?.querySelector('.window-rule-day .el-select__wrapper')
     if (!wrapper) return false
     wrapper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
     wrapper.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
     wrapper.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     return true
-  })
+  }, panelSelector)
 }
 
 async function clickSelectOption(page, text, mode = 'exact') {
@@ -217,22 +224,36 @@ async function clickSelectOption(page, text, mode = 'exact') {
   }, text, mode)
 }
 
-/** Types into the first matching input, committing with Enter (what a user does). */
-async function typeInto(page, selector, value) {
-  const input = await page.$(selector)
-  if (!input) return false
-  await input.click({ clickCount: 3 })
-  await page.keyboard.down('Control')
-  await page.keyboard.press('KeyA')
-  await page.keyboard.up('Control')
-  await page.keyboard.type(value)
-  await page.keyboard.press('Enter')
-  await sleep(250)
-  return true
+/** Types into the last matching input inside the panel, committing with Enter. */
+async function typeIntoLast(page, selector, value) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const handles = await page.$$(selector)
+    const handle = handles[handles.length - 1]
+    if (!handle) return false
+    await handle.click({ clickCount: 3 })
+    await page.keyboard.down('Control')
+    await page.keyboard.press('KeyA')
+    await page.keyboard.up('Control')
+    await page.keyboard.type(value)
+    await page.keyboard.press('Enter')
+    await sleep(300)
+    // Element Plus keeps the time-picker popper open after Enter; Tab commits the value and
+    // moves focus on, so the next click reaches the following input instead of only dismissing
+    // the popper (Escape would close the whole drawer).
+    await page.keyboard.press('Tab')
+    await sleep(200)
+    const actual = await page.evaluate((selector) => {
+      const inputs = document.querySelectorAll(selector)
+      return inputs[inputs.length - 1]?.value ?? ''
+    }, selector)
+    if (actual === value) return true
+  }
+  return false
 }
 
-/** Same as typeInto, but for an Element handle already located (e.g. the last rule row). */
-async function typeIntoHandle(page, handle, value) {
+async function setCheckTime(page, panelSelector, value) {
+  const handles = await page.$$(`${panelSelector} .window-check-input input`)
+  const handle = handles[0]
   if (!handle) return false
   await handle.click({ clickCount: 3 })
   await page.keyboard.down('Control')
@@ -241,50 +262,43 @@ async function typeIntoHandle(page, handle, value) {
   await page.keyboard.type(value)
   await page.keyboard.press('Enter')
   await sleep(250)
-  return true
-}
-
-/** Opens the weekday select of the last rule row (the one 加一条规则 just appended). */
-async function openLastRuleDay(page) {
-  return page.evaluate(() => {
-    const rows = Array.from(document.querySelectorAll('.window-rule-row'))
-    const wrapper = rows[rows.length - 1]?.querySelector('.window-rule-day .el-select__wrapper')
-    if (!wrapper) return false
-    wrapper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    wrapper.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
-    wrapper.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    return true
-  })
-}
-
-async function setCheckTime(page, value) {
-  const typed = await typeInto(page, '.window-check-input input', value)
-  await sleep(250)
-  const clicked = await page.evaluate(() => {
-    const button = document.querySelector('.window-check-run')
+  const clicked = await page.evaluate((panelSelector) => {
+    const button = document.querySelector(`${panelSelector} .window-check-run`)
     if (!button) return false
     button.click()
     return true
-  })
-  return typed && clicked
+  }, panelSelector)
+  return clicked
 }
 
-async function waitCheckResult(page, text, timeout = 10000) {
+async function waitCheckResult(page, panelSelector, text, timeout = 10000) {
   try {
     await page.waitForFunction(
-      (wanted) => {
+      (panelSelector, wanted) => {
         const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-        const result = document.querySelector('.window-check-result')
+        const result = document.querySelector(`${panelSelector} .window-check-result`)
         return result && result.getBoundingClientRect().width > 0 &&
           clean(result.textContent).includes(wanted)
       },
       { timeout, polling: 100 },
+      panelSelector,
       text
     )
     return true
   } catch {
     return false
   }
+}
+
+async function closeDrawer(page) {
+  return page.evaluate(() => {
+    const close = Array.from(document.querySelectorAll('.el-drawer__close-btn')).find(
+      (n) => n.getBoundingClientRect().width > 0
+    )
+    if (!close) return false
+    close.click()
+    return true
+  })
 }
 
 // ---------------------------------------------------------------------------- main run
@@ -315,10 +329,11 @@ try {
       if (!ok) fails.push(message)
     }
 
-    await resetUnitOverride()
+    seed()
+    resetUnitOverride()
     await setUser(page, WRITER)
 
-    // ------------------------------------ the workspace matrix section saves the SUBSYSTEM window
+    // ------------------------------------ the workspace matrix saves the SUBSYSTEM window
     // Runs once (light) so the light run writes the Thursday 09:00-10:00 rule and the dark run
     // then reads both the seeded Tuesday rule and that Thursday rule; the finally-block cleanup
     // removes the whole probe window either way.
@@ -326,19 +341,17 @@ try {
     if (theme === 'light') {
       await open(page, `/subsystems/${SUBSYSTEM}?section=matrix`, theme)
       await page.waitForSelector('.matrix-window.window-panel', { timeout: 20000 })
-      const addedSystem = await clickButton(page, '加一条规则')
+      const addedSystem = await clickButton(page, '加一条规则', '.matrix-window.window-panel')
       await sleep(300)
-      const openedSystemDay = await openLastRuleDay(page)
+      const openedSystemDay = await openLastRuleDay(page, '.matrix-window.window-panel')
       await sleep(350)
       const pickedSystemDay = await clickSelectOption(page, '周四', 'exact')
       await sleep(250)
-      const startHandles = await page.$$('.window-rule-row .window-rule-start input')
-      const endHandles = await page.$$('.window-rule-row .window-rule-end input')
-      const startTypedSystem = await typeIntoHandle(
-        page, startHandles[startHandles.length - 1], '09:00'
+      const startTypedSystem = await typeIntoLast(
+        page, '.matrix-window.window-panel .window-rule-start input', '09:00'
       )
-      const endTypedSystem = await typeIntoHandle(
-        page, endHandles[endHandles.length - 1], '10:00'
+      const endTypedSystem = await typeIntoLast(
+        page, '.matrix-window.window-panel .window-rule-end input', '10:00'
       )
       await sleep(250)
       const systemClicked = await page.evaluate(() => {
@@ -347,7 +360,7 @@ try {
         button.click()
         return true
       })
-      const systemToast = systemClicked ? await waitMessage(page, '发版窗口已保存') : false
+      const systemToast = systemClicked ? await waitMessage(page, '已保存') : false
       await sleep(500)
       try {
         systemSaved = await fetchJson(`/api/v1/windows?subsystemId=${SUBSYSTEM}`)
@@ -366,20 +379,63 @@ try {
       )
     }
 
-    // ------------------------------------ the unit inherits the subsystem window
-    await open(page, `/units/${UNIT}`, theme)
-    await page.waitForSelector('.window-panel', { timeout: 20000 })
-    try {
-      await page.waitForFunction(
-        () => (document.querySelector('.window-effective-text')?.textContent ?? '').includes('周二'),
-        { timeout: 15000, polling: 100 }
+    // ------------------------------------ the unit page no longer carries a window panel
+    await open(page, `/units/${UNIT}?tab=overview`, theme)
+    await page.waitForSelector('.unit-tabs', { timeout: 20000 })
+    await sleep(400)
+    const unitPage = await page.evaluate(() => ({
+      panels: document.querySelectorAll('.window-panel').length,
+      text: (document.body.innerText ?? '').replace(/\s+/g, ' ').trim()
+    }))
+    expect(unitPage.panels === 0, `the unit detail still renders a WindowPanel (${unitPage.panels})`)
+    expect(
+      !unitPage.text.includes('发版窗口'),
+      `the unit detail still mentions 发版窗口 (${unitPage.text.slice(0, 160)})`
+    )
+
+    // ------------------------------------ the matrix lists the unit as inheriting
+    await open(page, `/subsystems/${SUBSYSTEM}?section=matrix`, theme)
+    await page.waitForSelector('.matrix-unit-windows', { timeout: 20000 })
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.matrix-unit-windows .el-table__row')).some(
+        (row) => (row.textContent ?? '').includes('demo-window-api')
+      ),
+      { timeout: 15000, polling: 100 }
+    )
+    await sleep(400)
+    const inheritedRow = await page.evaluate(() => {
+      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+      const row = Array.from(document.querySelectorAll('.matrix-unit-windows .el-table__row')).find(
+        (r) => clean(r.textContent).includes('demo-window-api')
       )
-    } catch {
-      // The assertions below report the actual text.
+      return clean(row?.textContent)
+    })
+    expect(inheritedRow.includes('继承系统'), `the unit row should inherit (${inheritedRow})`)
+    expect(
+      inheritedRow.includes('周二') && inheritedRow.includes('22:00') && inheritedRow.includes('23:00'),
+      `the inherited effective window (${inheritedRow})`
+    )
+
+    if (SHOTS) {
+      await page.evaluate(() => {
+        document.querySelector('.matrix-unit-windows')?.scrollIntoView({ block: 'start' })
+      })
+      await sleep(350)
+      await page.screenshot({ path: join(SHOTS, `window-unit-${theme}.png`) })
     }
-    await sleep(300)
-    const subtitleBefore = await panelSubtitle(page)
-    const effectiveBefore = await effectiveText(page)
+
+    // ------------------------------------ the drawer edits the UNIT window
+    const openedDrawer = await page.evaluate(() => {
+      const button = document.querySelector('.matrix-unit-windows .matrix-unit-window-edit')
+      if (!button) return false
+      button.click()
+      return true
+    })
+    expect(openedDrawer, 'the 配置 action was not found in the unit-window list')
+    await page.waitForSelector(UNIT_PANEL, { timeout: 15000 })
+    await sleep(500)
+    const subtitleBefore = await panelText(page, `${UNIT_PANEL} .panel-head`)
+    const effectiveBefore = await effectiveText(page, UNIT_PANEL)
     expect(
       subtitleBefore.includes('未设置 · 沿用所属系统窗口'),
       `the unit panel should start inherited (${subtitleBefore})`
@@ -394,25 +450,18 @@ try {
       `the effective window should name the source system (${effectiveBefore})`
     )
 
-    // ------------------------------------ a real UI save writes the UNIT override
-    const added = await clickButton(page, '加一条规则')
+    const added = await clickButton(page, '加一条规则', UNIT_PANEL)
     await sleep(300)
-    const dayOpened = await openRuleDay(page)
+    const dayOpened = await openLastRuleDay(page, UNIT_PANEL)
     await sleep(350)
     const dayPicked = await clickSelectOption(page, '周三', 'exact')
     await sleep(250)
-    const startTyped = await typeInto(page, '.window-rule-row .window-rule-start input', '10:00')
-    const endTyped = await typeInto(page, '.window-rule-row .window-rule-end input', '11:00')
+    const startTyped = await typeIntoLast(page, `${UNIT_PANEL} .window-rule-start input`, '10:00')
+    const endTyped = await typeIntoLast(page, `${UNIT_PANEL} .window-rule-end input`, '11:00')
     await sleep(250)
-    const saved = await page.evaluate(() => {
-      const button = document.querySelector('.window-save')
-      if (!button) return false
-      button.click()
-      return true
-    })
-    const toast = saved ? await waitMessage(page, '发版窗口已保存') : false
-    await sleep(500)
-
+    const saved = await clickButton(page, '保存窗口', UNIT_PANEL)
+    const toast = saved ? await waitMessage(page, '已保存') : false
+    await sleep(600)
     let unitWindow = null
     try {
       unitWindow = await fetchJson(`/api/v1/windows/unit/${UNIT}`)
@@ -433,67 +482,64 @@ try {
         String(savedRule?.end).startsWith('11:00'),
       `the saved rule is ${JSON.stringify(savedRule)} (expected Wednesday 10:00-11:00)`
     )
-    const effectiveAfter = await effectiveText(page)
+    const effectiveAfter = await effectiveText(page, UNIT_PANEL)
     expect(
       effectiveAfter.includes('本单元窗口') && effectiveAfter.includes('周三') &&
         effectiveAfter.includes('10:00'),
-      `the page should switch to the unit override (${effectiveAfter})`
+      `the panel should switch to the unit override (${effectiveAfter})`
     )
 
     // ------------------------------------ the override shadows the system window
-    const insideSet = await setCheckTime(page, WEDNESDAY_INSIDE)
-    const insideOk = await waitCheckResult(page, '窗口内 · 免审批')
-    const insideText = await page.evaluate(() => {
-      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-      return clean(document.querySelector('.window-check-result')?.textContent)
-    })
-    expect(
-      insideSet && insideOk,
-      `Wednesday 10:30 should be inside the override (${insideText})`
-    )
+    const insideSet = await setCheckTime(page, UNIT_PANEL, WEDNESDAY_INSIDE)
+    const insideOk = await waitCheckResult(page, UNIT_PANEL, '窗口内 · 免审批')
+    const insideText = await panelText(page, `${UNIT_PANEL} .window-check-result`)
+    expect(insideSet && insideOk, `Wednesday 10:30 should be inside the override (${insideText})`)
 
-    const outsideSet = await setCheckTime(page, TUESDAY_OUTSIDE)
-    const outsideOk = await waitCheckResult(page, '窗口外 · 需运维部门经理（OPS_LEAD）审批')
-    const outsideText = await page.evaluate(() => {
-      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-      return clean(document.querySelector('.window-check-result')?.textContent)
-    })
+    const outsideSet = await setCheckTime(page, UNIT_PANEL, TUESDAY_OUTSIDE)
+    const outsideOk = await waitCheckResult(
+      page, UNIT_PANEL, '窗口外 · 需运维部门经理（OPS_LEAD）审批'
+    )
+    const outsideText = await panelText(page, `${UNIT_PANEL} .window-check-result`)
     expect(
       outsideSet && outsideOk,
       `Tuesday 22:30 should be outside (the override hides the system rule) (${outsideText})`
     )
 
-    if (SHOTS) {
-      await page.evaluate(() => {
-        document.querySelector('.window-panel')?.scrollIntoView({ block: 'start' })
-      })
-      await sleep(400)
-      await page.screenshot({ path: join(SHOTS, `window-unit-${theme}.png`) })
-    }
+    expect(await closeDrawer(page), 'the drawer close button was not found')
+    await sleep(500)
 
-    // ------------------------------------ a non-manager sees the block read-only
-    await setUser(page, READONLY_USER)
-    await open(page, `/units/${UNIT}`, theme)
-    await page.waitForSelector('.window-panel', { timeout: 20000 })
-    try {
-      await page.waitForFunction(
-        () => (document.querySelector('.window-readonly')?.textContent ?? '').includes('只读'),
-        { timeout: 15000, polling: 100 }
+    // ------------------------------------ the list now reports the override
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.matrix-unit-windows .el-table__row')).some(
+        (row) => (row.textContent ?? '').includes('单元覆盖')
+      ),
+      { timeout: 15000, polling: 100 }
+    )
+    const overrideRow = await page.evaluate(() => {
+      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+      const row = Array.from(document.querySelectorAll('.matrix-unit-windows .el-table__row')).find(
+        (r) => clean(r.textContent).includes('demo-window-api')
       )
-    } catch {
-      // The assertions below report the actual text.
-    }
-    await sleep(300)
+      return clean(row?.textContent)
+    })
+
+    // ------------------------------------ a non-manager sees everything read-only
+    await setUser(page, READONLY_USER)
+    await open(page, `/subsystems/${SUBSYSTEM}?section=matrix`, theme)
+    await page.waitForSelector('.matrix-unit-windows', { timeout: 20000 })
+    await sleep(500)
     const readonly = await page.evaluate(() => {
       const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
-      const panel = document.querySelector('.window-panel')
+      const panel = document.querySelector('.matrix-window.window-panel')
       return {
-        save: panel?.querySelectorAll('.window-save').length ?? 0,
+        unitEdit: document.querySelectorAll('.matrix-unit-windows .matrix-unit-window-edit').length,
+        panelSave: panel?.querySelectorAll('.window-save').length ?? 0,
         addRule: panel?.querySelectorAll('.window-add-rule').length ?? 0,
         text: clean(panel?.textContent).slice(0, 400)
       }
     })
-    expect(readonly.save === 0, 'a non-manager should not see the save button')
+    expect(readonly.unitEdit === 0, 'a non-manager must not see the unit-window 配置 action')
+    expect(readonly.panelSave === 0, 'a non-manager should not see the save button')
     expect(readonly.addRule === 0, 'a non-manager should not see the add-rule button')
     expect(
       readonly.text.includes('只读') && readonly.text.includes('window:manage'),
@@ -505,9 +551,10 @@ try {
     if (fails.length) failures++
 
     lines.push(
-      `window-${theme}: inherited=${subtitleBefore.includes('沿用所属系统窗口')} ` +
-        `effective=${effectiveBefore.slice(0, 36)} save=${unitWindow?.scope}/${savedRule?.dayOfWeek} ` +
-        `inside=${insideOk} outside=${outsideOk} readonly=${readonly.save === 0}/${readonly.addRule === 0} ` +
+      `window-${theme}: unitPanelGone=${unitPage.panels === 0} inherited=${inheritedRow.slice(0, 40)} ` +
+        `save=${unitWindow?.scope}/${savedRule?.dayOfWeek} overrideRow=${overrideRow.includes('单元覆盖')} ` +
+        `inside=${insideOk} outside=${outsideOk} readonly=${readonly.unitEdit === 0}/` +
+        `${readonly.panelSave === 0}/${readonly.addRule === 0} ` +
         (theme === 'light' ? `systemSave=${systemSaved?.scope}/${systemSaved?.rules?.length} ` : '') +
         `errors=${errors.length}`
     )

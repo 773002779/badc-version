@@ -11,7 +11,7 @@
 //   * 概览 shows the release window, the active freeze and 最近发布 (publish number + CRID);
 //   * capabilities drive the matrix panel:
 //       - ws-primary: FULL on PM/DEV_LEAD/OPS_LEAD, SELF on PRIMARY_OPS, no level editor, no
-//         window save (read-only hint), and the resources section offers 编辑系统属性;
+//         window save (read-only hint), and the resources section hides 编辑系统属性;
 //       - ws-ops-master: level select + window save are editable;
 //       - ws-dev-lead: only PRODUCT/DEV/TEST are editable (DEV_LEAD self, the rest read);
 //       - ws-dev: only 移交 on DEV, every other role read;
@@ -390,6 +390,15 @@ try {
         errorAlerts: document.querySelectorAll('.overview-grid .el-alert--error').length
       }
     })
+    const lifecycle = await page.evaluate(() => {
+      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+      return {
+        badge: clean(document.querySelector('.head-badge .status')?.textContent),
+        actions: Array.from(document.querySelectorAll('.page-actions button'))
+          .filter((b) => b.getBoundingClientRect().width > 0)
+          .map((b) => clean(b.textContent))
+      }
+    })
     expect(overview.title.includes('WS-ALPHA'), `the overview title (${overview.title})`)
     expect(overview.text.includes('发版窗口'), 'the overview does not render 发版窗口')
     // A configured, enabled window renders one of the two check verdicts; the absence of
@@ -416,7 +425,24 @@ try {
       overview.releases.some((row) => row.includes(PUBLISH) && row.includes(CRID)),
       `最近发布 misses ${PUBLISH}/${CRID} (${overview.releases.join(' | ')})`
     )
-    expect(overview.missing === 3, `矩阵缺位 tags (${overview.missing}, expected 3)`)
+    // The 矩阵缺位 / 九角色齐全 block is gone; the lifecycle badge and capability-driven actions
+    // replace it (WS-ALPHA is ONLINE, and ws-primary is not its OPS_MASTER, so neither lifecycle
+    // action shows for this caller; ws-ops-master's 下线 is asserted below).
+    expect(!overview.text.includes('矩阵缺位'), `概览 still renders 矩阵缺位 (${overview.text.slice(0, 200)})`)
+    expect(overview.missing === 0, `矩阵缺位 tags (${overview.missing}, expected none)`)
+    expect(lifecycle.badge.includes('已上线'), `the lifecycle badge (${lifecycle.badge})`)
+    expect(
+      !lifecycle.actions.includes('上线'),
+      `ws-primary must not see 上线 on an ONLINE system (${lifecycle.actions.join('/')})`
+    )
+    expect(
+      !lifecycle.actions.includes('下线'),
+      `ws-primary must not see 下线 (not OPS_MASTER) (${lifecycle.actions.join('/')})`
+    )
+    expect(
+      !lifecycle.actions.includes('编辑'),
+      `ws-primary cannot edit base info; 编辑 must be absent (${lifecycle.actions.join('/')})`
+    )
 
     if (SHOTS) {
       await page.screenshot({ path: join(SHOTS, `workspace-${theme}.png`) })
@@ -541,7 +567,10 @@ try {
         (b) => clean(b.textContent) === '编辑系统属性' && b.getBoundingClientRect().width > 0
       )
     })
-    expect(canEditBase, 'ws-primary should see 编辑系统属性 in 研发协同源')
+    expect(
+      !canEditBase,
+      'ws-primary must NOT see 编辑系统属性 (base info is OPS_MASTER only)'
+    )
 
     // ------------------------------------------------------- ws-ops-master: level + window
     await setUser(page, 'ws-ops-master')
@@ -549,6 +578,24 @@ try {
     await page.waitForSelector('.matrix-panel .matrix-row', { timeout: 20000 })
     await page.waitForSelector('.matrix-level-select', { timeout: 15000 })
     await sleep(300)
+    const opsMasterActions = await page.evaluate(() => {
+      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+      return Array.from(document.querySelectorAll('.page-actions button'))
+        .filter((b) => b.getBoundingClientRect().width > 0)
+        .map((b) => clean(b.textContent))
+    })
+    expect(
+      opsMasterActions.includes('下线'),
+      `ws-ops-master should see 下线 on the ONLINE system (${opsMasterActions.join('/')})`
+    )
+    expect(
+      opsMasterActions.includes('编辑'),
+      `ws-ops-master should see 编辑 (OPS_MASTER) (${opsMasterActions.join('/')})`
+    )
+    expect(
+      !opsMasterActions.includes('上线'),
+      `ws-ops-master must not see 上线 on an ONLINE system (${opsMasterActions.join('/')})`
+    )
     const opsMaster = await matrixState(page)
     expect(opsMaster.levelSelect, 'ws-ops-master must see the level editor')
     expect(opsMaster.levelSave, 'ws-ops-master must see the level save button')

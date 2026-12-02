@@ -47,7 +47,7 @@ ALTER TABLE pipeline_instance
      `target_id = de.id`。
 - 实例：`orderId=0`、`execType=DAILY`、`triggerType=INITIAL`、`currentNode=BUILD`、`status=PENDING`、
   `pipelineNo=PL-...`、`itemId/unitId/requestedBy` 按设计填。
-- 目标 DE 选择顺序：`DAILY` 非空 → 用 DAILY；否则用 `TEST`；两者都空 → 创建前报 40001
+- 目标 DE 选择顺序：`DAILY` 非空 → 用 DAILY；否则用 `TEST`；两者都空 → 创建前报 40011 `UNIT_NOT_CONFIGURED`
   （「单元没有日常/测试环境 DE，无法日常发布」）。
 - 构建任务复用：与上线同一个 `BUILD` 绑定；`BuildContext` 由新方法
   `dailyBuildContextOf(instanceId)` 解析（item 分支/planId/unitId，commit 取 instance.commit_sha）。
@@ -76,7 +76,7 @@ ALTER TABLE pipeline_instance
 | GET | `/api/v1/daily/{pipelineNo}` | 登录 + 范围 | 日常实例详情（节点/任务/外部链接/摘要） |
 
 - `start` 校验顺序：权限 → 变更项存在且 `type=UNIT`（LIB 拒绝，40001）→ 单元在范围内（40009）→
-  任务未归档（若任务 `ARCHIVED` → 40001「任务已归档」）→ 目标 DE/绑定就绪（40001）→ 创建实例
+  任务未归档（若任务 `ARCHIVED` → 40001「任务已归档」）→ 目标 DE/绑定就绪（40011 `UNIT_NOT_CONFIGURED`）→ 创建实例
   （一个事务，无锁行）→ 审计 `DAILY_START`（对象类型 `ITEM`、`objectId=itemId`、
   `scope_unit_id`）→ `orchestrator.advance(instanceId)`。
 - 允许同一 item 多个日常实例并行；不做「已有运行中日常」限制。
@@ -97,7 +97,7 @@ ALTER TABLE pipeline_instance
 ## 7. 测试口径
 
 1. 工厂：两节点、构建链 3 任务、每日 DE 一条 DEPLOY、`orderId=0`、`execType=DAILY`、
-   `itemId/unitId/requestedBy` 正确；DAILY 缺失回退 TEST；两者皆无 → 40001。
+   `itemId/unitId/requestedBy` 正确；DAILY 缺失回退 TEST；两者皆无 → 40011 `UNIT_NOT_CONFIGURED`。
 2. 不占锁：发起前后 `deploy_unit_lock` 无该单元行；同单元在线发布进行中仍可日常发起。
 3. 不改变更项：发起/完成前后 `release_item.status` 不变；`PipelineEventListener` 不为日常实例产生
    item 事件（orderId=0 提前返回，已有规则的回归）。

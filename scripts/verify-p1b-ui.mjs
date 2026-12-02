@@ -186,7 +186,8 @@ try {
       )
       return {
         records: flat(block?.textContent).slice(0, 300),
-        recordsHref: allLink?.getAttribute('href') ?? ''
+        recordsHref: allLink?.getAttribute('href') ?? '',
+        status: flat(document.querySelector('.head-badge .status')?.textContent)
       }
     })
     expect(systemPage.records.includes(ORDER), `the 最近发布 block misses the order (${systemPage.records})`)
@@ -195,6 +196,8 @@ try {
       systemPage.recordsHref.includes('/records') && systemPage.recordsHref.includes('systemId=2'),
       `the 查看全部 link should open /records?systemId=2 (${systemPage.recordsHref})`
     )
+    // V41: the seed's subsystem 2 is ONLINE, and the workspace header must say 已上线.
+    expect(systemPage.status.includes('已上线'), `the workspace lifecycle badge (${systemPage.status})`)
 
     if (SHOTS) {
       await page.evaluate(() => {

@@ -5,6 +5,8 @@
 //   * 按系统：the shared MatrixPanel renders the nine role rows in spec order (seven single roles
 //     then the 运维 主/备 group), the eight seeded members, and 「未设置」 on the deliberately
 //     empty BACKUP_OPS row;
+//   * 部署单元窗口 (task 10): the matrix lists each unit's effective window; with no system
+//     window seeded the row reports 未配置 (and the unit identity);
 //   * a real UI add (mx-dev-2 under DEV) + that row's 保存 writes through
 //     PUT /api/v1/matrix/95001/roles/DEV {userIds}; the API read-back contains the person and the
 //     page reloads from the server;
@@ -15,8 +17,10 @@
 //   * adding a second PRIMARY_OPS and saving answers 40002 with the backend's 「主运维」 message,
 //     and the stored matrix still has only the first primary ops (the rejected save wrote nothing);
 //   * 按人：querying the demo 工号 mx-test hits the demo system row;
-//   * completeness: POST /api/v1/releases/PO-DEMO-MATRIX/submit-prod passes admission but fails
-//     the nine-role gate → code 40000 and the message names the missing 备运维;
+//   * staged validation: POST /api/v1/releases/PO-DEMO-MATRIX/submit-prod now stops at the
+//     production-configuration gate first (the seeded unit has no PROD_DEPLOY binding), so it
+//     answers 40011 UNIT_NOT_CONFIGURED and names the missing PROD_DEPLOY instead of the nine-role
+//     completeness gate (which the backend tests cover);
 //   * 0 console errors.
 //
 //   node scripts/verify-matrix-ui.mjs http://127.0.0.1:5173
@@ -374,8 +378,37 @@ try {
     const pageText = flat(await page.evaluate(() => document.querySelector('.matrix-picker')?.textContent))
     expect(pageText.includes('DEMO-MATRIX-SYS'), `preselected system (${pageText})`)
 
+    // ------------------------------------------- ①b the 部署单元窗口 list (task 10)
+    // No system window is seeded for 95001, so the unit row must report 未配置 and still show
+    // the unit identity — the matrix is the single place unit windows are maintained now.
+    await page.waitForSelector('.matrix-unit-windows', { timeout: 20000 })
+    const unitWindows = await page.evaluate(() => {
+      const clean = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+      const block = document.querySelector('.matrix-unit-windows')
+      return {
+        title: clean(block?.querySelector('.panel-title')?.textContent),
+        subtitle: clean(block?.querySelector('.panel-head .weak')?.textContent),
+        rows: Array.from(block?.querySelectorAll('.el-table__row') ?? []).map((row) =>
+          clean(row.textContent)
+        )
+      }
+    })
+    expect(unitWindows.title === '部署单元窗口', `the unit-window section title (${unitWindows.title})`)
+    expect(unitWindows.subtitle.includes('1 个单元'), `the unit-window subtitle (${unitWindows.subtitle})`)
+    expect(
+      unitWindows.rows.some(
+        (row) => row.includes('demo-matrix-api') && row.includes('未配置')
+      ),
+      `the unit-window row (${unitWindows.rows.join(' | ')})`
+    )
+
     if (SHOTS) {
       await page.screenshot({ path: join(SHOTS, `matrix-${theme}.png`) })
+      await page.evaluate(() => {
+        document.querySelector('.matrix-unit-windows')?.scrollIntoView({ block: 'start' })
+      })
+      await sleep(350)
+      await page.screenshot({ path: join(SHOTS, `matrix-unit-window-${theme}.png`) })
     }
 
     // ------------------------------------------------ ② UI add + save + API read-back
@@ -605,18 +638,20 @@ try {
     )
     expect(detail.save === 0, `read-only viewer saw edit or handover controls (${detail.save})`)
 
-    // ------------------------------------------------ ⑤ completeness gate on submit-prod
+    // ------------------------------------------------ ⑤ staged validation on submit-prod
+    // Task 5 made submit-prod require PROD_DEPLOY + a production-family DE before admission.
+    // The seeded unit has none, so the error is UNIT_NOT_CONFIGURED (40011) naming PROD_DEPLOY.
     const submit = await submitProd()
     expect(
-      submit.body?.code === 40000,
+      submit.body?.code === 40011,
       `submit-prod code (${submit.body?.code} / HTTP ${submit.status})`
     )
     expect(
-      (submit.body?.message ?? '').includes('备运维'),
+      (submit.body?.message ?? '').includes('生产部署任务'),
       `submit-prod message (${submit.body?.message})`
     )
     expect(
-      Array.isArray(submit.body?.data?.missing) && submit.body.data.missing.includes('备运维'),
+      Array.isArray(submit.body?.data?.missing) && submit.body.data.missing.includes('PROD_DEPLOY'),
       `submit-prod missing payload (${JSON.stringify(submit.body?.data)})`
     )
 
@@ -630,7 +665,7 @@ try {
         `audit=${Boolean(roleAudit)} notices=${noticeFound['mx-dev']}/${noticeFound['mx-dev-2']} ` +
         `conflict=${conflictShown} primaries=${primaries.length} ` +
         `byPerson=${personText.includes('DEMO-MATRIX-SYS')} ` +
-        `submit=${submit.body?.code}:${(submit.body?.message ?? '').includes('备运维')} ` +
+        `submit=${submit.body?.code}:${(submit.body?.message ?? '').includes('生产部署任务')} ` +
         `errors=${errors.length}`
     )
     if (fails.length) lines.push('   FAIL ' + fails.join('; '))
