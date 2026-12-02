@@ -86,6 +86,15 @@ public class SubmitProdService {
 
     private static final String ORDER_SUBMITTED = ItemStatus.SUBMITTED.name();
 
+    /**
+     * The reason a repaired production node carries when this submission is the first thing that
+     * stops it. It mirrors the batch-boundary probe's "not executing yet" sentence (see
+     * {@code ProductionBoundaryProbeService}), because an operator must see the same "wait for
+     * 执行生产" explanation whether the pause came from the handler or from this repair.
+     */
+    private static final String WAITING_FOR_PRODUCTION_EXECUTION =
+        "变更项尚未进入生产执行，流水线停在 PROD_DEPLOY 等待「执行生产」";
+
     private final ReleaseOrderMapper orderMapper;
     private final ReleaseItemMapper itemMapper;
     private final AdmissionSnapshotMapper snapshotMapper;
@@ -433,28 +442,41 @@ public class SubmitProdService {
     }
 
     /**
-     * Fills in the production deploy tasks of the latest pipeline instance when the release was
-     * published before production was configured.
+     * Repairs — re-entrantly — the production deploy node of the latest pipeline instance when the
+     * release was published before production was configured.
      *
      * <p><strong>Why this exists.</strong> 发起上线 no longer requires a production binding/DE, so
      * publishing first creates a {@code PROD_DEPLOY} node with zero tasks. The online pipeline is
-     * otherwise pre-generated at publish time, and a node with zero tasks cannot pause at the
-     * production boundary — {@code ProdDeployNodeHandler.start} finds no batch and returns, leaving
-     * the instance unable to reach {@code PAUSED}/{@code PROD_DEPLOY} and therefore unable to
-     * execute. Submitting for production is the moment the configuration is guaranteed to exist,
-     * so the node's tasks are materialized here with the same construction publish uses (see
-     * {@link PipelineFactory#productionTasks}).
+     * otherwise pre-generated at publish time, and a node with zero tasks cannot reach the normal
+     * pre-execution state:
+     * <ul>
+     *   <li>if the gate has not reached production yet, the node is {@code PENDING}; the ordinary
+     *       advance will enter it later and run the boundary probe, so inserting the tasks is
+     *       enough;</li>
+     *   <li>if the gate already advanced into the node, {@code PipelineOrchestrator.enterNode}
+     *       flipped it to {@code RUNNING} <em>before</em> the handler ran, and
+     *       {@code ProdDeployNodeHandler.start} returned early because {@code nextBatch(node)} found
+     *       no batch. The instance therefore stays {@code RUNNING} at {@code PROD_DEPLOY} forever:
+     *       {@code advance} idles on a running node and never calls {@code start} again, so inserting
+     *       the tasks alone changes nothing. The instance must be moved to exactly the state the
+     *       batch-boundary pause produces — {@code PAUSED} at {@code PROD_DEPLOY} with the node
+     *       still {@code RUNNING} — so {@code ExecuteProdService} accepts it after approval and its
+     *       resume re-drives the handler directly ({@code reDriveProductionNode}).</li>
+     * </ul>
      *
-     * <p><strong>No-op unless it is the exact gap.</strong> Only the latest instance's
-     * {@code PROD_DEPLOY} node that is still {@code PENDING} and has <em>zero</em> tasks is
-     * filled. Tasks already present are left alone (a resubmission must not duplicate them, and the
-     * table's unique key would reject a duplicate anyway); a node that is already running or
-     * finished, a missing node (not an online pipeline) and a terminal instance are left to the
-     * existing guards. A unit without production-family DEs produces no task; the caller has
-     * already refused that with 40011.
+     * <p><strong>No-op unless it is the exact gap.</strong> Only a zero-task {@code PROD_DEPLOY}
+     * node in {@code PENDING} or {@code RUNNING} is repaired. Tasks already present are left alone
+     * (a resubmission must not duplicate them, and the table's unique key would reject a duplicate
+     * anyway); a {@code SUCCESS}/{@code SKIPPED}/finished node, a missing node (not an online
+     * pipeline) and a terminal instance are left untouched. A unit without production-family DEs
+     * produces no task; the caller has already refused that with 40011.
      *
      * <p><strong>Only a UNIT item.</strong> A second-party library has no production DE concept and
      * its own submission rule, so its instance is never touched.
+     *
+     * <p><strong>Same transaction as the submission.</strong> The caller invokes this after every
+     * admission/authorisation validation passed, so a rejected submission never reaches it; any
+     * later write failing rolls the inserted tasks and the pause back with the submission.
      */
     private void materializeProductionTasks(ReleaseItemPO item) {
         if (!UnitType.UNIT.name().equals(item.getType())) {
@@ -466,8 +488,16 @@ public class SubmitProdService {
             return;
         }
         PipelineNode production = instance.node(NodeType.PROD_DEPLOY);
-        if (production == null || production.status() != NodeStatus.PENDING
-                || !production.tasks().isEmpty()) {
+        if (production == null || !production.tasks().isEmpty()) {
+            return;
+        }
+        boolean waitingToEnter = production.status() == NodeStatus.PENDING;
+        // A RUNNING zero-task node is the state the early-returning handler left behind. The
+        // instance must still be pointing at it: a RUNNING node that the instance already left
+        // (impossible through the orchestrator, but cheap to exclude) is not the repairable gap.
+        boolean stuckInside = production.status() == NodeStatus.RUNNING
+            && instance.currentNode() == NodeType.PROD_DEPLOY;
+        if (!waitingToEnter && !stuckInside) {
             return;
         }
         long unitId = unitIdOf(item);
@@ -490,8 +520,39 @@ public class SubmitProdService {
         for (NodeTask task : tasks) {
             nodeTaskMapper.insert(NodeTaskPO.of(task, instance.id()));
         }
-        log.info("production deploy tasks materialized at submit: itemId={}, unitId={},"
-            + " instanceId={}, tasks={}", itemId, unitId, instance.id(), tasks.size());
+        if (stuckInside) {
+            pauseRepairedProductionNode(instance);
+        }
+        log.info("production deploy node repaired at submit: itemId={}, unitId={},"
+            + " instanceId={}, nodeStatus={}, tasks={}, paused={}", itemId, unitId,
+            instance.id(), production.status(), tasks.size(), stuckInside);
+    }
+
+    /**
+     * Moves an instance that is stuck {@code RUNNING} at a repaired {@code PROD_DEPLOY} node to the
+     * same state the batch-boundary pause produces: the repository's status CAS writes
+     * {@code PAUSED}, {@code current_node = PROD_DEPLOY}, {@code status_reason},
+     * {@code end_at}/{@code paused_at} — never raw SQL, and never the node, which stays
+     * {@code RUNNING}. The node flag is what makes the later resume call
+     * {@code ProdDeployNodeHandler.start} directly instead of waiting for {@code advance} to enter a
+     * {@code PENDING} node it will never see.
+     *
+     * <p>A compare-and-set that loses (the instance is already {@code PAUSED} at production, or was
+     * moved/terminated concurrently) means the repair could not be completed. The submission is then
+     * refused with 40001 and this transaction rolls the inserted tasks back, so a later retry sees
+     * the original state again instead of a half-repaired instance.
+     */
+    private void pauseRepairedProductionNode(PipelineInstance instance) {
+        if (instance.status() == InstanceStatus.PAUSED) {
+            // Already in the pre-execution state; the tasks were the only missing piece.
+            return;
+        }
+        if (!pipelineRepository.pauseInstance(instance.id(), NodeType.PROD_DEPLOY,
+                WAITING_FOR_PRODUCTION_EXECUTION, Instant.now())) {
+            throw new BizException(BizError.STATE_NOT_ALLOWED,
+                "实例状态已变化，生产任务修复未生效，请刷新后重试",
+                Map.of("instanceId", instance.id(), "instanceStatus", instance.status().name()));
+        }
     }
 
     /** A finished instance is history: its rows are never repaired by a later submission. */
