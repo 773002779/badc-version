@@ -3,8 +3,9 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { createSubsystem, getMe, listDicts, listSubsystems, searchUsers } from '../api'
-import type { DictView, PageResult, SubsystemView, UserBriefView } from '../api/types'
+import type { DictView, PageResult, SubsystemStatus, SubsystemView, UserBriefView } from '../api/types'
 import { ApiError } from '../api/http'
+import { statusLabel } from '../utils/format'
 import PageHeader from '../components/PageHeader.vue'
 import DataSection from '../components/DataSection.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -82,10 +83,13 @@ const envLabel = computed(() => {
       .join(' / ')
 })
 
-// List filters (slice 4): one env code, one business line and the level dropdowns.
+// List filters: one env code, one business line, the level dropdown and the three-state
+// lifecycle (empty = 全部). The labels come from the shared status vocabulary.
 const envFilter = ref('')
 const lineFilter = ref('')
 const levelFilter = ref('')
+const statusFilter = ref<SubsystemStatus | ''>('')
+const STATUS_OPTIONS: SubsystemStatus[] = ['DRAFT', 'ONLINE', 'OFFLINE']
 
 async function loadDicts() {
   envLoading.value = true
@@ -160,7 +164,8 @@ async function load() {
       keyword: keyword.value || undefined,
       env: envFilter.value || undefined,
       businessLine: lineFilter.value || undefined,
-      level: levelFilter.value || undefined
+      level: levelFilter.value || undefined,
+      status: statusFilter.value || undefined
     })
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : '加载失败'
@@ -232,6 +237,9 @@ async function submit() {
         </el-select>
         <el-select v-model="levelFilter" clearable placeholder="级别" style="width: 110px" @change="load">
           <el-option v-for="l in LEVELS" :key="l" :label="l" :value="l" />
+        </el-select>
+        <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 120px" @change="load">
+          <el-option v-for="s in STATUS_OPTIONS" :key="s" :label="statusLabel(s)" :value="s" />
         </el-select>
         <el-button @click="load">查询</el-button>
       </template>

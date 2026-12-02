@@ -263,6 +263,16 @@ function checkDot(check: GateCheck): string {
     <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error" />
 
     <template v-else-if="gate">
+      <!-- Informational only: a DRAFT system's window/freeze/check/test facts are reported but do
+           not block; each check below still shows its recorded (possibly failing) status. -->
+      <el-alert
+        v-if="gate.advisory"
+        class="verify-advisory"
+        type="info"
+        :closable="false"
+        show-icon
+        title="系统未上线：窗口、封板、测试与安全检查仅提示，不阻塞发布"
+      />
       <!-- Two orthogonal gates, side by side, like the requirement's "UI 分列展示" -->
       <div class="gate-grid">
         <div class="gate-card">

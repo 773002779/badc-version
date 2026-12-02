@@ -21,9 +21,19 @@ export interface DictView {
 }
 
 /**
+ * The three-state system lifecycle (V41): `DRAFT` 未上线 → `ONLINE` 已上线 → `OFFLINE` 已下线.
+ * `OFFLINE` is terminal — the backend refuses to take such a system online again.
+ */
+export type SubsystemStatus = 'DRAFT' | 'ONLINE' | 'OFFLINE'
+
+/**
  * The caller's capabilities on one subsystem (`GET /subsystems/{id}/capabilities`). The workspace
  * uses it to show the right edit entries: `editableRoles` wins over `selfRoles` when a role is in
  * both, base info is 主运维/运维组长 only, and `ADMIN` is not admitted to base info or level.
+ * The lifecycle flags are answered from the system's state on the server, so the page never probes
+ * an action by causing an error: `canOnline` = 主运维 on a `DRAFT` system, `canOffline` = 运维组长
+ * on an `ONLINE` system, and `canManageUnits` = an operations role on a system that is not
+ * `OFFLINE`.
  */
 export interface CapabilitiesView {
   editableRoles: string[]
@@ -32,6 +42,9 @@ export interface CapabilitiesView {
   canEditLevel: boolean
   canEditWindow: boolean
   admin: boolean
+  canOnline: boolean
+  canOffline: boolean
+  canManageUnits: boolean
 }
 
 export interface SubsystemView {
@@ -39,7 +52,7 @@ export interface SubsystemView {
   name: string
   ownerId: string
   agentId?: string | null
-  status: string
+  status: SubsystemStatus
   description?: string | null
   gitUrl?: string | null
   codingProject?: string | null
@@ -217,6 +230,11 @@ export interface ReleaseDetail {
   gateStatus?: string | null
   /** The test dimension (V19 split the two orthogonal gates). */
   testStatus?: string | null
+  /**
+   * The owning system is still `DRAFT`: `gateStatus`/`testStatus` are the real recorded values,
+   * but the page must show 「系统未上线，门禁仅提示」 instead of treating them as blocking.
+   */
+  advisory: boolean
   triggerType: string
   rerunFromNode?: string | null
   fullRerun?: boolean | null
@@ -348,6 +366,8 @@ export interface GateAdmission {
   checkConclusion: GateConclusion
   checkSummary: string
   test: string
+  /** The owning system is still `DRAFT`: the listed failures are advisory, not blocking. */
+  advisory: boolean
 }
 
 /** The verification panel of one 变更项 (the two orthogonal gates and their evidence). */
@@ -377,6 +397,11 @@ export interface ItemGate {
   instanceId: number
   imageDigest?: string | null
   commitSha?: string | null
+  /**
+   * The owning system is still `DRAFT`: window/封板/check/test failures are informational and do
+   * not block production admission. The recorded check rows keep their real status.
+   */
+  advisory: boolean
 }
 
 /** The caller's identity and effective permissions (`GET /api/v1/me`). */
@@ -494,6 +519,11 @@ export interface AdmissionSnapshot {
   imageDigest?: string | null
   chain: string[]
   createdAt?: string | null
+  /**
+   * The snapshot was judged while the system was still `DRAFT`, so its window/封板/check/test
+   * conclusion is advisory only. The facts are the real recorded values.
+   */
+  advisory: boolean
 }
 
 /** The pre-execution review (design 4.6): only the changed items are compared. */
@@ -594,6 +624,8 @@ export interface WindowCheckView {
   timezone?: string | null
   scope?: string | null
   inherited: boolean
+  /** The system is still `DRAFT`: the window verdict is informational and does not block. */
+  advisory: boolean
 }
 
 // ------------------------------------------------ rollback + records (P4-A)

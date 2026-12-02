@@ -263,7 +263,8 @@ async function startDailyFor(row: ItemView) {
     dailyItemId.value = row.id
     dailyPageNo.value = 1
   } catch (e) {
-    // 40001 (no DE/binding, archived task) and 40009 (no permission/scope) carry the operator text.
+    // 40011 (UNIT_NOT_CONFIGURED: missing DE/binding or stage configuration) and 40001 (archived
+    // task / state) and 40009 (no permission/scope) carry the operator text.
     ElMessage.error(e instanceof ApiError ? e.message : '日常发布发起失败')
     return
   } finally {

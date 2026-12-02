@@ -531,6 +531,17 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
       </span>
     </div>
 
+    <!-- A DRAFT system's gates are advisory: the recorded statuses below keep their real values. -->
+    <el-alert
+      v-if="detail?.advisory"
+      class="advisory-banner"
+      type="info"
+      :closable="false"
+      show-icon
+      title="系统未上线：窗口、封板、测试与安全检查仅提示，不阻塞发布"
+      style="margin-bottom: 16px"
+    />
+
     <!-- PART-07: a compatible (非标) unit owns its code; the platform only delivers images. -->
     <el-alert
       v-if="isCompatible && detail"

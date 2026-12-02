@@ -369,6 +369,17 @@ onMounted(load)
         :title="freezeAlert"
         style="margin: 0 18px 12px"
       />
+      <!-- Informational only: a DRAFT system's window/freeze/check/test facts are reported but
+           do not block; the recorded conclusions below keep their real (possibly failing) values. -->
+      <el-alert
+        v-if="snapshot?.advisory"
+        class="admission-advisory"
+        type="info"
+        :closable="false"
+        show-icon
+        title="系统未上线：窗口、封板、测试与安全检查仅提示，不阻塞发布"
+        style="margin: 0 18px 12px"
+      />
       <div v-if="!snapshot || snapshotStale" class="empty-block">
         <div>
           <div class="strong">{{ snapshotStale ? '上一代快照已归档' : '尚未提交生产' }}</div>

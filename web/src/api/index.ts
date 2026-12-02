@@ -39,6 +39,7 @@ import type {
   ReleaseRecordRow,
   RollbackResult,
   RollbackVersions,
+  SubsystemStatus,
   SubsystemView,
   TaskLogView,
   TaskDetailView,
@@ -62,6 +63,8 @@ export const listSubsystems = (
     env?: string
     businessLine?: string
     level?: string
+    /** The lifecycle filter (three states); omitted = every state. */
+    status?: SubsystemStatus
   } = {}
 ) => api<PageResult<SubsystemView>>(`/subsystems${qs({ pageNo: 1, pageSize: 50, ...params })}`)
 
@@ -82,14 +85,30 @@ export const saveLevel = (id: number, level: string) =>
 export const createSubsystem = (body: CreateSubsystemBody) =>
   api<number>('/subsystems', { method: 'POST', body: JSON.stringify(body) })
 
-/** Whole-form replace (as the backend defines it): the subsystem's system id cannot change. */
+/**
+ * `DRAFT` → `ONLINE` (该系统的 PRIMARY_OPS). The state gate is server-side: a repeat online is
+ * 40001, a non-owner is 40009.
+ */
+export const onlineSubsystem = (id: number) =>
+  api<void>(`/subsystems/${id}/online`, { method: 'POST' })
+
+/**
+ * `ONLINE` → `OFFLINE` (该系统的 OPS_MASTER). Terminal and freezing: a system with in-flight
+ * pipelines answers 40002 with the operator-facing reason (the page shows its message).
+ */
+export const offlineSubsystem = (id: number) =>
+  api<void>(`/subsystems/${id}/offline`, { method: 'POST' })
+
+/**
+ * Whole-form replace (as the backend defines it): the subsystem's system id cannot change. The
+ * lifecycle `status` is not part of the body any more — each transition has its own endpoint.
+ */
 export const updateSubsystem = (
   id: number,
   body: {
     name: string
     ownerId: string
     agentId?: string
-    status?: string
     description?: string
     gitUrl?: string
     codingProject?: string

@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   checkWindow,
   createUnit,
   getCapabilities,
   getCodingConn,
-  getMatrix,
   getMe,
   getSubsystem,
   getUnitReleaseSummary,
@@ -16,6 +15,8 @@ import {
   listReleases,
   listSubsystems,
   listUnits,
+  offlineSubsystem,
+  onlineSubsystem,
   saveCodingConn,
   updateSubsystem
 } from '../api'
@@ -24,7 +25,6 @@ import type {
   CodingConnView,
   DictView,
   FreezeView,
-  MatrixRowView,
   ReleaseRecordRow,
   SubsystemView,
   UnitReleaseSummaryView,
@@ -40,7 +40,6 @@ import MatrixPanel from '../components/MatrixPanel.vue'
 import StatusDot from '../components/StatusDot.vue'
 import { formatDateTime, shortSha } from '../utils/format'
 import { ARTIFACT_COORDINATE_HINT, artifactCoordinateError } from '../utils/artifact'
-import { MATRIX_ROLES } from '../utils/matrix'
 
 /**
  * 系统工作台 (`/subsystems/{id}`): one page per system with a left section menu — 概览 /
@@ -110,10 +109,6 @@ const windowCheck = ref<WindowCheckView | null>(null)
 const windowLoading = ref(false)
 const windowError = ref<string | null>(null)
 
-const matrixRows = ref<MatrixRowView[]>([])
-const matrixLoading = ref(false)
-const matrixError = ref<string | null>(null)
-
 const canEditBaseInfo = computed(() => caps.value?.canEditBaseInfo === true)
 
 // PART-05: the per-subsystem CODING connection override. Only a `setting:manage` caller may read
@@ -126,11 +121,6 @@ const overrideForm = reactive({ baseUrl: '', team: '', token: '' })
 
 const latestOf = (unitId: number) => summaries.value.get(unitId)?.latest ?? null
 const lockOf = (unitId: number) => summaries.value.get(unitId)?.lock ?? null
-
-/** The nine roles (主/备运维 counted separately) that still have no member. */
-const missingRoles = computed(() =>
-  MATRIX_ROLES.filter((role) => !matrixRows.value.some((row) => row.role === role.role))
-)
 
 const windowText = computed(() => {
   const current = windowCheck.value
@@ -196,9 +186,6 @@ function resetSectionData() {
   windowCheck.value = null
   windowLoading.value = false
   windowError.value = null
-  matrixRows.value = []
-  matrixLoading.value = false
-  matrixError.value = null
   connOverride.value = null
   overrideError.value = null
   overrideSaving.value = false
@@ -266,7 +253,6 @@ async function loadWorkspace() {
   }
   loading.value = false
   const tasks = [
-    loadMatrix(systemId, token),
     loadUnits(systemId, token),
     loadReleases(systemId, token),
     loadFreezes(systemId, token),
@@ -283,25 +269,9 @@ async function loadWorkspace() {
   }
 }
 
-async function loadMatrix(systemId: number, token: number) {
-  matrixLoading.value = true
-  matrixError.value = null
-  try {
-    const rows = await getMatrix(systemId)
-    if (token !== loadToken) return
-    matrixRows.value = rows
-  } catch (e) {
-    if (token !== loadToken) return
-    matrixError.value = e instanceof ApiError ? e.message : '读取职责矩阵失败'
-    matrixRows.value = []
-  } finally {
-    if (token === loadToken) matrixLoading.value = false
-  }
-}
-
 /**
  * After a matrix-role, level or window change: refresh the caller's capabilities, the header's
- * level and the overview's missing-role/window data without resetting the other sections.
+ * lifecycle/level and the overview's window data without resetting the other sections.
  */
 async function reloadCapsAndOverview() {
   const systemId = id.value
@@ -318,7 +288,50 @@ async function reloadCapsAndOverview() {
   } catch {
     // Keep the last known values; the panel that triggered the change shows its own error.
   }
-  await Promise.all([loadMatrix(systemId, token), loadWindowCheck(systemId, token)])
+  await loadWindowCheck(systemId, token)
+}
+
+// ------------------------------------------------------- lifecycle actions
+// Both buttons come from the server's capabilities (`canOnline` / `canOffline`). The server
+// re-checks the role and state; a 40002 here means in-flight pipelines, and its message names
+// them, so the page shows it instead of a generic failure.
+
+async function online() {
+  try {
+    await ElMessageBox.confirm(
+      '上线后窗口、封板、测试与安全检查将开始阻塞，确认上线？',
+      '系统上线',
+      { type: 'warning', confirmButtonText: '上线', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  try {
+    await onlineSubsystem(id.value)
+    ElMessage.success('系统已上线')
+    await loadWorkspace()
+  } catch (e) {
+    ElMessage.error(e instanceof ApiError ? e.message : '上线失败')
+  }
+}
+
+async function offline() {
+  try {
+    await ElMessageBox.confirm(
+      '下线后该系统全部流水线动作冻结，且不可重新上线。确认下线？',
+      '系统下线',
+      { type: 'warning', confirmButtonText: '下线', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  try {
+    await offlineSubsystem(id.value)
+    ElMessage.success('系统已下线')
+    await loadWorkspace()
+  } catch (e) {
+    ElMessage.error(e instanceof ApiError ? e.message : '下线失败')
+  }
 }
 
 async function loadUnits(systemId: number, token: number) {
@@ -529,7 +542,6 @@ async function saveProject() {
       name: view.name,
       ownerId: view.ownerId,
       agentId: view.agentId ?? undefined,
-      status: view.status,
       description: view.description ?? undefined,
       gitUrl: view.gitUrl ?? undefined,
       codingProject: projectDraft.value.trim(),
@@ -621,6 +633,10 @@ async function submit() {
       description="系统概览、研发协同源、部署单元、职责矩阵与部署状态。"
     >
       <template v-if="subsystem">
+        <span class="head-badge" title="系统生命周期">
+          <span class="weak small">状态</span>
+          <StatusDot :status="subsystem.status" />
+        </span>
         <span class="head-badge" title="系统负责人">
           <span class="weak small">负责人</span>
           <span class="mono">{{ subsystem.ownerId || '—' }}</span>
@@ -633,6 +649,9 @@ async function submit() {
           级别 {{ subsystem.level || '—' }}
         </el-tag>
       </template>
+      <el-button v-if="caps?.canOnline" type="primary" @click="online">上线</el-button>
+      <el-button v-if="caps?.canOffline" type="danger" plain @click="offline">下线</el-button>
+      <el-button v-if="caps?.canEditBaseInfo" @click="editProject">编辑</el-button>
       <el-button :loading="loading" @click="loadWorkspace">刷新</el-button>
     </PageHeader>
 
@@ -675,7 +694,7 @@ async function submit() {
         <div v-if="loading" class="section-loading"><el-skeleton :rows="6" animated /></div>
 
         <template v-else>
-          <!-- 概览: 系统摘要 + 发版信息 + 矩阵缺位 -->
+          <!-- 概览: 系统摘要 + 发版信息 -->
           <div v-if="section === 'overview'" class="overview-grid">
             <DataSection title="系统摘要">
               <KeyValue label="系统 ID" :value="subsystem?.id" mono />
@@ -729,6 +748,9 @@ async function submit() {
                   style="display: block; margin-top: 2px"
                 >
                   下一个窗口 {{ spanText(windowCheck.next) }}
+                </span>
+                <span class="weak small" style="display: block; margin-top: 2px">
+                  在职责矩阵配置
                 </span>
               </KeyValue>
               <KeyValue label="生效封板">
@@ -791,40 +813,6 @@ async function submit() {
                 title="暂无发布记录"
                 hint="该系统的变更项发布后，发布单会出现在这里。"
               />
-            </DataSection>
-
-            <DataSection
-              class="overview-missing"
-              title="矩阵缺位"
-              :subtitle="missingRoles.length ? `缺 ${missingRoles.length} 个角色` : '九角色齐全'"
-            >
-              <div v-if="matrixLoading" class="missing-loading">
-                <el-skeleton :rows="2" animated />
-              </div>
-              <el-alert
-                v-else-if="matrixError"
-                type="error"
-                :closable="false"
-                show-icon
-                :title="matrixError"
-              />
-              <div v-else-if="missingRoles.length" class="missing-tags">
-                <el-tag
-                  v-for="role in missingRoles"
-                  :key="role.role"
-                  type="warning"
-                  effect="plain"
-                  disable-transitions
-                >
-                  {{ role.label }}
-                </el-tag>
-                <router-link :to="{ path: '/matrix', query: { subsystemId: id } }" class="small">
-                  去维护职责矩阵
-                </router-link>
-              </div>
-              <p v-else class="weak small" style="margin: 0">
-                九角色均已配置成员；开始生产发布前每个角色至少 1 人。
-              </p>
             </DataSection>
           </div>
 
@@ -1186,10 +1174,6 @@ async function submit() {
   align-items: start;
 }
 
-.overview-missing {
-  grid-column: 1 / -1;
-}
-
 .section-body {
   display: flex;
   flex-direction: column;
@@ -1251,13 +1235,6 @@ async function submit() {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.missing-tags {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .text-ok {

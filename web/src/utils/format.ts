@@ -25,6 +25,10 @@ const LABELS: Record<string, string> = {
   ACTIVE: '启用',
   INACTIVE: '停用',
   ARCHIVED: '已归档',
+  // three-state system lifecycle (V41); OFFLINE is terminal
+  DRAFT: '未上线',
+  ONLINE: '已上线',
+  OFFLINE: '已下线',
   // gate
   TEST_PENDING: '待测试',
   TEST_PASS: '测试通过',
@@ -62,6 +66,9 @@ export type Tone = 'neutral' | 'accent' | 'success' | 'danger' | 'warn'
 const TONES: Record<string, Tone> = {
   ACTIVE: 'success',
   INACTIVE: 'neutral',
+  DRAFT: 'warn',
+  ONLINE: 'success',
+  OFFLINE: 'neutral',
   PENDING: 'neutral',
   CLOSED: 'neutral',
   TERMINATED: 'neutral',
