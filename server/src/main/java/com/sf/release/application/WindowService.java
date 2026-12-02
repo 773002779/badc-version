@@ -184,6 +184,16 @@ public class WindowService {
     }
 
     /**
+     * One unit of the duty matrix's window list. {@code configured} is true only when the unit has
+     * its own {@code UNIT} row; {@code window} is the <em>effective</em> view, so an unconfigured
+     * unit may still carry its subsystem's window with {@code inherited = true} (or {@code null}
+     * when neither level is configured).
+     */
+    public record UnitWindowView(long unitId, String unitName, String type, boolean configured,
+                                 WindowView window) {
+    }
+
+    /**
      * The window configured on a subsystem itself, or {@code null} when it has none. There is no
      * platform fallback any more: a subsystem without a window simply has no window.
      *
@@ -205,6 +215,52 @@ public class WindowService {
     public WindowView effectiveWindowForUnit(long unitId) {
         WindowHit hit = unitWindow(requireUnit(unitId));
         return hit == null ? null : toView(hit);
+    }
+
+    /**
+     * The effective window of every unit of a subsystem, ordered by unit name. Each entry says
+     * whether the unit has its own {@code UNIT} row ({@code configured}) and carries the effective
+     * window (its own override, else the subsystem's window marked {@code inherited}, else
+     * {@code null}). The subsystem window is loaded once and the unit rows are reused, so this is
+     * one query for the units plus one for their overrides instead of a per-unit reload.
+     */
+    public List<UnitWindowView> listUnitWindows(long subsystemId) {
+        requireNonNegative(subsystemId, "subsystemId");
+        List<DeployUnitPO> units = unitMapper.selectList(Wrappers.<DeployUnitPO>lambdaQuery()
+            .eq(DeployUnitPO::getSubsystemId, subsystemId)
+            .orderByAsc(DeployUnitPO::getName)
+            .orderByAsc(DeployUnitPO::getId));
+        if (units.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> unitIds = units.stream().map(DeployUnitPO::getId).toList();
+        Map<Long, ReleaseWindowPO> overrides = new LinkedHashMap<>();
+        for (ReleaseWindowPO row : windowMapper.selectList(Wrappers.<ReleaseWindowPO>lambdaQuery()
+                .eq(ReleaseWindowPO::getScope, WindowScope.UNIT.name())
+                .in(ReleaseWindowPO::getScopeId, unitIds))) {
+            overrides.put(row.getScopeId(), row);
+        }
+
+        ReleaseWindowPO subsystemRow = subsystemId <= 0 ? null
+            : windowMapper.selectByScope(WindowScope.SUBSYSTEM.name(), subsystemId);
+        ReleaseWindow subsystemWindow = subsystemRow == null ? null : load(subsystemRow);
+
+        List<UnitWindowView> views = new ArrayList<>(units.size());
+        for (DeployUnitPO unit : units) {
+            ReleaseWindowPO own = overrides.get(unit.getId());
+            WindowView window;
+            if (own != null) {
+                window = toView(new WindowHit(own.getId(), load(own), false));
+            } else if (subsystemWindow != null) {
+                window = toView(new WindowHit(subsystemRow.getId(), subsystemWindow, true));
+            } else {
+                window = null;
+            }
+            views.add(new UnitWindowView(unit.getId(), unit.getName(), unit.getType(),
+                own != null, window));
+        }
+        return List.copyOf(views);
     }
 
     /**
@@ -279,6 +335,45 @@ public class WindowService {
         WindowScope scope = parseScope(command.scope());
         long scopeId = requireScopeId(scope, command.scopeId());
         assertSaveInScope(scope, scopeId);
+        return doSave(scope, scopeId, command);
+    }
+
+    /**
+     * Writes a {@code UNIT} window for a unit the caller has already authorised and loaded (the
+     * unit-creation flow inserts the unit in the same transaction). This deliberately skips
+     * {@link ScopeGuard}: the creation caller has already passed the duty-matrix authority and is
+     * creating the unit it is configuring. It still refuses an unknown unit id, so a direct
+     * (non-HTTP) caller behaves like the save endpoint.
+     *
+     * <p>The write joins the caller's transaction, so a failed window validation rolls the unit row
+     * back with it. Exceptions are always cleared: unit creation does not carry an exception
+     * calendar (the create form has no exceptions field).
+     *
+     * @throws BizException 40000 an unknown unit or an invalid rule set/timezone
+     */
+    @Transactional
+    public SaveResult createForUnit(long unitId, SaveCommand command) {
+        return createForUnit(requireUnit(unitId), command);
+    }
+
+    /** The loaded-unit overload: no redundant lookup and no scope guard (see above). */
+    @Transactional
+    public SaveResult createForUnit(DeployUnitPO unit, SaveCommand command) {
+        if (command == null) {
+            throw new BizException(BizError.PARAM_INVALID, "窗口配置不能为空",
+                Map.of("body", "请求体不能为空"));
+        }
+        SaveCommand scoped = new SaveCommand(WindowScope.UNIT.name(), unit.getId(),
+            command.enabled(), command.timezone(), command.rules(), List.of());
+        return doSave(WindowScope.UNIT, unit.getId(), scoped);
+    }
+
+    /**
+     * The validated write shared by {@link #save} and {@link #createForUnit}: parse the rules and
+     * exceptions, upsert the header, replace the child sets and audit. It assumes the scope and the
+     * target entity have already been resolved and (for the normal save path) scope-guarded.
+     */
+    private SaveResult doSave(WindowScope scope, long scopeId, SaveCommand command) {
         boolean enabled = command.enabled() == null || command.enabled();
         ZoneId zone = parseZone(command.timezone());
         List<WindowRule> rules = parseRules(command.rules());

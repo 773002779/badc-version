@@ -111,11 +111,25 @@ class UnitServiceTest {
             .isInstanceOf(BizException.class)
             .extracting("error").isEqualTo(BizError.STATE_NOT_ALLOWED);
 
+        // Authority runs before the system lookup, so a caller without a role on the named system
+        // gets the same 40009 it would get if that system existed: a missing id cannot be told
+        // apart from an existing one it may not touch.
         assertThatThrownBy(() -> unitService.create(new CreateCmd(999_999L, "ghost-api", OWNER)))
-            .as("unknown subsystem")
+            .as("a stranger to the named system is refused before existence is revealed")
+            .isInstanceOf(BizException.class)
+            .extracting("error").isEqualTo(BizError.FORBIDDEN)
+            .satisfies(error -> assertThat(((BizError) error).getCode()).isEqualTo(40009));
+
+        // A caller who would hold an operations role (a stale matrix row left after the system was
+        // deleted) still receives the explicit not-found error.
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)"
+            + " VALUES (?, ?, 'PRIMARY_OPS', NOW(3))", 999_998L, OPS);
+        assertThatThrownBy(() -> unitService.create(new CreateCmd(999_998L, "ghost-api", OWNER)))
+            .as("genuinely missing system")
             .isInstanceOf(BizException.class)
             .extracting("error").isEqualTo(BizError.PARAM_INVALID)
-            .satisfies(error -> assertThat(((BizError) error).getCode()).isEqualTo(PARAM_INVALID_CODE));
+            .satisfies(error -> assertThat(((BizError) error).getCode())
+                .isEqualTo(PARAM_INVALID_CODE));
 
         assertThatThrownBy(() -> unitService.create(new CreateCmd(
             subsystemId, "quota-bad-owner", null, null, INACTIVE, null, null, null, null, null, null,

@@ -72,7 +72,38 @@ public final class UnitDtos {
         String artifactGroupId,
 
         @Size(max = 128, message = "制品 artifactId 长度不能超过 128")
-        String artifactArtifactId) {
+        String artifactArtifactId,
+
+        /*
+         * Task 7: optional unit-scope release window created together with the unit. Omitted means
+         * "no override"; the unit inherits its subsystem's window.
+         */
+        @Valid
+        UnitWindowRequest window) {
+    }
+
+    /** The optional release window of a unit-creation form. */
+    public record UnitWindowRequest(
+        Boolean enabled,
+
+        @Size(max = 64, message = "时区长度不能超过 64")
+        String timezone,
+
+        @Size(max = 16, message = "窗口规则数量不能超过 16")
+        @Valid
+        List<UnitWindowRuleRequest> rules) {
+    }
+
+    /** One weekly slot of the unit-creation window; times are {@code HH:mm} strings. */
+    public record UnitWindowRuleRequest(
+        @NotNull(message = "星期不能为空")
+        Integer dayOfWeek,
+
+        @NotBlank(message = "开始时间不能为空")
+        String start,
+
+        @NotBlank(message = "结束时间不能为空")
+        String end) {
     }
 
     /** Edit form: the same detail fields plus the lifecycle status. */

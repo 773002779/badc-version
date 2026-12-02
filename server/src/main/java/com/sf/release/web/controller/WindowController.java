@@ -36,6 +36,10 @@ import java.util.List;
  *       override, else its subsystem's window marked {@code inherited}); a unit that does not
  *       exist is rejected with 40000 (fail-closed: answering "no window" would be indistinguishable
  *       from a deleted unit and could hide a broken id);</li>
+ *   <li>{@code GET  /api/v1/windows/subsystem/{subsystemId}/units} — the effective window of
+ *       every unit of a subsystem for the duty matrix (task 7); any logged-in user, no data scope:
+ *       a matrix member must see the units of their system even when those units are outside their
+ *       unit scope;</li>
  *   <li>{@code PUT  /api/v1/windows} — save the subsystem window ({@code window:manage});</li>
  *   <li>{@code PUT  /api/v1/windows/unit/{unitId}} — save the unit's UNIT override
  *       ({@code window:manage});</li>
@@ -85,6 +89,17 @@ public class WindowController {
         WindowView view = windowService.effectiveWindowForUnit(unitId);
         return ApiResponse.ok(view == null ? WindowResponse.absent()
             : WindowResponse.of(view, List.of()));
+    }
+
+    /**
+     * The duty matrix's unit window list (task 7). Deliberately not {@code @DataScope}: the panel
+     * lists every unit of the system, including units outside the caller's unit scope, and the
+     * response is a read of window configuration only.
+     */
+    @GetMapping("/subsystem/{subsystemId}/units")
+    public ApiResponse<List<WindowService.UnitWindowView>> listUnitWindows(
+            @PathVariable("subsystemId") long subsystemId) {
+        return ApiResponse.ok(windowService.listUnitWindows(subsystemId));
     }
 
     @RequirePerm(Permissions.WINDOW_MANAGE)

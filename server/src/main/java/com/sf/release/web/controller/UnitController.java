@@ -11,13 +11,18 @@ import com.sf.release.application.UnitAppService.PageResult;
 import com.sf.release.application.UnitAppService.UnitView;
 import com.sf.release.application.UnitAppService.UpdateCmd;
 import com.sf.release.application.UnitReleaseSummaryService;
+import com.sf.release.application.WindowService;
 import com.sf.release.common.ApiResponse;
+import com.sf.release.common.BizError;
+import com.sf.release.common.BizException;
 import com.sf.release.common.security.DataScope;
 import com.sf.release.web.dto.UnitDtos.AddEnvDeRequest;
 import com.sf.release.web.dto.UnitDtos.BindCodingTasksRequest;
 import com.sf.release.web.dto.UnitDtos.BindingRequest;
 import com.sf.release.web.dto.UnitDtos.CreateUnitRequest;
 import com.sf.release.web.dto.UnitDtos.UnitReleaseSummaryResponse;
+import com.sf.release.web.dto.UnitDtos.UnitWindowRequest;
+import com.sf.release.web.dto.UnitDtos.UnitWindowRuleRequest;
 import com.sf.release.web.dto.UnitDtos.UpdateUnitRequest;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -29,7 +34,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 部署单元管理 endpoints. Every handler is authenticated by {@code PermissionInterceptor}.
@@ -97,7 +104,8 @@ public class UnitController {
             request.module(),
             request.tag(),
             request.artifactGroupId(),
-            request.artifactArtifactId())));
+            request.artifactArtifactId(),
+            unitWindow(request.window()))));
     }
 
     @DataScope
@@ -183,6 +191,42 @@ public class UnitController {
             request.resourceName(),
             request.codingDeployTarget(),
             request.deployBatchNo() == null ? 0 : request.deployBatchNo())));
+    }
+
+    /** Maps the optional create-form window; an absent block means "no UNIT override". */
+    private static UnitAppService.UnitWindow unitWindow(UnitWindowRequest request) {
+        if (request == null) {
+            return null;
+        }
+        return new UnitAppService.UnitWindow(
+            request.enabled(), request.timezone(), windowRules(request.rules()));
+    }
+
+    private static List<WindowService.RuleInput> windowRules(
+            List<UnitWindowRuleRequest> rules) {
+        if (rules == null) {
+            return List.of();
+        }
+        return rules.stream()
+            .map(rule -> rule == null ? null
+                : new WindowService.RuleInput(
+                    rule.dayOfWeek() == null ? 0 : rule.dayOfWeek(),
+                    parseWindowTime(rule.start(), "start"),
+                    parseWindowTime(rule.end(), "end")))
+            .toList();
+    }
+
+    /**
+     * Parses the create form's {@code HH:mm} strings into the service's {@link LocalTime}. A bad
+     * value is a 40000 with the offending field, not a generic 500.
+     */
+    private static LocalTime parseWindowTime(String raw, String field) {
+        try {
+            return LocalTime.parse(raw);
+        } catch (RuntimeException ex) {
+            throw new BizException(BizError.PARAM_INVALID, "时间格式不合法：" + raw,
+                Map.of(field, raw == null ? "" : raw));
+        }
     }
 
     private static BindingCmd toCommand(BindingRequest request) {

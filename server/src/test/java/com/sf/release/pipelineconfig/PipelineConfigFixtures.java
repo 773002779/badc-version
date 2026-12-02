@@ -87,12 +87,6 @@ final class PipelineConfigFixtures {
         }
     }
 
-    /** A non-ADMIN role that holds {@code setting:manage} but is limited to explicit unit scopes. */
-    static void givenUnitSettingsRole(JdbcTemplate jdbc) {
-        jdbc.update("INSERT INTO role_permission (role, perm) VALUES (?, 'setting:manage')",
-            SCOPE_ROLE);
-    }
-
     static void givenScope(JdbcTemplate jdbc, String userId, long unitId) {
         jdbc.update("INSERT INTO user_scope (user_id, scope_type, scope_id)"
             + " VALUES (?, 'UNIT', ?)", userId, unitId);

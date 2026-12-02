@@ -97,7 +97,8 @@ class UnitControllerTest {
     }
 
     @Test
-    void mutation_follows_the_duty_matrix_and_unknown_subsystem_is_40000() throws Exception {
+    void mutation_follows_the_duty_matrix_and_an_unknown_subsystem_is_not_enumerable()
+            throws Exception {
         mvc.perform(post("/units")
                 .header(USER_HEADER, DEV)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -114,10 +115,23 @@ class UnitControllerTest {
 
         assertThatNoUnits();
 
+        // Authority is checked before the system lookup, so an OPS member who names an unknown id
+        // gets the same 40009 it would get for an existing system it may not touch.
         mvc.perform(post("/units")
                 .header(USER_HEADER, OPS)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(unitBody("quota-ghost", 999_999L)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40009));
+
+        // A stale matrix row (the system was deleted after the role was granted) still reaches the
+        // explicit not-found answer, so a genuinely missing system stays a clear 40000.
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)"
+            + " VALUES (?, ?, 'PRIMARY_OPS', NOW(3))", 999_998L, OPS);
+        mvc.perform(post("/units")
+                .header(USER_HEADER, OPS)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(unitBody("quota-ghost", 999_998L)))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(40000));
 

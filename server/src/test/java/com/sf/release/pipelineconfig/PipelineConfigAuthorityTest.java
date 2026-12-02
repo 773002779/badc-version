@@ -151,6 +151,38 @@ class PipelineConfigAuthorityTest {
         assertThat(configRows(unitId)).isZero();
     }
 
+    /**
+     * The write authority is derived from the loaded unit's subsystem: an operations role on
+     * subsystem A must not save the configuration of a unit of subsystem B, even when the caller
+     * has unit scope on it (so the refusal is the authority check, not the scope guard).
+     */
+    @Test
+    void an_ops_member_of_another_system_cannot_save() throws Exception {
+        long ownSystem = subsystemId;
+        long foreignSystem = PipelineConfigFixtures.givenSubsystem(jdbc, "p6c-auth-foreign");
+        long foreignUnit = PipelineConfigFixtures.givenUnit(jdbc, foreignSystem,
+            "p6c-auth-foreign-api");
+        String userId = "p6c-cross-a";
+        givenMatrix(userId, "PRIMARY_OPS");
+        assertThat(ownSystem).isNotEqualTo(foreignSystem);
+        PipelineConfigFixtures.givenScope(jdbc, userId, foreignUnit);
+
+        mvc.perform(get(PATH, foreignUnit).header(USER_HEADER, userId))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(0))
+            .andExpect(jsonPath("$.data.unitId").value(foreignUnit));
+
+        mvc.perform(put(PATH, foreignUnit).header(USER_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body("false", "15", "3", "REVERSE")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40009));
+
+        assertThat(configRows(foreignUnit))
+            .as("a cross-system save writes no row")
+            .isZero();
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private void givenMatrix(String userId, String role) {

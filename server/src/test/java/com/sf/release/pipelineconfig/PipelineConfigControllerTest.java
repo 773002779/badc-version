@@ -196,7 +196,8 @@ class PipelineConfigControllerTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(40009));
 
-        // setting:manage plus a unit scope is enough to read, no longer enough to write.
+        // A unit scope alone is enough to read, but never enough to write: saving needs one of the
+        // owning system's four operations roles.
         mvc.perform(get(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.UNIT_SETTINGS))
             .andExpect(jsonPath("$.code").value(0));
         mvc.perform(put(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.UNIT_SETTINGS)

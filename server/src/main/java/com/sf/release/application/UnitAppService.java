@@ -19,6 +19,7 @@ import com.sf.release.domain.resource.EnvKind;
 import com.sf.release.domain.resource.TaskKind;
 import com.sf.release.domain.resource.UnitStatus;
 import com.sf.release.domain.resource.UnitType;
+import com.sf.release.domain.window.WindowScope;
 import com.sf.release.infra.repo.AppUserRepository;
 import com.sf.release.infra.repo.CodingTaskBindingMapper;
 import com.sf.release.infra.repo.DeployUnitMapper;
@@ -108,6 +109,7 @@ public class UnitAppService {
     private final AuditService audit;
     private final SubsystemAuthority authority;
     private final SubsystemLifecycleService lifecycle;
+    private final WindowService windowService;
 
     public UnitAppService(DeployUnitMapper unitMapper,
                           EnvDeMapper envDeMapper,
@@ -117,7 +119,8 @@ public class UnitAppService {
                           ObjectMapper objectMapper,
                           AuditService audit,
                           SubsystemAuthority authority,
-                          SubsystemLifecycleService lifecycle) {
+                          SubsystemLifecycleService lifecycle,
+                          WindowService windowService) {
         this.unitMapper = unitMapper;
         this.envDeMapper = envDeMapper;
         this.bindingMapper = bindingMapper;
@@ -127,6 +130,7 @@ public class UnitAppService {
         this.audit = audit;
         this.authority = authority;
         this.lifecycle = lifecycle;
+        this.windowService = windowService;
     }
 
     /** Creates a unit under an existing subsystem and returns its id. */
@@ -139,12 +143,16 @@ public class UnitAppService {
             throw new BizException(BizError.PARAM_INVALID, "所属系统不能为空",
                 Map.of("subsystemId", "不能为空"));
         }
+        // Authority first: a caller who cannot manage the named system must not be able to tell an
+        // existing system (40009) from a missing one (40000). Only a caller that would hold an
+        // operations role — impossible unless stale matrix rows survive a deletion — reaches the
+        // explicit not-found answer below.
+        authority.assertCanManageUnits(cmd.subsystemId());
         SubsystemPO subsystem = subsystemMapper.selectById(cmd.subsystemId());
         if (subsystem == null) {
             throw new BizException(BizError.PARAM_INVALID, "所属系统不存在",
                 Map.of("subsystemId", cmd.subsystemId()));
         }
-        authority.assertCanManageUnits(cmd.subsystemId());
         lifecycle.assertUnitsWritable(cmd.subsystemId());
         String name = requireName(cmd.name());
         requireNameAvailable(cmd.subsystemId(), name, null);
@@ -182,6 +190,13 @@ public class UnitAppService {
         } catch (DuplicateKeyException ex) {
             // Concurrent create won the unique-key race after our pre-check.
             throw duplicateName(name);
+        }
+        // The window is part of the same transaction: invalid rules/timezone roll the unit back.
+        // The loaded row is passed directly, so the window write does not reload the unit.
+        if (cmd.window() != null) {
+            windowService.createForUnit(po, new WindowService.SaveCommand(
+                WindowScope.UNIT.name(), po.getId(), cmd.window().enabled(),
+                cmd.window().timezone(), cmd.window().rules(), List.of()));
         }
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("name", name);
@@ -344,12 +359,15 @@ public class UnitAppService {
      */
     @Transactional
     public void bindCodingTasks(long unitId, List<BindingCmd> bindings) {
+        // Authority first, matching create/addEnvDe: a caller without unit-maintenance rights is
+        // refused 40009 even when the request body is empty.
+        DeployUnit existing = loadScoped(unitId);
+        requireUnitWritable(existing);
+
         if (bindings == null || bindings.isEmpty()) {
             throw new BizException(BizError.PARAM_INVALID, "CODING 任务绑定不能为空",
                 Map.of("bindings", "不能为空"));
         }
-        DeployUnit existing = loadScoped(unitId);
-        requireUnitWritable(existing);
 
         Map<TaskKind, BindingCmd> byKind = new EnumMap<>(TaskKind.class);
         for (BindingCmd binding : bindings) {
@@ -796,6 +814,10 @@ public class UnitAppService {
             de.createdAt(), de.updatedAt());
     }
 
+    /** The optional unit-scope release window carried by a create command (task 7). */
+    public record UnitWindow(Boolean enabled, String timezone, List<WindowService.RuleInput> rules) {
+    }
+
     /** Create command. The three-argument shorthand leaves the detail fields empty. */
     public record CreateCmd(
         Long subsystemId,
@@ -813,11 +835,12 @@ public class UnitAppService {
         String module,
         String tag,
         String artifactGroupId,
-        String artifactArtifactId) {
+        String artifactArtifactId,
+        UnitWindow window) {
 
         public CreateCmd(Long subsystemId, String name, String ownerId) {
             this(subsystemId, name, null, null, ownerId, null, null, null, null, null, null,
-                null, null, null, null, null);
+                null, null, null, null, null, null);
         }
 
         /** The pre-V29 form: no artifact coordinates (a deployment unit ignores them anyway). */
@@ -826,7 +849,18 @@ public class UnitAppService {
                          String modulePath, String deployType, String imageType, String imageName,
                          String module, String tag) {
             this(subsystemId, name, type, du, ownerId, frameworkTemplate, branchMode, description,
-                modulePath, deployType, imageType, imageName, module, tag, null, null);
+                modulePath, deployType, imageType, imageName, module, tag, null, null, null);
+        }
+
+        /** The V29 form: artifact coordinates but no window (window creation is task 7). */
+        public CreateCmd(Long subsystemId, String name, String type, String du, String ownerId,
+                         String frameworkTemplate, String branchMode, String description,
+                         String modulePath, String deployType, String imageType, String imageName,
+                         String module, String tag, String artifactGroupId,
+                         String artifactArtifactId) {
+            this(subsystemId, name, type, du, ownerId, frameworkTemplate, branchMode, description,
+                modulePath, deployType, imageType, imageName, module, tag, artifactGroupId,
+                artifactArtifactId, null);
         }
     }
 

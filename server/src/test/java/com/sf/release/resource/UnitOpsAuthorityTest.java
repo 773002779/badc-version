@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -104,6 +105,59 @@ class UnitOpsAuthorityTest {
         }
     }
 
+    /**
+     * The subsystem authority is derived from the loaded unit, so the boundary must be pinned:
+     * an operations role on system A is not an operations role on system B, even when the caller
+     * has unit scope on B's unit (so the refusal comes from the authority check, not the scope
+     * guard).
+     */
+    @Test
+    void an_ops_member_of_one_system_cannot_write_units_of_another() throws Exception {
+        long ownSystem = givenSubsystem("T6-CROSS-OWN", "ONLINE");
+        long foreignSystem = givenSubsystem("T6-CROSS-FOREIGN", "ONLINE");
+        String userId = "t6-cross-a";
+        givenMatrix(userId, ownSystem, "PRIMARY_OPS");
+        long foreignUnit = givenUnit(foreignSystem, "t6-cross-unit-b");
+        jdbc.update("INSERT INTO user_scope (user_id, scope_type, scope_id)"
+            + " VALUES (?, 'UNIT', ?)", userId, foreignUnit);
+
+        mvc.perform(put("/units/{id}", foreignUnit)
+                .header(USER_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"t6-cross-renamed\",\"ownerId\":\"" + OWNER + "\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40009));
+
+        mvc.perform(put("/units/{id}/coding-tasks", foreignUnit)
+                .header(USER_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"bindings\":[{\"taskKind\":\"BUILD\",\"taskId\":\"P-BUILD\"}]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40009));
+
+        mvc.perform(post("/units/{id}/env-des", foreignUnit)
+                .header(USER_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"envKind\":\"TEST\",\"deName\":\"de-cross\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40009));
+
+        mvc.perform(post("/units")
+                .header(USER_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"subsystemId\":" + foreignSystem + ",\"name\":\"t6-cross-new\","
+                    + "\"ownerId\":\"" + OWNER + "\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40009));
+
+        assertThat(jdbc.queryForObject("SELECT name FROM deploy_unit WHERE id = ?", String.class,
+            foreignUnit)).isEqualTo("t6-cross-unit-b");
+        assertThat(count("SELECT COUNT(*) FROM coding_task_binding WHERE unit_id = ?", foreignUnit))
+            .isZero();
+        assertThat(count("SELECT COUNT(*) FROM env_de WHERE unit_id = ?", foreignUnit)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM deploy_unit WHERE name = 't6-cross-new'")).isZero();
+    }
+
     // ------------------------------------------------------------------ actions
 
     private long createUnit(String userId, long subsystemId, String name) throws Exception {
@@ -156,6 +210,10 @@ class UnitOpsAuthorityTest {
                     + "\"ownerId\":\"" + OWNER + "\"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(40009));
+        assertThat(count("SELECT COUNT(*) FROM deploy_unit WHERE subsystem_id = ? AND name = ?",
+            subsystemId, name))
+            .as("a refused create writes no unit row")
+            .isZero();
 
         long unitId = givenUnit(subsystemId, name + "-existing");
 
@@ -165,6 +223,10 @@ class UnitOpsAuthorityTest {
                 .content("{\"name\":\"" + name + "-v2\",\"ownerId\":\"" + OWNER + "\"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(40009));
+        assertThat(jdbc.queryForObject("SELECT name FROM deploy_unit WHERE id = ?", String.class,
+            unitId))
+            .as("a refused update leaves the unit unchanged")
+            .isEqualTo(name + "-existing");
 
         mvc.perform(put("/units/{id}/coding-tasks", unitId)
                 .header(USER_HEADER, userId)
@@ -172,6 +234,9 @@ class UnitOpsAuthorityTest {
                 .content("{\"bindings\":[{\"taskKind\":\"BUILD\",\"taskId\":\"P-BUILD\"}]}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(40009));
+        assertThat(count("SELECT COUNT(*) FROM coding_task_binding WHERE unit_id = ?", unitId))
+            .as("a refused bind writes no binding row")
+            .isZero();
 
         mvc.perform(post("/units/{id}/env-des", unitId)
                 .header(USER_HEADER, userId)
@@ -179,6 +244,14 @@ class UnitOpsAuthorityTest {
                 .content("{\"envKind\":\"TEST\",\"deName\":\"de-" + unitId + "\"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(40009));
+        assertThat(count("SELECT COUNT(*) FROM env_de WHERE unit_id = ?", unitId))
+            .as("a refused DE create writes no env_de row")
+            .isZero();
+    }
+
+    private int count(String sql, Object... args) {
+        Integer rows = jdbc.queryForObject(sql, Integer.class, args);
+        return rows == null ? 0 : rows;
     }
 
     // ------------------------------------------------------------------ fixtures
