@@ -106,6 +106,8 @@ public class UnitAppService {
     private final AppUserRepository appUserRepository;
     private final ObjectMapper objectMapper;
     private final AuditService audit;
+    private final SubsystemAuthority authority;
+    private final SubsystemLifecycleService lifecycle;
 
     public UnitAppService(DeployUnitMapper unitMapper,
                           EnvDeMapper envDeMapper,
@@ -113,7 +115,9 @@ public class UnitAppService {
                           SubsystemMapper subsystemMapper,
                           AppUserRepository appUserRepository,
                           ObjectMapper objectMapper,
-                          AuditService audit) {
+                          AuditService audit,
+                          SubsystemAuthority authority,
+                          SubsystemLifecycleService lifecycle) {
         this.unitMapper = unitMapper;
         this.envDeMapper = envDeMapper;
         this.bindingMapper = bindingMapper;
@@ -121,6 +125,8 @@ public class UnitAppService {
         this.appUserRepository = appUserRepository;
         this.objectMapper = objectMapper;
         this.audit = audit;
+        this.authority = authority;
+        this.lifecycle = lifecycle;
     }
 
     /** Creates a unit under an existing subsystem and returns its id. */
@@ -138,6 +144,8 @@ public class UnitAppService {
             throw new BizException(BizError.PARAM_INVALID, "所属系统不存在",
                 Map.of("subsystemId", cmd.subsystemId()));
         }
+        authority.assertCanManageUnits(cmd.subsystemId());
+        lifecycle.assertUnitsWritable(cmd.subsystemId());
         String name = requireName(cmd.name());
         requireNameAvailable(cmd.subsystemId(), name, null);
         UnitType type = parseEnum(UnitType.class, cmd.type(), UnitType.UNIT, "type", "类型");
@@ -205,6 +213,7 @@ public class UnitAppService {
             throw new BizException(BizError.PARAM_INVALID, "更新参数不能为空");
         }
         DeployUnit existing = loadScoped(id);
+        requireUnitWritable(existing);
         String name = requireName(cmd.name());
         requireNameAvailable(existing.subsystemId(), name, id);
         UnitType type = parseEnum(UnitType.class, cmd.type(), existing.type(), "type", "类型");
@@ -339,7 +348,8 @@ public class UnitAppService {
             throw new BizException(BizError.PARAM_INVALID, "CODING 任务绑定不能为空",
                 Map.of("bindings", "不能为空"));
         }
-        loadScoped(unitId);
+        DeployUnit existing = loadScoped(unitId);
+        requireUnitWritable(existing);
 
         Map<TaskKind, BindingCmd> byKind = new EnumMap<>(TaskKind.class);
         for (BindingCmd binding : bindings) {
@@ -438,6 +448,7 @@ public class UnitAppService {
     @Transactional
     public long addEnvDe(long unitId, EnvDeCmd cmd) {
         DeployUnit unit = loadScoped(unitId);
+        requireUnitWritable(unit);
         if (unit.type() == UnitType.LIB) {
             // FR-R-03: a second-party library has no deployment or environment config.
             throw new BizException(BizError.STATE_NOT_ALLOWED, "二方库不配置部署环境",
@@ -564,6 +575,16 @@ public class UnitAppService {
             throw notFound(id);
         }
         return po.toDomain();
+    }
+
+    /**
+     * The write authority of a unit: one of the owning system's four operations roles, then the
+     * lifecycle state. The authority check comes first so an {@code OFFLINE} system cannot hide a
+     * caller who had no authority to begin with; both refuse with 40009.
+     */
+    private void requireUnitWritable(DeployUnit unit) {
+        authority.assertCanManageUnits(unit.subsystemId());
+        lifecycle.assertUnitsWritable(unit.subsystemId());
     }
 
     private void requireNameAvailable(long subsystemId, String name, Long excludingId) {

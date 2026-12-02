@@ -506,6 +506,9 @@ class AuditWiringTest {
     void unit_create_and_update_write_unit_scoped_resource_events() {
         AuditFixtures.givenUser(jdbc, AuditFixtures.USER);
         TestUserContext.allUnits(AuditFixtures.USER);
+        // Unit writes follow the duty matrix; the audit actor is one of this system's ops roles.
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)"
+            + " VALUES (?, ?, 'PRIMARY_OPS', NOW(3))", subsystem, AuditFixtures.USER);
 
         long id = units.create(new UnitAppService.CreateCmd(subsystem, "AUD-NEW-UNIT",
             AuditFixtures.USER));

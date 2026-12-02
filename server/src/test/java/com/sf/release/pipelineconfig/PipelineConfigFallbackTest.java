@@ -1,5 +1,7 @@
 package com.sf.release.pipelineconfig;
 
+import com.sf.release.application.SubsystemAuthority;
+import com.sf.release.application.SubsystemLifecycleService;
 import com.sf.release.application.audit.AuditService;
 import com.sf.release.application.settings.PipelineConfigService;
 import com.sf.release.domain.pipeline.UnitPipelineConfig;
@@ -67,7 +69,8 @@ class PipelineConfigFallbackTest {
     void the_service_read_degrades_to_null_and_the_defaults_are_the_documented_on_es() {
         when(configMapper.selectById(42L)).thenThrow(new IllegalStateException("db down"));
         PipelineConfigService service = new PipelineConfigService(configMapper,
-            mock(DeployUnitMapper.class), mock(AuditService.class));
+            mock(DeployUnitMapper.class), mock(AuditService.class),
+            mock(SubsystemAuthority.class), mock(SubsystemLifecycleService.class));
 
         assertThat(service.configOfUnit(42L)).isNull();
         assertThat(UnitPipelineConfig.DEFAULTS.envChecksEnabled()).isTrue();

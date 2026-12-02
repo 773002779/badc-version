@@ -152,6 +152,10 @@ class PipelineConfigEffectTest {
         handlers.clear();
 
         subsystemId = PipelineConfigFixtures.givenSubsystem(jdbc, "p6c-effect");
+        // The pipeline configuration save follows the duty matrix; the caller is an ops role.
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)"
+            + " VALUES (?, ?, 'PRIMARY_OPS', NOW(3))", subsystemId,
+            PipelineConfigFixtures.OWNER);
         taskId = PipelineConfigFixtures.givenTask(jdbc, subsystemId, "p6c-effect-task");
 
         unitId = PipelineConfigFixtures.givenUnit(jdbc, subsystemId, "p6c-effect-api");

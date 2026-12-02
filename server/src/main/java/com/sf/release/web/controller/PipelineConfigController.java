@@ -4,8 +4,6 @@ import com.sf.release.application.settings.PipelineConfigService;
 import com.sf.release.application.settings.PipelineConfigService.UnitPipelineConfigView;
 import com.sf.release.common.ApiResponse;
 import com.sf.release.common.security.DataScope;
-import com.sf.release.common.security.Permissions;
-import com.sf.release.common.security.RequirePerm;
 import com.sf.release.web.dto.PipelineConfigDtos;
 import com.sf.release.web.dto.PipelineConfigDtos.PipelineConfigResponse;
 import com.sf.release.web.dto.PipelineConfigDtos.SavePipelineConfigRequest;
@@ -27,10 +25,12 @@ import org.springframework.web.bind.annotation.RestController;
  *       configuration before/after, {@code scope_unit_id = unitId}) is recorded.</li>
  * </ul>
  *
- * <p><strong>Permission and scope.</strong> Both endpoints require {@code setting:manage}; the
- * application service calls {@code ScopeGuard.assertUnitInScope} for a non-ALL caller (40009). The
- * unit exists check and the numeric parsing/range validation also live there, so a non-HTTP caller
- * behaves exactly like the page.
+ * <p><strong>Permission and scope.</strong> Reading needs data scope only; writing additionally
+ * needs one of the owning system's four operations roles and a system that is not {@code OFFLINE}
+ * (40009), checked inside {@code PipelineConfigService}. The application service calls
+ * {@code ScopeGuard.assertUnitInScope} for a non-ALL caller, so a caller with neither scope nor
+ * matrix membership is refused on both endpoints. The unit exists check and the numeric
+ * parsing/range validation also live there, so a non-HTTP caller behaves exactly like the page.
  *
  * <p><strong>Thin translation layer.</strong> The caller identity comes from the request (never the
  * body) and the controller imports no domain/infra class: the DTO carries strings and the
@@ -46,14 +46,12 @@ public class PipelineConfigController {
         this.pipelineConfigs = pipelineConfigs;
     }
 
-    @RequirePerm(Permissions.SETTING_MANAGE)
     @DataScope
     @GetMapping("/units/{unitId}/pipeline-config")
     public ApiResponse<PipelineConfigResponse> get(@PathVariable long unitId) {
         return ApiResponse.ok(PipelineConfigDtos.of(pipelineConfigs.view(unitId)));
     }
 
-    @RequirePerm(Permissions.SETTING_MANAGE)
     @DataScope
     @PutMapping("/units/{unitId}/pipeline-config")
     public ApiResponse<PipelineConfigResponse> save(

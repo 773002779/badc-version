@@ -20,9 +20,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * HTTP seam of 部署单元管理: the real interceptor/JdbcAuthProvider data scope, the
- * {@code setting:manage} gate, the create/environment JSON mapping and the
- * {@code deploy_batch_no} contract.
+ * HTTP seam of 部署单元管理: the real interceptor/JdbcAuthProvider data scope, the duty-matrix
+ * write authority (the four operations roles; {@code setting:manage} is not consulted), the
+ * create/environment JSON mapping and the {@code deploy_batch_no} contract.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -33,6 +33,7 @@ class UnitControllerTest {
     private static final String ADMIN = "t5-http-admin";
     private static final String DEV = "t5-http-dev";
     private static final String NO_SCOPE = "t5-http-noscope";
+    private static final String OPS = "t5-http-ops";
     private static final String OWNER = "01388007";
 
     @Autowired MockMvc mvc;
@@ -46,21 +47,28 @@ class UnitControllerTest {
         jdbc.update("DELETE FROM env_de");
         jdbc.update("DELETE FROM coding_task_binding");
         jdbc.update("DELETE FROM deploy_unit");
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM subsystem");
-        jdbc.update("DELETE FROM user_scope WHERE user_id IN (?, ?, ?)", ADMIN, DEV, NO_SCOPE);
-        jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?, ?)", ADMIN, DEV, NO_SCOPE);
-        jdbc.update("DELETE FROM app_user WHERE id IN (?, ?, ?, ?)", ADMIN, DEV, NO_SCOPE, OWNER);
+        jdbc.update("DELETE FROM user_scope WHERE user_id IN (?, ?, ?, ?)",
+            ADMIN, DEV, NO_SCOPE, OPS);
+        jdbc.update("DELETE FROM user_role WHERE user_id IN (?, ?, ?, ?)",
+            ADMIN, DEV, NO_SCOPE, OPS);
+        jdbc.update("DELETE FROM app_user WHERE id IN (?, ?, ?, ?, ?)",
+            ADMIN, DEV, NO_SCOPE, OPS, OWNER);
         givenUser(ADMIN, "ADMIN");
         givenUser(DEV, "DEV");
         givenUser(NO_SCOPE, "TEST");
+        givenUser(OPS);
         givenUser(OWNER);
         subsystemId = givenSubsystem("SCC-QUOTA");
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)"
+            + " VALUES (?, ?, 'PRIMARY_OPS', NOW(3))", subsystemId, OPS);
     }
 
     @Test
     void unit_list_honors_data_scope_from_the_request_identity() throws Exception {
-        long unitA = createUnit(ADMIN, "quota-api", subsystemId);
-        long unitB = createUnit(ADMIN, "quota-worker", subsystemId);
+        long unitA = createUnit(OPS, "quota-api", subsystemId);
+        long unitB = createUnit(OPS, "quota-worker", subsystemId);
         jdbc.update("INSERT INTO user_scope (user_id, scope_type, scope_id) VALUES (?, 'UNIT', ?)",
             DEV, unitA);
 
@@ -89,7 +97,7 @@ class UnitControllerTest {
     }
 
     @Test
-    void mutation_requires_setting_manage_and_unknown_subsystem_is_40000() throws Exception {
+    void mutation_follows_the_duty_matrix_and_unknown_subsystem_is_40000() throws Exception {
         mvc.perform(post("/units")
                 .header(USER_HEADER, DEV)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -97,19 +105,26 @@ class UnitControllerTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(40009));
 
+        mvc.perform(post("/units")
+                .header(USER_HEADER, ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(unitBody("quota-admin-denied", subsystemId)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40009));
+
         assertThatNoUnits();
 
         mvc.perform(post("/units")
-                .header(USER_HEADER, ADMIN)
+                .header(USER_HEADER, OPS)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(unitBody("quota-ghost", 999_999L)))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(40000));
 
-        long id = createUnit(ADMIN, "quota-api", subsystemId);
+        long id = createUnit(OPS, "quota-api", subsystemId);
 
         mvc.perform(post("/units/{id}/env-des", id)
-                .header(USER_HEADER, ADMIN)
+                .header(USER_HEADER, OPS)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"envKind\":\"PROD\",\"deName\":\"cwsp-quota-api-prod\","
                     + "\"deployBatchNo\":5}"))
@@ -125,10 +140,10 @@ class UnitControllerTest {
 
     @Test
     void coding_task_bindings_round_trip_and_stay_scoped() throws Exception {
-        long id = createUnit(ADMIN, "quota-api", subsystemId);
+        long id = createUnit(OPS, "quota-api", subsystemId);
 
         mvc.perform(put("/units/{id}/coding-tasks", id)
-                .header(USER_HEADER, ADMIN)
+                .header(USER_HEADER, OPS)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"bindings\":["
                     + "{\"taskKind\":\"BUILD\",\"taskId\":\"P-BUILD\","
@@ -158,7 +173,7 @@ class UnitControllerTest {
 
     @Test
     void coding_jobs_endpoint_checks_the_project_before_talking_to_the_engine() throws Exception {
-        long id = createUnit(ADMIN, "quota-api", subsystemId);
+        long id = createUnit(OPS, "quota-api", subsystemId);
 
         // This subsystem has no CODING project, so the picker is empty for a truthful reason.
         mvc.perform(get("/units/{id}/coding-jobs", id)

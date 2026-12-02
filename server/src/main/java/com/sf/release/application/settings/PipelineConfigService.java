@@ -1,6 +1,8 @@
 package com.sf.release.application.settings;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.sf.release.application.SubsystemAuthority;
+import com.sf.release.application.SubsystemLifecycleService;
 import com.sf.release.application.audit.AuditCommand;
 import com.sf.release.application.audit.AuditService;
 import com.sf.release.common.BizError;
@@ -11,6 +13,7 @@ import com.sf.release.domain.pipeline.BatchOrder;
 import com.sf.release.domain.pipeline.UnitPipelineConfig;
 import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.UnitPipelineConfigMapper;
+import com.sf.release.infra.repo.po.DeployUnitPO;
 import com.sf.release.infra.repo.po.UnitPipelineConfigPO;
 import com.sf.release.infra.security.ScopeGuard;
 import com.sf.release.infra.security.UserContext;
@@ -47,6 +50,12 @@ import java.util.Map;
  * non-ALL caller is limited to its {@code user_scope} units) and the write records one
  * {@code SETTING_UPDATE} row with object type {@code UNIT}, object id the unit id, the whole
  * configuration as before/after and {@code scope_unit_id = unitId}.
+ *
+ * <p><strong>Write authority.</strong> Reading needs data scope only, so any matrix member of the
+ * system can show the configuration. Saving additionally needs one of the owning system's four
+ * operations roles and a system that is not {@code OFFLINE}: {@code ADMIN} and the read-only matrix
+ * roles are refused with {@code 40009}. The authority check runs before the lifecycle check, so a
+ * state can never skip it.
  */
 @Service
 public class PipelineConfigService {
@@ -56,13 +65,19 @@ public class PipelineConfigService {
     private final UnitPipelineConfigMapper configMapper;
     private final DeployUnitMapper unitMapper;
     private final AuditService audit;
+    private final SubsystemAuthority authority;
+    private final SubsystemLifecycleService lifecycle;
 
     public PipelineConfigService(UnitPipelineConfigMapper configMapper,
                                  DeployUnitMapper unitMapper,
-                                 AuditService audit) {
+                                 AuditService audit,
+                                 SubsystemAuthority authority,
+                                 SubsystemLifecycleService lifecycle) {
         this.configMapper = configMapper;
         this.unitMapper = unitMapper;
         this.audit = audit;
+        this.authority = authority;
+        this.lifecycle = lifecycle;
     }
 
     // ------------------------------------------------------------------ reads
@@ -108,13 +123,16 @@ public class PipelineConfigService {
      * parsed and range-checked here. A successful save writes one {@code SETTING_UPDATE} audit row
      * with the whole configuration before/after.
      *
-     * @throws BizException 40000 an invalid value or a missing unit; 40009 no data scope
+     * @throws BizException 40000 an invalid value or a missing unit; 40009 no data scope, no
+     *     unit-maintenance authority or an {@code OFFLINE} system
      */
     public UnitPipelineConfigView save(long unitId, String envChecksEnabled,
                                        String buildTimeoutMinutes, String deployTimeoutMinutes,
                                        String batchOrder) {
         ScopeGuard.assertUnitInScope(unitId);
-        requireUnit(unitId);
+        DeployUnitPO unit = requireUnit(unitId);
+        authority.assertCanManageUnits(unit.getSubsystemId());
+        lifecycle.assertUnitsWritable(unit.getSubsystemId());
         boolean envEnabled = parseEnvChecksEnabled(envChecksEnabled);
         int buildMinutes = parseMinutes(buildTimeoutMinutes, "buildTimeoutMinutes", "构建超时",
             UnitPipelineConfig.MIN_BUILD_TIMEOUT_MINUTES,
@@ -191,11 +209,13 @@ public class PipelineConfigService {
             BatchOrder.FORWARD.label(), false, null, null);
     }
 
-    private void requireUnit(long unitId) {
-        if (unitMapper.selectById(unitId) == null) {
+    private DeployUnitPO requireUnit(long unitId) {
+        DeployUnitPO unit = unitMapper.selectById(unitId);
+        if (unit == null) {
             throw new BizException(BizError.PARAM_INVALID, "部署单元不存在",
                 Map.of("unitId", unitId));
         }
+        return unit;
     }
 
     // ------------------------------------------------------------------ validation / audit values

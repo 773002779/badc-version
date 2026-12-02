@@ -44,6 +44,7 @@ final class LibFixtures {
         jdbc.update("DELETE FROM env_de");
         jdbc.update("DELETE FROM coding_task_binding");
         jdbc.update("DELETE FROM deploy_unit");
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM subsystem");
         jdbc.update("DELETE FROM app_user");
         jdbc.update("DELETE FROM user_role");

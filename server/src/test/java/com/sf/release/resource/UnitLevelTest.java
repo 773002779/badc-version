@@ -16,6 +16,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.util.Set;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -40,11 +42,13 @@ class UnitLevelTest {
     @BeforeEach
     void resetFixtures() {
         // The subsystem is created through the service, which records the caller as its
-        // PRIMARY_OPS: the installed caller must be an active app_user and unrestricted on units.
-        TestUserContext.allUnits(OWNER);
+        // PRIMARY_OPS: unit writes are authorised by that matrix row, and the caller keeps
+        // unrestricted unit scope for the reads.
+        TestUserContext.as(OWNER, Set.of(), Set.of());
         jdbc.update("DELETE FROM env_de");
         jdbc.update("DELETE FROM coding_task_binding");
         jdbc.update("DELETE FROM deploy_unit");
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM subsystem");
         jdbc.update("DELETE FROM app_user WHERE id = ?", OWNER);
         givenUser(OWNER);

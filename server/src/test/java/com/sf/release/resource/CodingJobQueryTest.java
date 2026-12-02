@@ -58,6 +58,7 @@ class CodingJobQueryTest {
         jdbc.update("DELETE FROM coding_task_binding");
         jdbc.update("DELETE FROM env_de");
         jdbc.update("DELETE FROM deploy_unit");
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM subsystem");
         jdbc.update("DELETE FROM app_user WHERE id = ?", OWNER);
         jdbc.update("INSERT INTO app_user (id, name, status, created_at)"
@@ -200,6 +201,9 @@ class CodingJobQueryTest {
             + " updated_at) VALUES (?, ?, 'ONLINE', ?, NOW(3), NOW(3))",
             name, OWNER, codingProject);
         Long id = jdbc.queryForObject("SELECT id FROM subsystem WHERE name = ?", Long.class, name);
+        // Unit writes follow the duty matrix: the installed all-unit caller is one ops role.
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)"
+            + " VALUES (?, 't6-admin', 'PRIMARY_OPS', NOW(3))", id);
         return id == null ? 0L : id;
     }
 

@@ -13,8 +13,6 @@ import com.sf.release.application.UnitAppService.UpdateCmd;
 import com.sf.release.application.UnitReleaseSummaryService;
 import com.sf.release.common.ApiResponse;
 import com.sf.release.common.security.DataScope;
-import com.sf.release.common.security.Permissions;
-import com.sf.release.common.security.RequirePerm;
 import com.sf.release.web.dto.UnitDtos.AddEnvDeRequest;
 import com.sf.release.web.dto.UnitDtos.BindCodingTasksRequest;
 import com.sf.release.web.dto.UnitDtos.BindingRequest;
@@ -34,9 +32,11 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 部署单元管理 endpoints. Every handler is authenticated by {@code PermissionInterceptor};
- * mutations (unit config, CODING task bindings, DE config) additionally require
- * {@code setting:manage}.
+ * 部署单元管理 endpoints. Every handler is authenticated by {@code PermissionInterceptor}.
+ * Mutations (unit config, CODING task bindings, DE config) are authorised inside
+ * {@code UnitAppService} by the system's duty matrix: its four operations roles may write, and an
+ * {@code OFFLINE} system is read-only (both 40009). There is no platform {@code setting:manage}
+ * gate here.
  *
  * <p>{@link DataScope} marks the handlers that touch unit-scoped data. Phase 1 enforces
  * the scope explicitly: {@code UnitAppService.page} filters with
@@ -79,7 +79,6 @@ public class UnitController {
         return ApiResponse.ok(unitAppService.get(id));
     }
 
-    @RequirePerm(Permissions.SETTING_MANAGE)
     @PostMapping
     public ApiResponse<Long> create(@Valid @RequestBody CreateUnitRequest request) {
         return ApiResponse.ok(unitAppService.create(new CreateCmd(
@@ -101,7 +100,6 @@ public class UnitController {
             request.artifactArtifactId())));
     }
 
-    @RequirePerm(Permissions.SETTING_MANAGE)
     @DataScope
     @PutMapping("/{id}")
     public ApiResponse<Void> update(@PathVariable long id,
@@ -127,7 +125,6 @@ public class UnitController {
         return ApiResponse.ok(null);
     }
 
-    @RequirePerm(Permissions.SETTING_MANAGE)
     @DataScope
     @PutMapping("/{id}/coding-tasks")
     public ApiResponse<Void> bindCodingTasks(@PathVariable long id,
@@ -175,7 +172,6 @@ public class UnitController {
             releaseSummaryService.summary(id)));
     }
 
-    @RequirePerm(Permissions.SETTING_MANAGE)
     @DataScope
     @PostMapping("/{id}/env-des")
     public ApiResponse<Long> addEnvDe(@PathVariable long id,

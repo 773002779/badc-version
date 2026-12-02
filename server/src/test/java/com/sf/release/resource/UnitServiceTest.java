@@ -22,6 +22,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -40,6 +41,7 @@ class UnitServiceTest {
 
     private static final String OWNER = "01388007";
     private static final String INACTIVE = "01399999";
+    private static final String OPS = "t5-ops";
     private static final int PARAM_INVALID_CODE = 40000;
     private static final int UNIT_NOT_CONFIGURED_CODE = 40011;
 
@@ -50,15 +52,20 @@ class UnitServiceTest {
 
     @BeforeEach
     void resetFixtures() {
-        TestUserContext.allUnits("t5-admin");
+        // Unit writes belong to the system's operations roles; the caller keeps unrestricted unit
+        // scope for the reads and is seeded as the system's PRIMARY_OPS.
+        TestUserContext.as(OPS, Set.of(), Set.of());
         jdbc.update("DELETE FROM env_de");
         jdbc.update("DELETE FROM coding_task_binding");
         jdbc.update("DELETE FROM deploy_unit");
+        jdbc.update("DELETE FROM subsystem_role");
         jdbc.update("DELETE FROM subsystem");
         jdbc.update("DELETE FROM app_user WHERE id IN (?, ?)", OWNER, INACTIVE);
         givenUser(OWNER, "ACTIVE");
         givenUser(INACTIVE, "INACTIVE");
         subsystemId = givenSubsystem("SCC-QUOTA");
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)"
+            + " VALUES (?, ?, 'PRIMARY_OPS', NOW(3))", subsystemId, OPS);
     }
 
     @AfterEach

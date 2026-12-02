@@ -225,6 +225,24 @@ public class SubsystemAuthority {
         return isOpsMember(heldRoles(subsystemId, UserContext.current().userId()));
     }
 
+    /**
+     * Asserts that the caller may maintain the subsystem's deployment units: one of the four
+     * operations roles ({@code OPS_LEAD}, {@code OPS_MASTER}, {@code PRIMARY_OPS},
+     * {@code BACKUP_OPS}).
+     *
+     * <p>{@code ADMIN} is deliberately not admitted: its fallback covers duty-matrix personnel
+     * only, never the system's units. The lifecycle state is a separate gate
+     * ({@link SubsystemLifecycleService#assertUnitsWritable(long)}) applied after this one, so a
+     * state can never skip the authority check.
+     *
+     * @throws BizException 40009 otherwise
+     */
+    public void assertCanManageUnits(long subsystemId) {
+        if (!isOpsMember(subsystemId)) {
+            throw forbidden("无权维护该系统的部署单元", subsystemId);
+        }
+    }
+
     /** The UI capability summary of one subsystem for the current caller. */
     public CapabilitiesView capabilities(long subsystemId) {
         CurrentUser me = UserContext.current();

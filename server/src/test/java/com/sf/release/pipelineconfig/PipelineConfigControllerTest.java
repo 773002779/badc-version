@@ -32,8 +32,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   <li>every out-of-range/unknown value is 40000 and never creates a row;</li>
  *   <li>a save writes one scoped {@code SETTING_UPDATE} audit row for object {@code UNIT} with the
  *       whole configuration before/after;</li>
- *   <li>both endpoints need {@code setting:manage} and a non-ALL caller is limited to its
- *       {@code user_scope} units (40009).</li>
+ *   <li>reading needs data scope only, while saving needs one of the owning system's four
+ *       operations roles; a non-ALL caller is limited to its {@code user_scope} units (40009).</li>
  * </ul>
  *
  * <p>The package is {@code com.sf.release.pipelineconfig} (not {@code ..web..}) for the same reason
@@ -46,6 +46,7 @@ class PipelineConfigControllerTest {
 
     private static final String USER_HEADER = "X-User-Id";
     private static final String PATH = "/api/v1/units/{unitId}/pipeline-config";
+    private static final String OPS = "p6c-ops";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -62,9 +63,11 @@ class PipelineConfigControllerTest {
         PipelineConfigFixtures.givenUser(jdbc, PipelineConfigFixtures.DEV, "DEV");
         PipelineConfigFixtures.givenUser(jdbc, PipelineConfigFixtures.UNIT_SETTINGS,
             PipelineConfigFixtures.SCOPE_ROLE);
-        PipelineConfigFixtures.givenUnitSettingsRole(jdbc);
+        PipelineConfigFixtures.givenUser(jdbc, OPS);
 
         subsystemId = PipelineConfigFixtures.givenSubsystem(jdbc, "p6c-http");
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)"
+            + " VALUES (?, ?, 'PRIMARY_OPS', NOW(3))", subsystemId, OPS);
         unitId = PipelineConfigFixtures.givenUnit(jdbc, subsystemId, "p6c-http-api");
         otherUnitId = PipelineConfigFixtures.givenUnit(jdbc, subsystemId, "p6c-http-worker");
         PipelineConfigFixtures.givenScope(jdbc, PipelineConfigFixtures.UNIT_SETTINGS, unitId);
@@ -80,7 +83,7 @@ class PipelineConfigControllerTest {
 
     @Test
     void a_unit_without_a_row_returns_the_defaults_and_configured_false() throws Exception {
-        mvc.perform(get(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.ADMIN))
+        mvc.perform(get(PATH, unitId).header(USER_HEADER, OPS))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data.unitId").value(unitId))
@@ -98,7 +101,7 @@ class PipelineConfigControllerTest {
 
     @Test
     void a_save_is_a_full_replacement_echoed_by_the_next_get() throws Exception {
-        mvc.perform(put(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.ADMIN)
+        mvc.perform(put(PATH, unitId).header(USER_HEADER, OPS)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body("false", "15", "3", "REVERSE")))
             .andExpect(status().isOk())
@@ -109,9 +112,9 @@ class PipelineConfigControllerTest {
             .andExpect(jsonPath("$.data.batchOrder").value("REVERSE"))
             .andExpect(jsonPath("$.data.batchOrderLabel").value("逆序"))
             .andExpect(jsonPath("$.data.configured").value(true))
-            .andExpect(jsonPath("$.data.updatedBy").value(PipelineConfigFixtures.ADMIN));
+            .andExpect(jsonPath("$.data.updatedBy").value(OPS));
 
-        mvc.perform(get(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.ADMIN))
+        mvc.perform(get(PATH, unitId).header(USER_HEADER, OPS))
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data.envChecksEnabled").value(false))
             .andExpect(jsonPath("$.data.buildTimeoutMinutes").value(15))
@@ -120,7 +123,7 @@ class PipelineConfigControllerTest {
             .andExpect(jsonPath("$.data.configured").value(true));
 
         // A second save replaces the row in place (upsert, one row per unit).
-        mvc.perform(put(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.ADMIN)
+        mvc.perform(put(PATH, unitId).header(USER_HEADER, OPS)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body("true", "240", "120", "FORWARD")))
             .andExpect(jsonPath("$.code").value(0))
@@ -147,7 +150,7 @@ class PipelineConfigControllerTest {
             "{}");
 
         for (String payload : invalid) {
-            mvc.perform(put(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.ADMIN)
+            mvc.perform(put(PATH, unitId).header(USER_HEADER, OPS)
                     .contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(40000));
@@ -160,6 +163,7 @@ class PipelineConfigControllerTest {
 
     @Test
     void an_unknown_unit_is_40000_on_read_and_write() throws Exception {
+        // ADMIN is unrestricted on units, so the missing row is the first failure it reaches.
         mvc.perform(get(PATH, 999_999L).header(USER_HEADER, PipelineConfigFixtures.ADMIN))
             .andExpect(jsonPath("$.code").value(40000));
         mvc.perform(put(PATH, 999_999L).header(USER_HEADER, PipelineConfigFixtures.ADMIN)
@@ -171,24 +175,40 @@ class PipelineConfigControllerTest {
     // ------------------------------------------------------------------ permission and scope
 
     @Test
-    void both_endpoints_require_setting_manage() throws Exception {
+    void read_needs_scope_while_write_needs_an_ops_role() throws Exception {
+        // Neither unit scope nor matrix membership: refused on both endpoints.
         mvc.perform(get(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.DEV))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.code").value(40009))
-            .andExpect(jsonPath("$.data.perm").value("setting:manage"));
-
+            .andExpect(jsonPath("$.code").value(40009));
         mvc.perform(put(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.DEV)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body("true", "60", "8", "FORWARD")))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.code").value(40009))
-            .andExpect(jsonPath("$.data.perm").value("setting:manage"));
+            .andExpect(jsonPath("$.code").value(40009));
+
+        // ADMIN is unrestricted on units, so it may read, but it has no operations role.
+        mvc.perform(get(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.ADMIN))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(0));
+        mvc.perform(put(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.ADMIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body("true", "60", "8", "FORWARD")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40009));
+
+        // setting:manage plus a unit scope is enough to read, no longer enough to write.
+        mvc.perform(get(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.UNIT_SETTINGS))
+            .andExpect(jsonPath("$.code").value(0));
+        mvc.perform(put(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.UNIT_SETTINGS)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body("true", "60", "8", "FORWARD")))
+            .andExpect(jsonPath("$.code").value(40009));
 
         assertThat(configRows(unitId)).isZero();
     }
 
     @Test
-    void a_scoped_caller_can_only_touch_its_own_units() throws Exception {
+    void a_scoped_caller_can_only_read_its_own_units() throws Exception {
         mvc.perform(get(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.UNIT_SETTINGS))
             .andExpect(jsonPath("$.code").value(0))
             .andExpect(jsonPath("$.data.unitId").value(unitId));
@@ -205,16 +225,21 @@ class PipelineConfigControllerTest {
         mvc.perform(put(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.UNIT_SETTINGS)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body("false", "20", "5", "REVERSE")))
+            .andExpect(jsonPath("$.code").value(40009));
+
+        // The owning operations identity is the one that may save.
+        mvc.perform(put(PATH, unitId).header(USER_HEADER, OPS)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body("false", "20", "5", "REVERSE")))
             .andExpect(jsonPath("$.code").value(0))
-            .andExpect(jsonPath("$.data.updatedBy")
-                .value(PipelineConfigFixtures.UNIT_SETTINGS));
+            .andExpect(jsonPath("$.data.updatedBy").value(OPS));
     }
 
     // ------------------------------------------------------------------ audit
 
     @Test
     void the_save_writes_one_unit_scoped_setting_update_audit_row() throws Exception {
-        mvc.perform(put(PATH, unitId).header(USER_HEADER, PipelineConfigFixtures.ADMIN)
+        mvc.perform(put(PATH, unitId).header(USER_HEADER, OPS)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body("false", "15", "3", "REVERSE")))
             .andExpect(jsonPath("$.code").value(0));
@@ -224,7 +249,7 @@ class PipelineConfigControllerTest {
                 + " scope_unit_id, scope_subsystem_id FROM audit_log"
                 + " WHERE action = 'SETTING_UPDATE' AND object_id = ?",
             String.valueOf(unitId));
-        assertThat(audit.get("actor")).isEqualTo(PipelineConfigFixtures.ADMIN);
+        assertThat(audit.get("actor")).isEqualTo(OPS);
         assertThat(audit.get("object_type")).isEqualTo("UNIT");
         assertThat(audit.get("object_label")).isEqualTo("部署单元流水线配置（" + unitId + "）");
         assertThat(audit.get("scope_unit_id")).isEqualTo(unitId);

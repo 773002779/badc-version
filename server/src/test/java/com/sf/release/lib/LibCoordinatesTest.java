@@ -42,6 +42,9 @@ class LibCoordinatesTest {
         TestUserContext.allUnits(LibFixtures.OWNER);
         LibFixtures.givenUser(jdbc, LibFixtures.OWNER);
         subsystemId = LibFixtures.givenSubsystem(jdbc, SUBSYSTEM);
+        // Unit writes follow the duty matrix; the caller is one of this system's ops roles.
+        jdbc.update("INSERT INTO subsystem_role (subsystem_id, user_id, role, created_at)"
+            + " VALUES (?, ?, 'PRIMARY_OPS', NOW(3))", subsystemId, LibFixtures.OWNER);
     }
 
     @AfterEach
