@@ -81,7 +81,7 @@ class UnitDeleteTest {
             givenMatrix(userId, subsystemId, role);
             String name = "t8-unit-" + role.toLowerCase();
             long unitId = givenUnit(subsystemId, name);
-            givenDependents(unitId);
+            long windowId = givenDependents(unitId);
 
             deleteUnit(userId, unitId).andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));
@@ -91,6 +91,10 @@ class UnitDeleteTest {
                 .isZero();
             assertThat(count("SELECT COUNT(*) FROM release_window"
                 + " WHERE scope = 'UNIT' AND scope_id = ?", unitId)).isZero();
+            assertThat(count("SELECT COUNT(*) FROM window_rule WHERE window_id = ?", windowId))
+                .as("the UNIT window's rules are cascaded with it").isZero();
+            assertThat(count("SELECT COUNT(*) FROM window_exception WHERE window_id = ?",
+                windowId)).as("the UNIT window's exceptions are cascaded with it").isZero();
             assertThat(count("SELECT COUNT(*) FROM deploy_unit WHERE id = ?", unitId)).isZero();
 
             Map<String, Object> tombstone = jdbc.queryForMap(
@@ -114,6 +118,55 @@ class UnitDeleteTest {
             assertThat(before).contains("\"unitId\"").contains("\"name\"")
                 .contains("\"subsystemId\"").contains("\"type\"");
         }
+    }
+
+    @Test
+    void deleting_a_unit_without_a_release_window_is_a_quiet_no_op() throws Exception {
+        String userId = "t8-nowindow-ops";
+        long subsystemId = givenSubsystem("T8-NO-WINDOW", "ONLINE");
+        givenMatrix(userId, subsystemId, "PRIMARY_OPS");
+        long unitId = givenUnit(subsystemId, "t8-unit-nowindow");
+        // No UNIT window at all: deleteUnitOverrideQuietly must take the no-op branch instead of
+        // failing on a missing row.
+
+        deleteUnit(userId, unitId).andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(0));
+
+        assertThat(count("SELECT COUNT(*) FROM deploy_unit WHERE id = ?", unitId)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM deleted_unit WHERE id = ?", unitId))
+            .as("the tombstone is still written when there is no window to cascade").isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM release_window"
+            + " WHERE scope = 'UNIT' AND scope_id = ?", unitId)).isZero();
+    }
+
+    @Test
+    void a_lost_tombstone_race_answers_conflict_not_a_raw_500() throws Exception {
+        String userId = "t8-race-ops";
+        long subsystemId = givenSubsystem("T8-RACE", "ONLINE");
+        givenMatrix(userId, subsystemId, "PRIMARY_OPS");
+        long unitId = givenUnit(subsystemId, "t8-unit-race");
+        givenDependents(unitId);
+        // Exactly the state the loser of a concurrent double-delete sees: the winner has already
+        // written the tombstone (same primary key) while the unit row is still visible to this
+        // transaction's guards.
+        jdbc.update("INSERT INTO deleted_unit (id, subsystem_id, name, type, deleted_by,"
+            + " deleted_at) VALUES (?, ?, 't8-unit-race-winner', 'UNIT', 't8-racer', NOW(3))",
+            unitId, subsystemId);
+
+        deleteUnit(userId, unitId).andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value(40002))
+            .andExpect(jsonPath("$.message").value("该部署单元已被删除，请刷新后重试"));
+
+        // The losing transaction rolled back: it cascaded nothing and left the winner's row alone.
+        assertThat(count("SELECT COUNT(*) FROM deploy_unit WHERE id = ?", unitId))
+            .as("a rejected delete leaves the unit row").isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM env_de WHERE unit_id = ?", unitId))
+            .as("a rejected delete cascades nothing").isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM coding_task_binding WHERE unit_id = ?", unitId))
+            .isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+            "SELECT name FROM deleted_unit WHERE id = ?", String.class, unitId))
+            .as("the winner's tombstone is not overwritten").isEqualTo("t8-unit-race-winner");
     }
 
     // ------------------------------------------------------------------ permission guards
@@ -246,7 +299,7 @@ class UnitDeleteTest {
 
     // ------------------------------------------------------------------ fixtures
 
-    private void givenDependents(long unitId) {
+    private long givenDependents(long unitId) {
         jdbc.update("INSERT INTO env_de (unit_id, env_kind, de_name, deploy_batch_no,"
             + " created_at, updated_at) VALUES (?, 'TEST', ?, 0, NOW(3), NOW(3))",
             unitId, "de-" + unitId);
@@ -262,6 +315,7 @@ class UnitDeleteTest {
             + " VALUES (?, 2, '09:00:00', '10:00:00')", windowId);
         jdbc.update("INSERT INTO window_exception (window_id, the_date, mode, start_time,"
             + " end_time) VALUES (?, '2026-12-10', 'OPEN', '09:00:00', '10:00:00')", windowId);
+        return windowId;
     }
 
     private void givenDailyInstance(long unitId, String pipelineNo, String status) {

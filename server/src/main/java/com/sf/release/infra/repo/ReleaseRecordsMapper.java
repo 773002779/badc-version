@@ -16,6 +16,12 @@ import java.util.List;
  * correlated {@code MAX(id)} join, so there is no per-order query (no N+1). The controllers test
  * counts the executed statements.
  *
+ * <p><strong>Deleted units.</strong> A hard-deleted unit keeps its release history: both statements
+ * {@code LEFT JOIN} the live {@code deploy_unit} and the {@code deleted_unit} tombstone and project
+ * the unit name/subsystem id through {@code COALESCE}, so the historical rows keep a name and a
+ * system instead of dangling. The scope predicate still uses the historical {@code i.unit_id}; the
+ * matrix-derived scope of the owning subsystem includes its tombstones for that reason.
+ *
  * <p><strong>Filters.</strong> {@code keyword} matches the publish number or the CRID; {@code status}
  * matches the release order status; {@code subsystemId}/{@code unitId} narrow by system and unit. The
  * caller's data scope ({@code unitId IN (...)}) is ANDed with all of them, so no filter can widen

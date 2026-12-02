@@ -5,8 +5,10 @@ import java.time.LocalDate;
 
 /**
  * One {@code release_item} row joined with the name of its {@code deploy_unit}, as the task
- * detail's item list shows it. The join is a {@code LEFT JOIN} so an item whose unit row is
- * gone still reads with {@code unitName == null} instead of disappearing.
+ * detail's item list shows it. The query {@code LEFT JOIN}s the live unit and the
+ * {@code deleted_unit} tombstone and projects {@code COALESCE(u.name, du.name)}, so an item whose
+ * unit was hard-deleted still reads its historical name; {@code unitName} is null only when
+ * neither row exists.
  */
 public class TaskItemRow {
 

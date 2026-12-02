@@ -19,10 +19,14 @@ import java.util.Set;
  * scope from the duty matrix {@code subsystem_role}.
  *
  * <p>The duty matrix is merged into the effective permissions: every row of the user adds the
- * permissions of its {@link SubsystemRole} and activates the deployment units of its subsystem.
- * It never widens the unrestricted marker: {@code allUnits} still comes only from the
- * {@code ADMIN} role or an explicit {@code scope_type = 'ALL'} row, so ordinary users get only
- * their {@code UNIT} rows plus matrix subsystems, and no rows means no unit access.
+ * permissions of its {@link SubsystemRole} and activates the deployment units of its subsystem,
+ * including the units the subsystem has hard-deleted ({@code deleted_unit}). The tombstone is a
+ * history breadcrumb, not a live unit: keeping it in scope lets a matrix member still read the
+ * release records, release detail, instance history and deletion audit of a unit that no longer
+ * exists, while every write still fails on the missing {@code deploy_unit} row. It never widens
+ * the unrestricted marker: {@code allUnits} still comes only from the {@code ADMIN} role or an
+ * explicit {@code scope_type = 'ALL'} row, so ordinary users get only their {@code UNIT} rows
+ * plus matrix subsystems (and their deleted units), and no rows means no unit access.
  *
  * <p>A matrix row whose role cannot be parsed is logged and skipped (fail closed per row): a
  * corrupt row may neither invent authority nor strip the authority of its siblings.
@@ -79,9 +83,14 @@ public class JdbcAuthProvider implements AuthProvider {
                 continue;
             }
             perms.addAll(duty.perms());
+            // Live units plus the subsystem's tombstones: history (release records, release
+            // detail, instance history, deletion audit) stays readable to the matrix members who
+            // are meant to see it. The tombstoned id can never authorise a write: every write
+            // loads the live deploy_unit row first and answers 40000 when it is gone.
             scopeUnitIds.addAll(jdbc.queryForList(
-                "SELECT id FROM deploy_unit WHERE subsystem_id = ?", Long.class,
-                row.subsystemId()));
+                "SELECT id FROM deploy_unit WHERE subsystem_id = ?"
+                    + " UNION SELECT id FROM deleted_unit WHERE subsystem_id = ?", Long.class,
+                row.subsystemId(), row.subsystemId()));
         }
 
         return Optional.of(new CurrentUser(userId, roles, perms, scopeUnitIds, allUnits));

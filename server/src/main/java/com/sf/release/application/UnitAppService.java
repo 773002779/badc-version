@@ -341,8 +341,11 @@ public class UnitAppService {
      * and the tombstone makes their {@code unit_id} keep resolving a name and a subsystem.
      *
      * <p><strong>Tombstone.</strong> Its id is the deleted unit id ({@code IdType.INPUT}); unit ids
-     * are never reused, so a plain insert is correct. The audit row is {@code RESOURCE_DELETE} on
-     * {@code UNIT}, carrying the deleted unit's snapshot and both scope columns.
+     * are never reused, so a plain insert is correct. A concurrent delete that lost the tombstone
+     * primary-key race maps to {@link BizError#CONFLICT} 40002 instead of surfacing a raw 500: the
+     * transaction rolls back and nothing of the loser is written. The audit row is
+     * {@code RESOURCE_DELETE} on {@code UNIT}, carrying the deleted unit's snapshot and both scope
+     * columns.
      */
     @Transactional
     public void delete(long id) {
@@ -368,7 +371,15 @@ public class UnitAppService {
         tombstone.setType(unit.type().name());
         tombstone.setDeletedBy(UserContext.current().userId());
         tombstone.setDeletedAt(Instant.now());
-        deletedUnitMapper.insert(tombstone);
+        try {
+            deletedUnitMapper.insert(tombstone);
+        } catch (DuplicateKeyException ex) {
+            // A concurrent delete of the same unit won the race after both callers passed the
+            // guards: the tombstone primary key is the unit id. Report the conflict instead of a
+            // raw 500; the transaction rolls back, so this caller writes nothing.
+            throw new BizException(BizError.CONFLICT, "该部署单元已被删除，请刷新后重试",
+                Map.of("unitId", id));
+        }
 
         envDeMapper.delete(Wrappers.<EnvDePO>lambdaQuery().eq(EnvDePO::getUnitId, id));
         bindingMapper.delete(Wrappers.<CodingTaskBindingPO>lambdaQuery()

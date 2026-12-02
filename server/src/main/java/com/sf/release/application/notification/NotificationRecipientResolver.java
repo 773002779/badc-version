@@ -325,6 +325,13 @@ public class NotificationRecipientResolver {
         return new TaskRef(task.getId(), task.getCreator());
     }
 
+    /**
+     * The owning system of a gate waiver's item. No tombstone fallback: the only caller
+     * ({@link #waiverRecipients}) raises {@code WAIVER_PENDING} while the item is
+     * {@code GATE_PENDING}, a status the unit delete guard treats as blocking, so the unit row is
+     * guaranteed to exist here. A missing unit answers null, which the caller treats as "no
+     * system owner" rather than guessing.
+     */
     private Long subsystemIdOfItem(long itemId) {
         ReleaseItemPO item = itemMapper.selectById(itemId);
         if (item == null || item.getUnitId() == null) {

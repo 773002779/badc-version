@@ -140,7 +140,16 @@ public interface NotificationMapper extends BaseMapper<NotificationPO> {
         """)
     List<NotificationOrderRow> selectFreezeAudience(@Param("subsystemId") long subsystemId);
 
-    /** The system of a 发布单, for the "role has nobody → system owner" fallback. */
+    /**
+     * The system of a 发布单, for the "role has nobody → system owner" fallback.
+     *
+     * <p>The {@code deploy_unit} join is an inner join on purpose: the only caller
+     * ({@code approvalPendingTargets}) runs while an approval step is unsigned, i.e. an item
+     * status the delete guard classifies as blocking, so a deleted unit cannot be reached here.
+     * The fallback degrades to "no recipient" (null) rather than guessing a system; a tombstone
+     * join would only matter for a notification raised for a no-longer-live item, which does not
+     * exist.
+     */
     @Select("""
         SELECT u.subsystem_id
         FROM release_order o
