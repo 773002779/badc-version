@@ -13,15 +13,16 @@ import {
 import type {
   CapabilitiesView,
   MatrixRowView,
+  UnitWindowEffectiveView,
   UnitWindowView,
-  UserBriefView,
-  WindowView
+  UserBriefView
 } from '../api/types'
 import { ApiError, currentUser } from '../api/http'
 import DataSection from './DataSection.vue'
 import EmptyState from './EmptyState.vue'
 import WindowPanel from './WindowPanel.vue'
 import { MATRIX_ROLES, type MatrixRoleName } from '../utils/matrix'
+import { windowRuleSummary } from '../utils/window'
 
 /**
  * 职责矩阵 panel, shared by the system workspace and `/matrix`.
@@ -512,6 +513,9 @@ async function retryLoad() {
 }
 
 function onWindowChanged() {
+  // Inherited rows display the system window, so a system-window save must refresh the unit list
+  // too — otherwise every `configured: false` row keeps showing the previous effective window.
+  void reloadUnitWindows()
   emit('changed')
 }
 
@@ -527,22 +531,11 @@ const editingUnitId = ref<number | null>(null)
 const editingUnitName = ref('')
 let unitWindowsToken = 0
 
-const WEEKDAY_LABELS = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日']
-
-function weekdayLabel(day: number): string {
-  return WEEKDAY_LABELS[day] ?? `星期 ${day}`
-}
-
 /** One line per unit: the effective window, or why every planned time is outside it. */
-function windowSummary(window: WindowView | null): string {
+function windowSummary(window: UnitWindowEffectiveView | null): string {
   if (!window) return '未配置（任何时间都在窗口外）'
   if (!window.enabled) return '限制已关闭（恒在窗口内）'
-  if (!window.rules.length) return '无星期规则（任何时间都在窗口外）'
-  const rules = window.rules
-    .map((rule) => `${weekdayLabel(rule.dayOfWeek)} ${rule.start.slice(0, 5)}–${rule.end.slice(0, 5)}`)
-    .join('、')
-  const exceptions = window.exceptions.length ? `；${window.exceptions.length} 条例外` : ''
-  return `${rules}${exceptions}`
+  return windowRuleSummary(window)
 }
 
 function openUnitWindow(row: UnitWindowView) {
@@ -568,7 +561,8 @@ async function reloadUnitWindows() {
     unitWindows.value = rows
   } catch (e) {
     if (token !== unitWindowsToken || props.subsystemId !== systemId) return
-    unitWindows.value = []
+    // Keep the last good rows instead of blanking the table: the banner above it says the refresh
+    // failed, so stale rows are flagged rather than silently presented as current — or as "no units".
     unitWindowsError.value = e instanceof ApiError ? e.message : '读取部署单元窗口失败'
   } finally {
     if (token === unitWindowsToken) unitWindowsLoading.value = false
@@ -651,14 +645,18 @@ defineExpose({ reload: loadPanel })
     <DataSection
       class="matrix-unit-windows"
       title="部署单元窗口"
-      :subtitle="unitWindowsLoading ? '读取中…' : `${unitWindows.length} 个单元`"
+      :subtitle="
+        unitWindowsError ? '读取失败' : unitWindowsLoading ? '读取中…' : `${unitWindows.length} 个单元`
+      "
       flush
     >
       <div v-if="unitWindowsError" class="matrix-error">
         <el-alert type="error" :closable="false" show-icon :title="unitWindowsError" />
-        <el-button size="small" @click="reloadUnitWindows">重试</el-button>
+        <el-button size="small" :loading="unitWindowsLoading" @click="reloadUnitWindows">
+          重试
+        </el-button>
       </div>
-      <div v-else-if="unitWindowsLoading && !unitWindows.length" class="matrix-loading">
+      <div v-if="unitWindowsLoading && !unitWindows.length" class="matrix-loading">
         <el-skeleton :rows="3" animated />
       </div>
       <el-table v-else-if="unitWindows.length" :data="unitWindows" row-key="unitId" style="width: 100%">
@@ -693,7 +691,11 @@ defineExpose({ reload: loadPanel })
           </template>
         </el-table-column>
       </el-table>
-      <EmptyState v-else title="还没有部署单元" hint="部署单元创建后会出现在这里。" />
+      <EmptyState
+        v-else-if="!unitWindowsError"
+        title="还没有部署单元"
+        hint="部署单元创建后会出现在这里。"
+      />
     </DataSection>
 
     <el-drawer

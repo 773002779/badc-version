@@ -40,6 +40,7 @@ import MatrixPanel from '../components/MatrixPanel.vue'
 import StatusDot from '../components/StatusDot.vue'
 import { formatDateTime, shortSha } from '../utils/format'
 import { ARTIFACT_COORDINATE_HINT, artifactCoordinateError } from '../utils/artifact'
+import { WINDOW_DAYS } from '../utils/window'
 
 /**
  * 系统工作台 (`/subsystems/{id}`): one page per system with a left section menu — 概览 /
@@ -579,15 +580,6 @@ const form = reactive({
 
 /** The backend caps a create-form window at 16 rules (`UnitDtos`); mirror it here. */
 const WINDOW_RULE_LIMIT = 16
-const WINDOW_DAYS = [
-  { value: 1, label: '周一' },
-  { value: 2, label: '周二' },
-  { value: 3, label: '周三' },
-  { value: 4, label: '周四' },
-  { value: 5, label: '周五' },
-  { value: 6, label: '周六' },
-  { value: 7, label: '周日' }
-]
 
 function addWindowRule() {
   if (form.windowRules.length >= WINDOW_RULE_LIMIT) {

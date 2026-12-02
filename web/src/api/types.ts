@@ -621,6 +621,25 @@ export interface UnitWindowInput {
 }
 
 /**
+ * The `window` inside {@link UnitWindowView}: the list endpoint serialises
+ * `WindowService.WindowView` directly, so unlike the single-window endpoints (`WindowResponse`)
+ * this view has no `configured` and no `warnings`. Whether the unit has its own override is the
+ * row-level `configured`.
+ */
+export interface UnitWindowEffectiveView {
+  id?: number | null
+  scope?: string | null
+  /** `deploy_unit.id` for UNIT, `subsystem.id` for SUBSYSTEM. */
+  scopeId: number
+  enabled: boolean
+  /** True when the unit has no override and this is its subsystem's window. */
+  inherited: boolean
+  timezone?: string | null
+  rules: WindowRuleView[]
+  exceptions: WindowExceptionView[]
+}
+
+/**
  * One unit of the duty matrix's unit-window list
  * (`GET /api/v1/windows/subsystem/{subsystemId}/units`). `configured` is true only when the unit has
  * its own `UNIT`-scope window; `window` is the *effective* view, so an unconfigured unit may still
@@ -631,7 +650,7 @@ export interface UnitWindowView {
   unitName: string
   type: string
   configured: boolean
-  window: WindowView | null
+  window: UnitWindowEffectiveView | null
 }
 
 export interface WindowSpan {

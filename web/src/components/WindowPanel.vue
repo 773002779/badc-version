@@ -14,6 +14,7 @@ import type { WindowCheckView, WindowView } from '../api/types'
 import { ApiError } from '../api/http'
 import DataSection from './DataSection.vue'
 import KeyValue from './KeyValue.vue'
+import { WINDOW_DAYS, windowRuleSummary } from '../utils/window'
 
 /**
  * One 「发版窗口」 block, shared by the subsystem and the unit detail pages.
@@ -50,16 +51,6 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{ changed: [] }>()
-
-const DAYS = [
-  { value: 1, label: '周一' },
-  { value: 2, label: '周二' },
-  { value: 3, label: '周三' },
-  { value: 4, label: '周四' },
-  { value: 5, label: '周五' },
-  { value: 6, label: '周六' },
-  { value: 7, label: '周日' }
-]
 
 const loading = ref(true)
 const saving = ref(false)
@@ -117,13 +108,7 @@ const effectiveSummary = computed(() => {
   if (!current.enabled) {
     return `${prefix}限制已关闭 · 恒在窗口内`
   }
-  const rules = current.rules.length
-    ? current.rules.map((rule) => ruleText(rule)).join('、')
-    : '没有星期规则（任何时间都在窗口外）'
-  const exceptions = current.exceptions.length
-    ? `；${current.exceptions.length} 条例外`
-    : ''
-  return `${prefix}${rules}${exceptions}`
+  return `${prefix}${windowRuleSummary(current)}`
 })
 
 const enabledHint = computed(() =>
@@ -131,14 +116,6 @@ const enabledHint = computed(() =>
     ? '只有计划时间落在窗口内才免审批'
     : '已关闭限制：提交即免审批（谨慎）'
 )
-
-function dayLabel(day: number): string {
-  return DAYS.find((d) => d.value === day)?.label ?? `星期 ${day}`
-}
-
-function ruleText(rule: { dayOfWeek: number; start: string; end: string }): string {
-  return `${dayLabel(rule.dayOfWeek)} ${rule.start.slice(0, 5)}–${rule.end.slice(0, 5)}`
-}
 
 function spanText(span?: { start: string; end: string } | null): string {
   return span ? `${span.start.replace('T', ' ')} → ${span.end.replace('T', ' ')}` : '—'
@@ -435,7 +412,7 @@ onMounted(async () => {
         :disabled="!canManage"
         style="width: 100px"
       >
-        <el-option v-for="day in DAYS" :key="day.value" :label="day.label" :value="day.value" />
+        <el-option v-for="day in WINDOW_DAYS" :key="day.value" :label="day.label" :value="day.value" />
       </el-select>
       <el-time-picker
         v-model="rule.start"

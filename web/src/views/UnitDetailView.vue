@@ -49,6 +49,9 @@ const unit = ref<UnitView | null>(null)
 const subsystemName = ref<string | null>(null)
 const caps = ref<CapabilitiesView | null>(null)
 const summary = ref<UnitReleaseSummaryView | null>(null)
+/** The overview's 最近发布 block is loaded after the unit; start pending so it never claims "none". */
+const summaryLoading = ref(true)
+const summaryError = ref<string | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
 const savingBindings = ref(false)
@@ -444,27 +447,41 @@ async function load() {
     await loadLib()
     if (u.subsystemId) {
       void loadContext(u.subsystemId)
+    } else {
+      // No owning system means no summary to read; stop the pending state instead of spinning.
+      summaryLoading.value = false
     }
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : '加载失败'
+    summaryLoading.value = false
   } finally {
     loading.value = false
   }
 }
 
 /**
- * The header's edit/delete gate and the overview's release summary. Both are best-effort: a failed
- * read only hides the entries or leaves dashes, it never blocks the page.
+ * The header's edit/delete gate and the overview's release summary. The system name and the
+ * capabilities are best-effort (a failed read only hides the entries or leaves dashes), but the
+ * summary owns a block, so its failure is surfaced: an error must not render as 暂无生产发布.
  */
 async function loadContext(subsystemId: number) {
-  const [system, capabilities, releaseSummary] = await Promise.all([
-    getSubsystem(subsystemId).catch(() => null),
-    getCapabilities(subsystemId).catch(() => null),
-    getUnitReleaseSummary(id).catch(() => null)
-  ])
-  subsystemName.value = system?.name ?? null
-  caps.value = capabilities
-  summary.value = releaseSummary
+  summaryLoading.value = true
+  summaryError.value = null
+  try {
+    const [system, capabilities, releaseSummary] = await Promise.all([
+      getSubsystem(subsystemId).catch(() => null),
+      getCapabilities(subsystemId).catch(() => null),
+      getUnitReleaseSummary(id).catch((e: unknown) => {
+        summaryError.value = e instanceof ApiError ? e.message : '读取最近发布失败'
+        return null
+      })
+    ])
+    subsystemName.value = system?.name ?? null
+    caps.value = capabilities
+    summary.value = releaseSummary
+  } finally {
+    summaryLoading.value = false
+  }
 }
 
 // ---- audit log (P4-C) ------------------------------------------------------
@@ -527,10 +544,11 @@ async function removeUnit() {
   try {
     await deleteUnit(id)
     ElMessage.success('部署单元已删除')
+    // `replace`: the deleted unit's page must not come back through the browser's Back button.
     if (subsystemId) {
-      router.push({ path: `/subsystems/${subsystemId}`, query: { section: 'units' } })
+      router.replace({ path: `/subsystems/${subsystemId}`, query: { section: 'units' } })
     } else {
-      router.push('/units')
+      router.replace('/units')
     }
   } catch (e) {
     ElMessage.error(e instanceof ApiError ? e.message : '删除失败')
@@ -712,29 +730,40 @@ async function submitDe() {
 
       <div class="stack">
         <DataSection title="最近发布" subtitle="生产环境最近一次成功部署">
-          <template v-if="summary?.latest">
-            <KeyValue label="版本">
-              <span class="mono" :title="summary.latest.digest">{{ shortSha(summary.latest.digest) }}</span>
-            </KeyValue>
-            <KeyValue label="发布单">
-              <router-link :to="`/releases/${summary.latest.publishNo}`" class="mono">
-                {{ summary.latest.publishNo }}
-              </router-link>
-            </KeyValue>
-            <KeyValue label="完成时间" :value="formatDateTime(summary.latest.finishedAt)" mono />
-            <KeyValue label="执行人" :value="summary.latest.executedBy" />
+          <div v-if="summaryLoading" class="loading-block">
+            <el-skeleton :rows="2" animated />
+          </div>
+          <template v-else-if="summaryError">
+            <el-alert type="error" :closable="false" show-icon :title="summaryError" />
+            <p class="weak small" style="margin: 8px 0 0">
+              读取失败不代表没有发布记录；请使用页头「刷新」重试。
+            </p>
           </template>
-          <EmptyState
-            v-else
-            title="暂无生产发布"
-            hint="该单元还没有成功的生产部署记录。"
-          />
-          <KeyValue v-if="summary?.lock" label="占用锁">
-            <el-tag type="warning" disable-transitions>实例 #{{ summary.lock.instanceId }}</el-tag>
-            <span class="weak small" style="margin-left: 8px">
-              到期 {{ formatDateTime(summary.lock.expireAt) }}
-            </span>
-          </KeyValue>
+          <template v-else>
+            <template v-if="summary?.latest">
+              <KeyValue label="版本">
+                <span class="mono" :title="summary.latest.digest">{{ shortSha(summary.latest.digest) }}</span>
+              </KeyValue>
+              <KeyValue label="发布单">
+                <router-link :to="`/releases/${summary.latest.publishNo}`" class="mono">
+                  {{ summary.latest.publishNo }}
+                </router-link>
+              </KeyValue>
+              <KeyValue label="完成时间" :value="formatDateTime(summary.latest.finishedAt)" mono />
+              <KeyValue label="执行人" :value="summary.latest.executedBy" />
+            </template>
+            <EmptyState
+              v-else-if="!error"
+              title="暂无生产发布"
+              hint="该单元还没有成功的生产部署记录。"
+            />
+            <KeyValue v-if="summary?.lock" label="占用锁">
+              <el-tag type="warning" disable-transitions>实例 #{{ summary.lock.instanceId }}</el-tag>
+              <span class="weak small" style="margin-left: 8px">
+                到期 {{ formatDateTime(summary.lock.expireAt) }}
+              </span>
+            </KeyValue>
+          </template>
         </DataSection>
       </div>
     </div>
