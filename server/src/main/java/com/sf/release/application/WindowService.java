@@ -337,10 +337,15 @@ public class WindowService {
         WindowScope scope = parseScope(command.scope());
         long scopeId = requireScopeId(scope, command.scopeId());
         assertSaveInScope(scope, scopeId);
-        if (scope == WindowScope.SUBSYSTEM && lifecycle != null) {
-            // An OFFLINE system freezes its own window (40001). The UNIT scope is deliberately not
-            // checked here: units already pass the unit lifecycle guard (assertUnitsWritable).
-            lifecycle.assertSystemEditable(scopeId);
+        if (lifecycle != null) {
+            if (scope == WindowScope.UNIT) {
+                // PUT /windows/unit/{id} and PUT /windows?scope=UNIT never reach UnitAppService,
+                // so the unit row's system must be checked here (40009 when it is OFFLINE).
+                lifecycle.assertUnitsWritable(requireUnit(scopeId).getSubsystemId());
+            } else {
+                // An OFFLINE system freezes its own window (40001).
+                lifecycle.assertSystemEditable(scopeId);
+            }
         }
         return doSave(scope, scopeId, command);
     }
@@ -483,8 +488,12 @@ public class WindowService {
      */
     @Transactional
     public void clearUnitOverride(long unitId) {
-        requireUnit(unitId);
+        DeployUnitPO unit = requireUnit(unitId);
         ScopeGuard.assertUnitInScope(unitId);
+        // Same write freeze as save: an OFFLINE system's unit windows are read-only (40009).
+        if (lifecycle != null) {
+            lifecycle.assertUnitsWritable(unit.getSubsystemId());
+        }
         ReleaseWindowPO stored = windowMapper.selectByScope(WindowScope.UNIT.name(), unitId);
         if (stored == null) {
             throw new BizException(BizError.PARAM_INVALID, "该部署单元未设置窗口覆盖",

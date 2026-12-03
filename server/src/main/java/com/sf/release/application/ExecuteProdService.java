@@ -223,14 +223,15 @@ public class ExecuteProdService {
             // Only a freeze the snapshot did not know about can still need a signature (design 4.6:
             // "封板生效，需重新审批"). A freeze the admission already recorded was signed at admission
             // time, so a second execute attempt must not demote the item again -- that is what left
-            // a READY item stuck in PENDING_APPROVAL with nothing left to approve.
+            // a READY item stuck in PENDING_APPROVAL with nothing left to approve. A DRAFT system
+            // never demotes on a freeze: its 封板 is advisory (no signature, no pull-back).
             boolean demoted = false;
-            if (status == ItemStatus.READY && review.frozen()
+            if (!review.advisory() && status == ItemStatus.READY && review.frozen()
                     && introducesNewFreeze(snapshot, review)) {
                 demoted = pullBackForFreeze(order, item, snapshot, no);
             }
             Map<String, Object> payload = reviewPayload(no, item, review);
-            if (review.frozen()) {
+            if (review.frozen() && !review.advisory()) {
                 // The page needs to explain a refusal nobody can act on with an approval: the
                 // latest chain already carries the freeze's signatures (collected by an earlier
                 // freeze or at admission), so the release waits for the freeze to be lifted, not

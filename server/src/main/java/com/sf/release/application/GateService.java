@@ -155,7 +155,16 @@ public class GateService {
         persistGateStatus(item, decision);
 
         if (item.status() == ItemStatus.TESTING) {
-            if (decision.admits() && testPassed(po)) {
+            if (advisoryOf(item)) {
+                // A DRAFT system's gates never end the item: the recorded verdict (CHECK_FAIL,
+                // TEST_FAIL, …) stays as a warning, but the item must still reach GATE_PENDING so
+                // it can be submitted for production. Wait for the test decision first, so a
+                // tester can still record a failure after the checks already answered; once the
+                // test is decided there is nothing left to wait for.
+                if (testPassed(po) || testFailed(po)) {
+                    apply(itemId, ItemEvent.GATE_PASS);
+                }
+            } else if (decision.admits() && testPassed(po)) {
                 apply(itemId, ItemEvent.GATE_PASS);
             } else if (finalBlock(decision) || testFailed(po)) {
                 // Only a verdict the customer cannot turn around ends the item: a 高危/严重 finding,
@@ -167,7 +176,8 @@ public class GateService {
                     notifyCheckFailed(po, snapshot, decision);
                 }
             }
-        } else if (revokesAdmission(item.status()) && !productionStillAdmitted(po, decision)) {
+        } else if (!advisoryOf(item) && revokesAdmission(item.status())
+                && !productionStillAdmitted(po, decision)) {
             ItemTransitions.Outcome outcome = apply(itemId, invalidationEvent(item.status()));
             if (outcome == ItemTransitions.Outcome.APPLIED && inProduction(item.status())) {
                 notifyGateInvalidated(po, snapshot, decision);
@@ -215,6 +225,19 @@ public class GateService {
                 List.of("实例没有关联的变更项，门禁不适用"));
         }
         return decisionFor(itemId);
+    }
+
+    /**
+     * Whether the instance's item belongs to a {@code DRAFT} system, so its gates are advisory.
+     * The {@code VERIFY} handler uses this to decide whether it still has to generate and record
+     * the checks even though {@link #verifySatisfied} already answers true.
+     */
+    public boolean advisoryForInstance(PipelineInstance instance) {
+        long itemId = itemIdOfInstance(instance);
+        if (itemId <= 0) {
+            return false;
+        }
+        return advisoryOf(requireItem(itemId).toDomain());
     }
 
     /**

@@ -348,6 +348,31 @@ class RerunServiceTest {
     }
 
     @Test
+    void rerun_of_a_tombstoned_unit_is_40000_and_writes_nothing() {
+        PublishResult published = publishService.publish(itemId);
+        long oldInstance = instanceId(published.pipelineNo());
+        failLastInstance(oldInstance, "TEST_DEPLOY");
+        // The tombstone keeps the id inside a matrix member's read scope; the live row is gone.
+        jdbc.update("INSERT INTO deleted_unit (id, subsystem_id, name, type, deleted_by,"
+            + " deleted_at) VALUES (?, ?, ?, 'UNIT', ?, NOW(3))",
+            unitId, subsystemId, "t15-api", OWNER);
+        jdbc.update("DELETE FROM deploy_unit WHERE id = ?", unitId);
+
+        assertThatThrownBy(() -> rerunService.rerun(itemId, false))
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.PARAM_INVALID);
+                assertThat(ex.getError().getCode()).isEqualTo(PARAM_INVALID_CODE);
+                assertThat(ex.getMessage()).isEqualTo("部署单元不存在");
+            });
+
+        assertThat(count("pipeline_instance"))
+            .as("a tombstone never authorises a zombie pipeline")
+            .isEqualTo(1);
+        assertThat(count("deploy_unit_lock"))
+            .as("the guard runs before the unit lock is taken").isZero();
+    }
+
+    @Test
     void rerun_is_rejected_from_done_or_testing_with_40001() {
         publishService.publish(itemId);
         jdbc.update("UPDATE release_item SET status = 'TESTING' WHERE id = ?", itemId);

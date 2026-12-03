@@ -73,6 +73,7 @@ public class ReviewService {
     private final GateWaiverMapper waiverMapper;
     private final FreezeService freezeService;
     private final PipelineRepository repository;
+    private final SubsystemLifecycleService lifecycle;
 
     public ReviewService(ReleaseOrderMapper orderMapper,
                          ReleaseItemMapper itemMapper,
@@ -80,7 +81,8 @@ public class ReviewService {
                          AdmissionSnapshotMapper snapshotMapper,
                          GateWaiverMapper waiverMapper,
                          FreezeService freezeService,
-                         PipelineRepository repository) {
+                         PipelineRepository repository,
+                         SubsystemLifecycleService lifecycle) {
         this.orderMapper = Objects.requireNonNull(orderMapper, "orderMapper must not be null");
         this.itemMapper = Objects.requireNonNull(itemMapper, "itemMapper must not be null");
         this.unitMapper = Objects.requireNonNull(unitMapper, "unitMapper must not be null");
@@ -90,6 +92,7 @@ public class ReviewService {
         this.freezeService = Objects.requireNonNull(freezeService,
             "freezeService must not be null");
         this.repository = Objects.requireNonNull(repository, "repository must not be null");
+        this.lifecycle = Objects.requireNonNull(lifecycle, "lifecycle must not be null");
     }
 
     /**
@@ -132,6 +135,10 @@ public class ReviewService {
     ReviewView reviewOf(ReleaseOrderPO order, ReleaseItemPO item, AdmissionSnapshotPO snapshot) {
         Instant now = Instant.now();
         long subsystemId = subsystemOf(item);
+        // A DRAFT system's 封板 is a warning, never a block (the same advisory rule the admission
+        // applied): the freeze is still reported for the page, but it adds no reason and does not
+        // stop 执行生产. A digest mismatch below stays a hard block on every lifecycle state.
+        boolean advisory = subsystemId > 0 && lifecycle.isAdvisory(subsystemId);
         boolean emergency = emergencyReleased(order);
         List<FreezeView> freezes = freezeService.active(subsystemId, now);
         List<Long> freezeIds = freezes.stream().map(FreezeView::id).toList();
@@ -158,7 +165,7 @@ public class ReviewService {
             && instanceDigest.length() <= DIGEST_MAX_LENGTH;
 
         List<String> reasons = new ArrayList<>(3);
-        if (frozen && !emergency) {
+        if (frozen && !emergency && !advisory) {
             reasons.add("生产封板生效：" + freezes.stream().map(FreezeView::reason)
                 .filter(Objects::nonNull).reduce((a, b) -> a + "；" + b).orElse("封板中")
                 + "，需重新审批");
@@ -171,7 +178,7 @@ public class ReviewService {
                 + " 与准入快照 digest " + Objects.toString(snapshotDigest, "缺失") + " 不一致");
         }
         return new ReviewView(now, frozen, freezeIds, waiverInvalid, digestMatched,
-            !reasons.isEmpty(), reasons);
+            !reasons.isEmpty(), reasons, advisory);
     }
 
     /** The system whose freezes apply to the release, resolved through its deployment unit. */
@@ -196,7 +203,8 @@ public class ReviewService {
         boolean waiverInvalid,
         boolean digestMatched,
         boolean blocked,
-        List<String> reasons) {
+        List<String> reasons,
+        boolean advisory) {
 
         public ReviewView {
             freezeIds = freezeIds == null ? List.of() : List.copyOf(freezeIds);

@@ -52,19 +52,22 @@ public class ProductionBoundaryProbeService implements ProductionBoundaryProbe {
     private final DeployUnitMapper unitMapper;
     private final FreezeService freezeService;
     private final GateService gateService;
+    private final SubsystemLifecycleService lifecycle;
 
     public ProductionBoundaryProbeService(PipelineRepository repository,
                                           ReleaseOrderMapper orderMapper,
                                           ReleaseItemMapper itemMapper,
                                           DeployUnitMapper unitMapper,
                                           FreezeService freezeService,
-                                          GateService gateService) {
+                                          GateService gateService,
+                                          SubsystemLifecycleService lifecycle) {
         this.repository = Objects.requireNonNull(repository, "repository must not be null");
         this.orderMapper = Objects.requireNonNull(orderMapper, "orderMapper must not be null");
         this.itemMapper = Objects.requireNonNull(itemMapper, "itemMapper must not be null");
         this.unitMapper = Objects.requireNonNull(unitMapper, "unitMapper must not be null");
         this.freezeService = Objects.requireNonNull(freezeService, "freezeService must not be null");
         this.gateService = Objects.requireNonNull(gateService, "gateService must not be null");
+        this.lifecycle = Objects.requireNonNull(lifecycle, "lifecycle must not be null");
     }
 
     @Override
@@ -94,17 +97,23 @@ public class ProductionBoundaryProbeService implements ProductionBoundaryProbe {
         DeployUnitPO unit = unitMapper.selectById(item.getUnitId());
         long subsystemId = unit == null || unit.getSubsystemId() == null
             ? 0L : unit.getSubsystemId();
-        if (!emergencyReleased(order)) {
+        // A DRAFT system's 封板 and 门禁 are advisory: they are still reported by the gate panel,
+        // but they must not pause a batch boundary. The "release is executing" condition above is
+        // the workflow step, not a gate, and still applies.
+        boolean advisory = subsystemId > 0 && lifecycle.isAdvisory(subsystemId);
+        if (!advisory && !emergencyReleased(order)) {
             List<FreezeView> freezes = freezeService.active(subsystemId, Instant.now());
             if (!freezes.isEmpty()) {
                 return "生产封板生效：" + joinReasons(freezes)
                     + "，批次边界暂停在生产部署（PROD_DEPLOY）";
             }
         }
-        GateDecision gate = gateService.decisionForInstance(instance);
-        if (gate.conclusion() == GateConclusion.INVALID
-                || (gate.conclusion() == GateConclusion.BLOCK && !gate.waivable())) {
-            return "门禁未通过（" + gate.summary() + "），批次边界暂停在生产部署（PROD_DEPLOY）";
+        if (!advisory) {
+            GateDecision gate = gateService.decisionForInstance(instance);
+            if (gate.conclusion() == GateConclusion.INVALID
+                    || (gate.conclusion() == GateConclusion.BLOCK && !gate.waivable())) {
+                return "门禁未通过（" + gate.summary() + "），批次边界暂停在生产部署（PROD_DEPLOY）";
+            }
         }
         return null;
     }

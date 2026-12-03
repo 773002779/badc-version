@@ -106,6 +106,7 @@ public class SingleDeRedeployService {
     private final PipelineOrchestrator orchestrator;
     private final ItemTransitions transitions;
     private final AuditService audit;
+    private final SubsystemLifecycleService lifecycle;
     /** Mirrors publish/rerun: tests turn the immediate start off and drive the nodes themselves. */
     private final boolean autoStart;
     private final TransactionTemplate transactionTemplate;
@@ -121,6 +122,7 @@ public class SingleDeRedeployService {
                                    PipelineOrchestrator orchestrator,
                                    ItemTransitions transitions,
                                    AuditService audit,
+                                   SubsystemLifecycleService lifecycle,
                                    @Value("${release.pipeline.auto-start:true}") boolean autoStart,
                                    PlatformTransactionManager transactionManager) {
         this.queryMapper = Objects.requireNonNull(queryMapper, "queryMapper must not be null");
@@ -138,6 +140,7 @@ public class SingleDeRedeployService {
             "orchestrator must not be null");
         this.transitions = Objects.requireNonNull(transitions, "transitions must not be null");
         this.audit = Objects.requireNonNull(audit, "audit must not be null");
+        this.lifecycle = Objects.requireNonNull(lifecycle, "lifecycle must not be null");
         this.autoStart = autoStart;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
@@ -171,6 +174,10 @@ public class SingleDeRedeployService {
         }
         long unitId = head.getUnitId();
         ScopeGuard.assertUnitInScope(unitId);
+        // The live unit is required and its system must not be terminal: an OFFLINE system (or a
+        // tombstoned unit whose id is still inside a matrix member's read scope) can never start
+        // a production pipeline. Runs before eligibility and before the unit lock is reserved.
+        lifecycle.assertPipelinesAllowedForUnit(unitId);
 
         Eligibility eligibility = requireEligible(no, head, task, unitId);
 

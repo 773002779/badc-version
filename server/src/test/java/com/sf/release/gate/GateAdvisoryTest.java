@@ -1,6 +1,7 @@
 package com.sf.release.gate;
 
 import com.sf.release.application.GateService;
+import com.sf.release.application.ProductionBoundaryProbeService;
 import com.sf.release.application.WindowCheckView;
 import com.sf.release.application.WindowService;
 import com.sf.release.domain.pipeline.port.PipelineRepository;
@@ -33,6 +34,7 @@ class GateAdvisoryTest {
     private static final String IMAGE = "sha256:gate-adv-digest";
 
     @Autowired GateService gateService;
+    @Autowired ProductionBoundaryProbeService boundaryProbe;
     @Autowired WindowService windows;
     @Autowired PipelineRepository repository;
     @Autowired JdbcTemplate jdbc;
@@ -105,6 +107,23 @@ class GateAdvisoryTest {
         assertThat(gateService.verifySatisfied(repository.loadInstance(instanceId))).isFalse();
         assertThat(gateService.verifyBlockedReason(repository.loadInstance(instanceId)))
             .isNotNull();
+    }
+
+    @Test
+    void a_draft_system_does_not_pause_the_batch_boundary_on_a_blocked_gate() {
+        jdbc.update("UPDATE release_item SET status = 'PROD_DEPLOYING' WHERE id = ?", itemId);
+        jdbc.update("UPDATE pipeline_instance SET current_node = 'PROD_DEPLOY',"
+            + " status = 'PAUSED' WHERE id = ?", instanceId);
+
+        assertThat(boundaryProbe.blockedReason(instanceId))
+            .as("the high-risk finding is advisory, not a production stop")
+            .isNull();
+
+        jdbc.update("UPDATE subsystem SET status = 'ONLINE' WHERE id = ?", subsystemId);
+
+        assertThat(boundaryProbe.blockedReason(instanceId))
+            .as("the same blocked gate stops the boundary once online")
+            .contains("门禁");
     }
 
     @Test

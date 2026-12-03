@@ -211,6 +211,26 @@ class ExecuteProdServiceTest {
     }
 
     @Test
+    void a_freeze_does_not_block_or_pull_back_a_draft_system() throws Exception {
+        jdbc.update("UPDATE subsystem SET status = 'DRAFT' WHERE id = ?", subsystemId);
+        givenFreezeInForce();
+
+        mvc.perform(post("/api/v1/releases/{publishNo}/execute", PUBLISH_NO)
+                .header(USER_HEADER, OPS))
+            .andExpect(jsonPath("$.code").value(0))
+            .andExpect(jsonPath("$.data.review.frozen").value(true))
+            .andExpect(jsonPath("$.data.review.advisory").value(true))
+            .andExpect(jsonPath("$.data.review.blocked").value(false));
+
+        assertThatItem("PROD_DEPLOYING");
+        assertThatOrder("EXECUTING");
+        assertThat(instanceStatus()).isEqualTo("RUNNING");
+        assertThat(jdbc.queryForObject(
+            "SELECT COUNT(*) FROM approval WHERE order_id = ?", Integer.class, orderId))
+            .as("an advisory freeze raises no signature chain").isZero();
+    }
+
+    @Test
     void a_freeze_the_snapshot_already_recorded_blocks_without_demoting_a_ready_release()
             throws Exception {
         long freezeId = givenFreezeInForce();

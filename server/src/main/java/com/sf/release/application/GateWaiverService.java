@@ -80,6 +80,7 @@ public class GateWaiverService {
     private final NotificationService notifications;
     private final AuditService audit;
     private final SettingsService settings;
+    private final SubsystemLifecycleService lifecycle;
 
     public GateWaiverService(ReleaseItemMapper itemMapper,
                              GateWaiverMapper waiverMapper,
@@ -90,7 +91,8 @@ public class GateWaiverService {
                              ReleaseOrderMapper orderMapper,
                              NotificationService notifications,
                              AuditService audit,
-                             SettingsService settings) {
+                             SettingsService settings,
+                             SubsystemLifecycleService lifecycle) {
         this.itemMapper = Objects.requireNonNull(itemMapper, "itemMapper must not be null");
         this.waiverMapper = Objects.requireNonNull(waiverMapper, "waiverMapper must not be null");
         this.memberMapper = Objects.requireNonNull(memberMapper, "memberMapper must not be null");
@@ -102,6 +104,7 @@ public class GateWaiverService {
             "notifications must not be null");
         this.audit = Objects.requireNonNull(audit, "audit must not be null");
         this.settings = Objects.requireNonNull(settings, "settings must not be null");
+        this.lifecycle = Objects.requireNonNull(lifecycle, "lifecycle must not be null");
     }
 
     /**
@@ -122,6 +125,9 @@ public class GateWaiverService {
         CurrentUser user = UserContext.current();
         ReleaseItem item = requireItem(itemId);
         ScopeGuard.assertUnitInScope(item.unitId());
+        // The live unit is required: a deleted unit's tombstone is readable, never writable. Read
+        // after the scope check so an out-of-scope caller still gets 40009.
+        lifecycle.assertPipelinesAllowedForUnit(item.unitId());
         requireTaskMember(user, item);
         String why = requireText(reason, "豁免原因");
         String impactText = trimToNull(impact);

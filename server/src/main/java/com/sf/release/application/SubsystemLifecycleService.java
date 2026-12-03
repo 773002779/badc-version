@@ -95,16 +95,6 @@ public class SubsystemLifecycleService {
         return require(subsystemId).toDomain().status();
     }
 
-    /** The lifecycle state of the system that owns one deployment unit; a missing unit is a 40000. */
-    public SubsystemStatus statusOfUnit(long unitId) {
-        DeployUnitPO unit = unitMapper.selectById(unitId);
-        if (unit == null) {
-            throw new BizException(BizError.PARAM_INVALID, "部署单元不存在",
-                Map.of("unitId", unitId));
-        }
-        return statusOf(unit.getSubsystemId());
-    }
-
     /**
      * Whether a system's gates are advisory: only a {@code DRAFT} system is still being prepared,
      * so its gates warn instead of blocking. Later tasks consume this; nothing chained it yet.
@@ -120,6 +110,17 @@ public class SubsystemLifecycleService {
                 "系统已下线，不能再新建或推进流水线",
                 Map.of("subsystemId", subsystemId, "status", SubsystemStatus.OFFLINE.name()));
         }
+    }
+
+    /**
+     * {@link #assertPipelinesAllowed(long)} for a deployment unit: the live unit row is required
+     * first, so a hard-deleted unit's tombstone — which stays inside a matrix member's read scope —
+     * can never authorise a new pipeline (40000), and an {@code OFFLINE} system still answers 40001.
+     *
+     * @throws BizException 40000 the live unit row is gone; 40001 its system is {@code OFFLINE}
+     */
+    public void assertPipelinesAllowedForUnit(long unitId) {
+        assertPipelinesAllowed(requireUnit(unitId).getSubsystemId());
     }
 
     /** Refuses writing a deployment unit of an {@code OFFLINE} system (40009, read-only). */
@@ -207,6 +208,20 @@ public class SubsystemLifecycleService {
             throw new BizException(BizError.PARAM_INVALID, "系统不存在", Map.of("id", id));
         }
         return po;
+    }
+
+    /** The live unit row; a tombstone id is never a deployment unit (40000). */
+    private DeployUnitPO requireUnit(long unitId) {
+        if (unitId <= 0) {
+            throw new BizException(BizError.PARAM_INVALID, "部署单元 ID 不合法",
+                Map.of("unitId", unitId));
+        }
+        DeployUnitPO unit = unitMapper.selectById(unitId);
+        if (unit == null) {
+            throw new BizException(BizError.PARAM_INVALID, "部署单元不存在",
+                Map.of("unitId", unitId));
+        }
+        return unit;
     }
 
     /**

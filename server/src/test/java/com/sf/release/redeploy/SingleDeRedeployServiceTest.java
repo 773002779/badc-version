@@ -223,6 +223,30 @@ class SingleDeRedeployServiceTest {
     }
 
     @Test
+    void redeploy_of_an_offline_system_is_40001_and_writes_nothing() {
+        PublishResult published = publishService.publish(itemId);
+        long oldInstance = instanceId(published.pipelineNo());
+        failProduction(oldInstance);
+        long failedTask = taskOf(oldInstance, 2, batch2DeBId);
+        jdbc.update("UPDATE subsystem SET status = 'OFFLINE' WHERE id = ?", subsystemId);
+
+        assertThatThrownBy(() -> redeployService.redeploy(published.publishNo(), failedTask))
+            .isInstanceOfSatisfying(BizException.class, ex -> {
+                assertThat(ex.getError()).isEqualTo(BizError.STATE_NOT_ALLOWED);
+                assertThat(ex.getError().getCode()).isEqualTo(STATE_NOT_ALLOWED_CODE);
+                assertThat(ex.getMessage()).contains("系统已下线");
+            });
+        assertThat(count("pipeline_instance"))
+            .as("no production pipeline may start on a decommissioned system")
+            .isEqualTo(1);
+        assertThat(count("deploy_unit_lock"))
+            .as("the guard runs before the unit lock is reserved").isZero();
+        assertThat(jdbc.queryForObject(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'RERUN'", Integer.class))
+            .as("no redeploy is audited").isZero();
+    }
+
+    @Test
     void redeploy_rejects_a_non_deploy_task_with_40001() {
         PublishResult published = publishService.publish(itemId);
         long oldInstance = instanceId(published.pipelineNo());

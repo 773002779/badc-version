@@ -30,7 +30,6 @@ import com.sf.release.domain.task.ItemStatus;
 import com.sf.release.domain.task.ReleaseItem;
 import com.sf.release.domain.task.TaskStatus;
 import com.sf.release.infra.lock.UnitLockService;
-import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.EnvDeMapper;
 import com.sf.release.infra.repo.NodeTaskMapper;
 import com.sf.release.infra.repo.PipelineInstanceMapper;
@@ -38,7 +37,6 @@ import com.sf.release.infra.repo.PipelineNodeMapper;
 import com.sf.release.infra.repo.ReleaseItemMapper;
 import com.sf.release.infra.repo.ReleaseOrderMapper;
 import com.sf.release.infra.repo.ReleaseTaskMapper;
-import com.sf.release.infra.repo.po.DeployUnitPO;
 import com.sf.release.infra.repo.po.EnvDePO;
 import com.sf.release.infra.repo.po.NodeTaskPO;
 import com.sf.release.infra.repo.po.PipelineInstancePO;
@@ -124,7 +122,6 @@ public class PublishAppService {
     static final String MISSING_TEST_DE = "TEST_DE";
 
     private final ReleaseItemMapper itemMapper;
-    private final DeployUnitMapper unitMapper;
     private final EnvDeMapper envDeMapper;
     private final ReleaseOrderMapper orderMapper;
     private final ReleaseTaskMapper releaseTaskMapper;
@@ -150,7 +147,6 @@ public class PublishAppService {
     private final boolean autoStart;
 
     public PublishAppService(ReleaseItemMapper itemMapper,
-                             DeployUnitMapper unitMapper,
                              EnvDeMapper envDeMapper,
                              ReleaseOrderMapper orderMapper,
                              ReleaseTaskMapper releaseTaskMapper,
@@ -169,7 +165,6 @@ public class PublishAppService {
                              @Value("${release.pipeline.auto-start:true}") boolean autoStart,
                              PlatformTransactionManager transactionManager) {
         this.itemMapper = itemMapper;
-        this.unitMapper = unitMapper;
         this.envDeMapper = envDeMapper;
         this.orderMapper = orderMapper;
         this.releaseTaskMapper = releaseTaskMapper;
@@ -202,12 +197,10 @@ public class PublishAppService {
         ReleaseItem item = loadItem(itemId);
         ScopeGuard.assertUnitInScope(item.unitId());
         // A system taken offline is terminal: neither a UNIT nor a LIB publish may start a new
-        // pipeline. Placed after the scope check (a forbidden caller still reads 40009) and before
+        // pipeline. The live unit row is required (a tombstone id is never authorisation). Placed
+        // after the scope check (a forbidden caller still reads 40009) and before
         // assertPublishable / any reservation, so nothing is written or locked.
-        DeployUnitPO unit = unitMapper.selectById(item.unitId());
-        if (unit != null) {
-            lifecycle.assertPipelinesAllowed(unit.getSubsystemId());
-        }
+        lifecycle.assertPipelinesAllowedForUnit(item.unitId());
         requireTaskNotArchived(item);
         if (item.type() == UnitType.LIB) {
             return publishLib(item);

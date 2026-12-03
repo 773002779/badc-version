@@ -721,7 +721,7 @@ async function submitDe() {
 
         <DataSection v-if="!isLib" title="环境 DE" :subtitle="`${envDes.length} 个`">
           <template #actions>
-            <el-button text @click="deDialog = true">添加</el-button>
+            <el-button v-if="canManageUnits" text @click="deDialog = true">添加</el-button>
           </template>
           <div v-if="envDes.length" class="stack" style="gap: 10px">
             <div v-for="de in envDes" :key="de.id" class="de-row">
@@ -780,7 +780,8 @@ async function submitDe() {
         <DataSection title="CODING 任务绑定" :subtitle="bindingSummary">
           <template #actions>
             <el-button text :loading="jobsLoading" @click="loadJobs">刷新候选</el-button>
-            <el-button type="primary" :loading="savingBindings" @click="saveBindings">保存</el-button>
+            <el-button v-if="canManageUnits" type="primary" :loading="savingBindings"
+              @click="saveBindings">保存</el-button>
           </template>
           <el-form label-position="top">
             <div class="grid grid-2">

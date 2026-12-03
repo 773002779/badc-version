@@ -25,11 +25,9 @@ import com.sf.release.domain.task.ReleaseItem;
 import com.sf.release.domain.task.TaskStatus;
 import com.sf.release.domain.task.TestStatus;
 import com.sf.release.infra.lock.UnitLockService;
-import com.sf.release.infra.repo.DeployUnitMapper;
 import com.sf.release.infra.repo.ReleaseItemMapper;
 import com.sf.release.infra.repo.ReleaseOrderMapper;
 import com.sf.release.infra.repo.ReleaseTaskMapper;
-import com.sf.release.infra.repo.po.DeployUnitPO;
 import com.sf.release.infra.repo.po.ReleaseItemPO;
 import com.sf.release.infra.repo.po.ReleaseOrderPO;
 import com.sf.release.infra.repo.po.ReleaseTaskPO;
@@ -97,7 +95,6 @@ public class RerunAppService {
         EnumSet.of(ItemStatus.FAILED, ItemStatus.GATE_FAILED);
 
     private final ReleaseItemMapper itemMapper;
-    private final DeployUnitMapper unitMapper;
     private final ReleaseOrderMapper orderMapper;
     private final ReleaseTaskMapper releaseTaskMapper;
     private final PipelineRepository pipelineRepository;
@@ -114,7 +111,6 @@ public class RerunAppService {
     private final TransactionTemplate transactionTemplate;
 
     public RerunAppService(ReleaseItemMapper itemMapper,
-                           DeployUnitMapper unitMapper,
                            ReleaseOrderMapper orderMapper,
                            ReleaseTaskMapper releaseTaskMapper,
                            PipelineRepository pipelineRepository,
@@ -129,7 +125,6 @@ public class RerunAppService {
                            @Value("${release.pipeline.auto-start:true}") boolean autoStart,
                            PlatformTransactionManager transactionManager) {
         this.itemMapper = itemMapper;
-        this.unitMapper = unitMapper;
         this.orderMapper = orderMapper;
         this.releaseTaskMapper = releaseTaskMapper;
         this.pipelineRepository = pipelineRepository;
@@ -163,12 +158,11 @@ public class RerunAppService {
     public RerunResult rerun(long itemId, boolean confirmRevokeTestPass) {
         ReleaseItem item = loadItem(itemId);
         ScopeGuard.assertUnitInScope(item.unitId());
-        // The owning system is terminal once offline: no rerun may start a new pipeline. Placed
-        // after the scope check so a forbidden caller still reads 40009, and before any lock.
-        DeployUnitPO unit = unitMapper.selectById(item.unitId());
-        if (unit != null) {
-            lifecycle.assertPipelinesAllowed(unit.getSubsystemId());
-        }
+        // The owning system is terminal once offline: no rerun may start a new pipeline. The live
+        // unit row is required too — a deleted unit's tombstone stays in a matrix member's read
+        // scope, but must never authorise a zombie rerun. Placed after the scope check so a
+        // forbidden caller still reads 40009, and before any lock.
+        lifecycle.assertPipelinesAllowedForUnit(item.unitId());
         requireTaskNotArchived(item);
         if (item.type() != UnitType.UNIT) {
             // The rerun decision is commit/module based and phase 1 only publishes online units;

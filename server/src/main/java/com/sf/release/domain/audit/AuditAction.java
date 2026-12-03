@@ -54,9 +54,9 @@ public enum AuditAction {
     SYSTEM_ONLINE("系统上线", AuditObjectType.SUBSYSTEM, false),
     SYSTEM_OFFLINE("系统下线", AuditObjectType.SUBSYSTEM, false),
     /**
-     * Deleting a deployment unit (Task 8). Declared here so the audit vocabulary is fixed, but no
-     * use case writes it yet; the deletion path and the {@code deleted_unit} tombstone arrive with
-     * the unit-layout task.
+     * Deleting a deployment unit (Task 8). Written by {@code UnitAppService.delete} with the
+     * deleted unit's snapshot; the {@code deleted_unit} tombstone keeps the id readable to the
+     * owning system's matrix members without ever authorising a write.
      */
     RESOURCE_DELETE("删除资源", AuditObjectType.UNIT, false),
 

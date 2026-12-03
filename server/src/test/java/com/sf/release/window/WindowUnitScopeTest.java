@@ -327,6 +327,44 @@ class WindowUnitScopeTest {
     }
 
     @Test
+    void a_unit_override_cannot_be_saved_when_the_system_is_offline() {
+        long subsystemId = givenSubsystem("WU-OFFLINE-SAVE");
+        long unitId = givenUnit(subsystemId, "wu-offline-save-unit");
+        windows.save(new SaveCommand("SUBSYSTEM", subsystemId, true, null,
+            List.of(new RuleInput(MON, NINE, TEN)), List.of()));
+        int windowsBefore = count("release_window");
+        int rulesBefore = count("window_rule");
+
+        jdbc.update("UPDATE subsystem SET status = 'OFFLINE' WHERE id = ?", subsystemId);
+
+        assertForbidden(() -> windows.save(new SaveCommand("UNIT", unitId, true, null,
+            List.of(new RuleInput(TUE, NINE, TEN)), List.of())), "subsystemId");
+
+        assertThat(count("release_window")).as("no window row is written").isEqualTo(windowsBefore);
+        assertThat(count("window_rule")).as("no rule row is written").isEqualTo(rulesBefore);
+        assertThat(windows.effectiveWindowForUnit(unitId).scope())
+            .as("the inherited system window is untouched")
+            .isEqualTo("SUBSYSTEM");
+    }
+
+    @Test
+    void a_unit_override_cannot_be_cleared_when_the_system_is_offline() {
+        long subsystemId = givenSubsystem("WU-OFFLINE-CLEAR");
+        long unitId = givenUnit(subsystemId, "wu-offline-clear-unit");
+        windows.save(new SaveCommand("UNIT", unitId, true, null,
+            List.of(new RuleInput(MON, NINE, TEN)), List.of()));
+
+        jdbc.update("UPDATE subsystem SET status = 'OFFLINE' WHERE id = ?", subsystemId);
+
+        assertForbidden(() -> windows.clearUnitOverride(unitId), "subsystemId");
+
+        assertThat(windows.effectiveWindowForUnit(unitId).scope())
+            .as("a refused clear leaves the override in place")
+            .isEqualTo("UNIT");
+        assertThat(count("release_window")).isEqualTo(1);
+    }
+
+    @Test
     void clearing_an_unknown_unit_is_a_40000() {
         assertParamInvalid(() -> windows.clearUnitOverride(999_999L), "unitId");
         assertParamInvalid(() -> windows.clearUnitOverride(0L), "unitId");
@@ -366,6 +404,11 @@ class WindowUnitScopeTest {
         Long id = jdbc.queryForObject("SELECT id FROM deploy_unit WHERE name = ?", Long.class,
             name);
         return id == null ? 0L : id;
+    }
+
+    private int count(String table) {
+        Integer value = jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
+        return value == null ? 0 : value;
     }
 
     private static Instant instant(LocalDate date, int hour, int minute) {

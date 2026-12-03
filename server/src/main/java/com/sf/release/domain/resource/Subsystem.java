@@ -47,11 +47,6 @@ public record Subsystem(
         status = status == null ? SubsystemStatus.DRAFT : status;
     }
 
-    /** Whether the system has gone online; a {@code DRAFT} or {@code OFFLINE} one has not. */
-    public boolean isOnline() {
-        return status == SubsystemStatus.ONLINE;
-    }
-
     private static List<String> normalizeEnvs(List<String> raw) {
         if (raw == null || raw.isEmpty()) {
             return List.of();

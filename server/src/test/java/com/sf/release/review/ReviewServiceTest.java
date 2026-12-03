@@ -95,6 +95,36 @@ class ReviewServiceTest {
     }
 
     @Test
+    void a_draft_system_reports_the_freeze_but_never_blocks_on_it() {
+        givenSnapshot("[]", DIGEST);
+        long freezeId = givenFreeze("ACTIVE", Instant.now().minusSeconds(60),
+            Instant.now().plusSeconds(3600), "大促封板");
+        jdbc.update("UPDATE subsystem SET status = 'DRAFT' WHERE id = ?", subsystemId);
+
+        ReviewView review = reviews.review(PUBLISH_NO);
+
+        assertThat(review.frozen()).as("the real freeze is still reported").isTrue();
+        assertThat(review.freezeIds()).containsExactly(freezeId);
+        assertThat(review.advisory()).isTrue();
+        assertThat(review.blocked()).isFalse();
+        assertThat(review.reasons()).isEmpty();
+    }
+
+    @Test
+    void a_draft_system_still_blocks_on_an_image_digest_mismatch() {
+        givenSnapshot("[]", DIGEST);
+        jdbc.update("UPDATE subsystem SET status = 'DRAFT' WHERE id = ?", subsystemId);
+        jdbc.update("UPDATE pipeline_instance SET image_digest = 'sha256:rebuilt' WHERE id = ?",
+            instanceId);
+
+        ReviewView review = reviews.review(PUBLISH_NO);
+
+        assertThat(review.digestMatched()).isFalse();
+        assertThat(review.blocked()).as("a digest mismatch is a hard block on every state")
+            .isTrue();
+    }
+
+    @Test
     void a_freeze_declared_for_later_does_not_block_today() {
         // It governed admission (the second signature) but is not in force now, and the executor
         // must not stop a release before the freeze has started (design 4.6: only "now" freezes).

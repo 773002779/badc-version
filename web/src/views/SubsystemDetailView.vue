@@ -111,6 +111,9 @@ const windowLoading = ref(false)
 const windowError = ref<string | null>(null)
 
 const canEditBaseInfo = computed(() => caps.value?.canEditBaseInfo === true)
+// Unit writes belong to the four duty-matrix operations (and never happen on an OFFLINE system):
+// the server capability is the single gate, so a viewer sees no "新建" affordance it would reject.
+const canManageUnits = computed(() => caps.value?.canManageUnits === true)
 
 // PART-05: the per-subsystem CODING connection override. Only a `setting:manage` caller may read
 // or write it; the gate is the same platform permission the old detail page used, never widened.
@@ -964,7 +967,7 @@ async function submit() {
           <div v-else-if="section === 'units'" class="section-body">
             <DataSection title="部署单元" :subtitle="`${units.length} 个`" flush>
               <template #actions>
-                <el-button type="primary" size="small" @click="dialog = true">
+                <el-button v-if="canManageUnits" type="primary" size="small" @click="dialog = true">
                   新建部署单元
                 </el-button>
               </template>

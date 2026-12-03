@@ -65,16 +65,19 @@ public class VerifyNodeHandler implements NodeHandler {
         if (current == null) {
             return;
         }
-        if (gateService.verifySatisfied(current)) {
+        boolean advisory = gateService.advisoryForInstance(current);
+        if (!advisory && gateService.verifySatisfied(current)) {
             log.info("gate already satisfied, no check needs to start: instanceId={}",
                 current.id());
             return;
         }
         int started = checkService.startChecks(current);
         // Record CHECK_RUNNING immediately: the panel must say "being checked", not "never started".
+        // An advisory (DRAFT) system takes this path even though its node is already satisfied, so
+        // the checks are still generated and recorded instead of being silently skipped.
         gateService.evaluateForInstance(current);
-        log.info("verification node started: instanceId={}, checksStarted={}", current.id(),
-            started);
+        log.info("verification node started: instanceId={}, checksStarted={}, advisory={}",
+            current.id(), started, advisory);
     }
 
     @Override
