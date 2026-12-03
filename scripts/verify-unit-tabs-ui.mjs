@@ -391,6 +391,18 @@ try {
     )
 
     // ------------------------------------------------ delete conflict with in-flight pipeline
+    // The rejection is asserted on the wire first: a toast is transient chrome, the response
+    // envelope is the contract, and waiting on it removes the timing flake the toast-only check
+    // had (it used to pass in one theme and fail in the other on alternating runs).
+    const deleteCodes = []
+    const onDeleteResponse = async (res) => {
+      if (res.request().method() === 'DELETE' && res.url().includes(`/units/${UNIT}`)) {
+        const body = await res.json().catch(() => null)
+        deleteCodes.push(body?.code)
+      }
+    }
+    page.on('response', onDeleteResponse)
+
     await setUser(page, WRITER)
     await open(page, `/units/${UNIT}?tab=overview`, theme)
     await page.waitForSelector('.unit-tabs', { timeout: 20000 })
@@ -398,7 +410,15 @@ try {
     expect(await clickAction(page, '删除'), 'the 删除 action was not clickable')
     await sleep(400)
     expect(await confirmBox(page, '删除'), 'the delete confirmation was not shown')
-    const conflict = await waitMessage(page, '发布中的流水线', 12000)
+
+    const rejectionDeadline = Date.now() + 12000
+    while (!deleteCodes.length && Date.now() < rejectionDeadline) await sleep(150)
+    page.off('response', onDeleteResponse)
+    expect(
+      deleteCodes[0] === 40002,
+      `the delete must be rejected with 40002, got ${JSON.stringify(deleteCodes)}`
+    )
+    const conflict = await waitMessage(page, '发布中的流水线', 8000)
     expect(conflict, 'the 40002 delete conflict message is missing')
 
     if (SHOTS) {
